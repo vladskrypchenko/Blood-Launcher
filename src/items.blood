@@ -1,0 +1,122 @@
+/// What the palette lists, how apps are found, and how a query ranks them.
+namespace blouncher
+
+@derive(Eq)
+pub enum Action {
+    /// Opens the app at the item's key.
+    Open
+    /// Keeps the Mac awake for this many minutes, 0 until turned off. True for with the lid closed too.
+    Awake(u64, bool)
+    Sleep
+    Quit
+}
+
+pub struct Item {
+    /// The app's path or the command's id. Usage and icons are kept under it.
+    key: str
+    name: str
+    action: Action = .Open
+    symbol: str = ""
+    /// Lowercase name, then lowercase keywords. Only these are searched.
+    terms: Vec<Vec<u8>>
+}
+
+@derive(Copy)
+struct Hit { score: i64, index: u64 }
+
+priv fn folded(s: str) -> Vec<u8> { std.bytes.of_str(std.text.lower(s)) }
+
+/// `lid` is whether this Mac has one.
+pub fn commands(lid: bool) -> Vec<Item> {
+    let list: Vec<Item> = []
+    let spans: [(u64, str); 4] = [(120, "2 часа"), (30, "30 минут"), (60, "1 час"), (0, "пока не выключу")]
+    for span in spans {
+        list.push(Item {
+            key: "awake.${span.0}", name: "Не засыпать: ${span.1}", action: .Awake(span.0, false), symbol: "cup.and.saucer.fill"
+            terms: [folded("Не засыпать: ${span.1}"), folded("не засыпать"), folded("caffeine"), folded("awake"), folded("кофеин")]
+        })
+    }
+    if lid {
+        let spans: [(u64, str); 3] = [(120, "2 часа"), (60, "1 час"), (0, "пока не выключу")]
+        for span in spans {
+            list.push(Item {
+                key: "lid.${span.0}", name: "С закрытой крышкой: ${span.1}", action: .Awake(span.0, true), symbol: "laptopcomputer"
+                terms: [folded("С закрытой крышкой: ${span.1}"), folded("крышка закрыта"), folded("закрытая крышка"), folded("не засыпать с крышкой"), folded("caffeine lid"), folded("awake lid"), folded("lid closed"), folded("кофеин крышка")]
+            })
+        }
+    }
+    list.push(Item {
+        key: "awake.off", name: "Разрешить сон", action: .Sleep, symbol: "moon.zzz.fill"
+        terms: [folded("Разрешить сон"), folded("sleep"), folded("caffeine off"), folded("кофеин выкл")]
+    })
+    list.push(Item {
+        key: "quit", name: "Завершить Blouncher", action: .Quit, symbol: "power"
+        terms: [folded("Завершить Blouncher"), folded("quit blouncher")]
+    })
+    list
+}
+
+pub fn scan(home: str) -> Vec<Item> needs { std.sys.Fs } {
+    let roots: Vec<str> = [
+        "/Applications", "/Applications/Utilities", "/System/Applications",
+        "/System/Applications/Utilities", "/System/Cryptexes/App/System/Applications",
+        "$home/Applications",
+    ]
+    let found: Vec<Item> = []
+    for root in roots {
+        let entries = std.sys.Fs.list(root) ?? []
+        for entry in entries {
+            let name = std.text.strip_suffix(entry.name, ".app") catch { _ => { continue } }
+            let terms: Vec<Vec<u8>> = [folded(name)]
+            found.push(Item { key: "$root/${entry.name}", terms, name })
+        }
+    }
+    found.push(Item { key: "/System/Library/CoreServices/Finder.app", name: "Finder", terms: [folded("Finder")] })
+    found.sort_by { a, b => std.text.lower(a.name).cmp(std.text.lower(b.name)) }
+    found
+}
+
+/// 0 for no match. Tiers are 1000 apart: prefix, word start, substring, subsequence.
+pub fn score(needle: [u8], hay: [u8]) -> i64 {
+    let n = needle.len()
+    let h = hay.len()
+    if n == 0 || n > h { return 0 }
+    let shorter = 99 - std.num.min<u64>(h, 99).to_i64()
+    let substring = false
+    for start in 0..(h - n + 1) {
+        let i: u64 = 0
+        while i < n && hay[start + i] == needle[i] { i += 1 }
+        if i == n {
+            if start == 0 { return 4000 + shorter }
+            if hay[start - 1] == 32u8 { return 3000 + shorter }
+            substring = true
+        }
+    }
+    if substring { return 2000 + shorter }
+    let i: u64 = 0
+    for byte in hay { if i < n && byte == needle[i] { i += 1 } }
+    if i == n { 1000 + shorter } else { 0 }
+}
+
+/// Indexes of the best `limit` items, best first. Usage reorders within a tier and never across tiers.
+/// With no query, used items come first and commands stay out unless used.
+/// Allowing sleep is offered only while `awake`, so it can't outrank turning Caffeine on.
+pub fn search(query: str, items: Vec<Item>, usage: Usage, awake: bool, now: i64, limit: u64) -> Vec<u64> {
+    let needle = folded(std.text.trim(query))
+    let hits: Vec<Hit> = []
+    for i in 0..items.len() {
+        if items[i].action == .Sleep && !awake { continue }
+        let boost = usage.boost(items[i].key, now)
+        if needle.is_empty() {
+            if boost > 0 || items[i].action == .Open { hits.push(Hit { score: boost, index: i }) }
+        } else {
+            let best: i64 = 0
+            for term in items[i].terms { best = std.num.max<i64>(best, score(needle.view_of(), term.view_of())) }
+            if best > 0 { hits.push(Hit { score: best + boost, index: i }) }
+        }
+    }
+    hits.sort_by { a, b => if a.score == b.score { a.index.cmp(b.index) } else { b.score.cmp(a.score) } }
+    let out: Vec<u64> = []
+    for i in 0..std.num.min<u64>(limit, hits.len()) { out.push(hits[i].index) }
+    out
+}

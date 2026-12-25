@@ -1,0 +1,251 @@
+/// The app: one panel, one state, and what each message does to it. ⌥Space opens the palette.
+namespace blouncher
+
+extern service Mac {
+    fn now() -> i64 = "mac_now";
+    fn start() -> i32 = "mac_start";
+    fn next_choice() -> u32 = "mac_next_choice";
+    fn set_awake(on: u64, until: i64, lid: u64) -> u64 = "mac_set_awake";
+    fn lid_waits() -> u64 = "mac_lid_waits";
+    fn has_lid() -> u64 = "mac_has_lid";
+    fn battery() -> u64 = "mac_battery";
+    fn panel_origin(width: f32, height: f32, mut x: f32, mut y: f32) = "mac_panel_origin";
+    fn icon(path: [u8], mut out: [u8], side: u64) -> u64 = "mac_icon";
+    fn open(path: [u8]) = "mac_open";
+}
+
+const WIDTH: f32 = 640.0
+const HEIGHT: f32 = 407.0
+const ROWS: u64 = 8
+const ICON_SIDE: u64 = 56
+const HOTKEY: u32 = 1
+const KEY_SPACE: u32 = 49
+
+// Menu codes, matched in mac.m.
+const MENU_OPEN: u32 = 1
+const MENU_SLEEP: u32 = 2
+const MENU_QUIT: u32 = 3
+const MENU_AWAKE: u32 = 1000
+const MENU_LID: u32 = 100000
+
+enum Msg { Toggle, Hide, Focus(bool), Query(str), Move(i64), Run, Pick(u64), Menu, Tick, Quit }
+
+struct Icon { key: str, image: ui.ImageId }
+
+struct State {
+    home: str
+    /// Folder for usage history.
+    folder: str
+    items: Vec<Item> = []
+    results: Vec<u64> = []
+    icons: Vec<Icon> = []
+    usage: Usage = Usage {}
+    awake: Awake = .Off
+    /// Whether the lid helper is still awaited, mostly for the user to allow it.
+    lid_waits: bool = false
+    query: str = ""
+    selected: u64 = 0
+    visible: bool = false
+    /// Whether the panel got the keyboard since it was shown. Losing it then hides the panel.
+    focused: bool = false
+    origin: Option<ui.app.Point> = .None
+    menu_fd: i32 = -1
+}
+
+fn refresh(mut s: State) needs { Mac } {
+    s.results = search(s.query, s.items, s.usage, s.awake != .Off, Mac.now(), ROWS)
+    s.selected = 0
+}
+
+fn reload(mut s: State) needs { std.sys.Fs, Mac } {
+    s.items = scan(s.home)
+    for item in move commands(Mac.has_lid() == 1) { s.items.push(move item) }
+}
+
+fn show(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac } {
+    reload(mut s)
+    refresh(mut s)
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    Mac.panel_origin(WIDTH, HEIGHT, mut x, mut y)
+    s.origin = .Some(ui.app.Point.new(x, y))
+    s.visible = true
+    s.focused = false
+    cmds.focus(ui.key("root").child("bar").child("query"))
+}
+
+fn hide(mut s: State) {
+    s.visible = false
+    s.focused = false
+    s.query = ""
+}
+
+fn set_awake(mut s: State, next: Awake) needs { Mac } {
+    let ok = match next {
+        .Off => Mac.set_awake(0, 0, 0)
+        .On { until, lid } => Mac.set_awake(1, until, if lid { 1 } else { 0 })
+    }
+    s.awake = if ok == 1 { next } else { .Off }
+    s.lid_waits = match s.awake { .On { lid, .. } => lid, .Off => false }
+}
+
+fn run(mut s: State, row: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac } {
+    if row >= s.results.len() { return }
+    let at = s.results[row]
+    let key = s.items[at].key.clone()
+    let action = s.items[at].action.clone()
+    let now = Mac.now()
+    hide(mut s)
+    match action {
+        .Open => Mac.open(std.bytes.of_str(key).view_of())
+        .Awake(minutes, lid) => set_awake(mut s, Awake.start(minutes, lid, now))
+        .Sleep => set_awake(mut s, .Off)
+        .Quit => { cmds.quit(); return }
+    }
+    s.usage.record(key, now)
+    std.sys.Fs.write_atomic("${s.folder}/usage.tsv", std.bytes.of_str(s.usage.encode()).view_of()) catch {
+        std.sys.IoError { .. } => std.sys.Stdio.eprintln("blouncher: usage was not saved")
+    }
+}
+
+fn menu(mut s: State, mut cmds: ui.Cmds<Msg>) needs { Mac } {
+    let code = Mac.next_choice()
+    while code != 0 {
+        if code == MENU_OPEN { if !s.visible { cmds.send(.Toggle) } }
+        else if code == MENU_SLEEP { set_awake(mut s, .Off) }
+        else if code == MENU_QUIT { cmds.quit() }
+        else if code >= MENU_LID { set_awake(mut s, Awake.start((code - MENU_LID).to_u64(), true, Mac.now())) }
+        else if code >= MENU_AWAKE { set_awake(mut s, Awake.start((code - MENU_AWAKE).to_u64(), false, Mac.now())) }
+        code = Mac.next_choice()
+    }
+}
+
+fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac } {
+    match move msg {
+        .Toggle => if s.visible { hide(mut s) } else { show(mut s, mut cmds) }
+        .Hide => hide(mut s)
+        .Focus(gained) => if gained { s.focused = true } else if s.visible && s.focused { hide(mut s) }
+        .Query(text) => { s.query = text; refresh(mut s) }
+        .Move(delta) => {
+            let next = s.selected.to_i64() + delta
+            if next >= 0 && next < s.results.len().to_i64() { s.selected = next.to_u64() }
+        }
+        .Run => run(mut s, s.selected, mut cmds)
+        .Pick(row) => run(mut s, row, mut cmds)
+        .Menu => menu(mut s, mut cmds)
+        .Tick => {
+            if s.awake.has_to_end(Mac.now(), Mac.battery()) { set_awake(mut s, .Off) }
+            s.lid_waits = Mac.lid_waits() == 1
+        }
+        .Quit => cmds.quit()
+    }
+}
+
+fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    sh.window_with(ui.app.MAIN, "Blouncher", ui.app.WindowSpec {
+        kind: .FloatingPanel { size: ui.app.Size.new(WIDTH, HEIGHT), origin: s.origin, visible: s.visible }
+    })
+    sh.on_change { w => .Focus(w.focused) }
+    // ⌘Q and logging out ask the window to close. Without this they would only hide it.
+    sh.on_close(.Quit)
+    if s.menu_fd >= 0 { sh.fd(s.menu_fd, .Menu) }
+    if s.awake != .Off { sh.every(if s.lid_waits { "lid" } else { "awake" }, std.time.seconds(if s.lid_waits { 3 } else { 15 }), .Tick) }
+}
+
+fn icon_of(s: State, key: str) -> ui.ImageId {
+    for icon in s.icons { if icon.key == key { return icon.image } }
+    ui.ImageId.none()
+}
+
+fn draw(_window: ui.app.Main, s: State, mut v: ui.View<Msg>) {
+    let white = ui.Color.from_rgb(0xffffffu32, 1.0)
+    let input = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_REGULAR), color: .Some(white), bg: .Some(ui.Color.clear()) })
+    // Alpha blends in linear light, so these look about four times stronger than in sRGB.
+    let line = v.style(ui.Style { bg: .Some(white.with_alpha(0.02)) })
+    let label = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(white) })
+    let plain = ui.Style { radius: 10.0, corners: .Squircle, pad: ui.Insets { left: 12.0, right: 12.0 } }
+    let row = v.style(plain)
+    let active = v.style(ui.Style { bg: .Some(white.with_alpha(0.03)), ..plain })
+    let size = ui.Size { w: 28.0, h: 28.0 }
+    v.col("root", ui.Box { h: .Fill }) { mut v =>
+        v.key(.Hotkey { id: HOTKEY }, ui.Mods {}, .Toggle)
+        v.col("bar", ui.Box { h: .Fixed(56.0), pad: ui.Insets { left: 20.0, top: 15.0, right: 20.0, bottom: 15.0 } }) { mut v =>
+            v.field("query", "Приложение или команда", s.query, ui.FieldSpec { h: .Fixed(26.0), style: input }, { move text => .Query(text) })
+            v.on_key(.Down, ui.Mods {}, .Move(1))
+            v.on_key(.Up, ui.Mods {}, .Move(-1))
+            v.on_key(.Enter, ui.Mods {}, .Run)
+            v.on_key(.Escape, ui.Mods {}, .Hide)
+        }
+        v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
+        v.col("list", ui.Box { gap: 2.0, pad: ui.Insets.all(8.0) }) { mut v =>
+            for i in 0..s.results.len() {
+                let at = s.results[i]
+                let style = if i == s.selected { active } else { row }
+                v.row_ix(at, ui.Box { h: .Fixed(40.0), gap: 12.0, align: .Center, style }) { mut v =>
+                    if s.items[at].action == .Open {
+                        v.image("icon", size, icon_of(s, s.items[at].key))
+                    } else {
+                        v.system_symbol("icon", s.items[at].symbol, 28.0, 17.0, 0u8, .Color { color: white })
+                    }
+                    v.text("name", s.items[at].name, label)
+                }
+                v.on_click(.Pick(i))
+            }
+        }
+    }
+}
+
+/// Uploads icons the current results still lack. Returns whether any were added.
+fn load_icons(mut s: State, mut w: ui.Window) -> bool needs { ui.WindowHost, Mac } {
+    let added = false
+    for at in s.results {
+        if s.items[at].action != .Open || !icon_of(s, s.items[at].key).is_none() { continue }
+        let pixels: Vec<u8> = Vec.filled(ICON_SIDE * ICON_SIDE * 4, 0u8)
+        if Mac.icon(std.bytes.of_str(s.items[at].key).view_of(), mut pixels, ICON_SIDE) != 1 { continue }
+        let image = w.upload_image(pixels.view_of(), ICON_SIDE, ICON_SIDE)
+        if image.is_none() { continue }
+        s.icons.push(Icon { key: s.items[at].key.clone(), image })
+        added = true
+    }
+    added
+}
+
+/// Finishes setup once the window exists. Returns false when the hotkey is taken.
+fn start(mut s: State, mut w: ui.Window) -> bool needs { ui.WindowHost, Mac } {
+    let _ = w.set_dock_icon_visible(false)
+    let _ = w.set_glass(ui.GlassKnobs.glass(.Regular, 20.0))
+    s.menu_fd = Mac.start()
+    w.register_hotkey(HOTKEY, KEY_SPACE, ui.Mods { opt: true })
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, Mac } {
+        let home = std.sys.Env.var("HOME") ?? ""
+        let folder = std.sys.Env.var("BLOUNCHER_DATA") ?? "$home/Library/Application Support/Blouncher"
+        std.sys.Fs.create_dir(folder) catch { std.sys.IoError { .. } => {} }
+        let usage = Usage.decode(std.sys.Fs.read_text("$folder/usage.tsv") ?? "")
+        let s = State { home, folder, usage }
+        reload(mut s)
+        refresh(mut s)
+
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer r.close()
+        r.set_quit_policy(.Explicit)
+        let started = false
+        while r.next(mut s, shell, draw, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) }) {
+            let again = false
+            let open = r.with_window(ui.app.MAIN) { mut w =>
+                if !started {
+                    started = true
+                    again = true
+                    if !start(mut s, mut w) { std.sys.Stdio.eprintln("blouncher: ⌥Space is taken by another app") }
+                    std.sys.Stdio.eprintln("ready")
+                }
+                if load_icons(mut s, mut w) { again = true }
+            }
+            if !open { return 2 }
+            if again { r.invalidate(ui.app.MAIN); r.wake_now() }
+        }
+        0
+    }
+}

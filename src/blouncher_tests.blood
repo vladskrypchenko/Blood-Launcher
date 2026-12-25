@@ -1,0 +1,78 @@
+namespace blouncher
+
+priv fn rank(q: str, name: str) -> i64 {
+    score(std.bytes.of_str(q).view_of(), std.bytes.of_str(name).view_of())
+}
+
+priv fn app(name: str) -> Item { Item { key: name.clone(), name: name.clone(), terms: [folded(name)] } }
+
+test "match tiers keep their order" {
+    let prefix = rank("co", "console")
+    let word = rank("co", "visual code")
+    let inside = rank("co", "disco")
+    let scattered = rank("co", "clock tower")
+    assert prefix > word && word > inside && inside > scattered && scattered > 0
+    assert rank("co", "safari") == 0 && rank("", "safari") == 0 && rank("longer", "long") == 0
+}
+
+test "usage reorders inside a tier, never across" {
+    let items: Vec<Item> = [app("Calculator"), app("Calendar"), app("Medical")]
+    let u = Usage {}
+    assert search("cal", items, u, false, 0, 8)[0] == 1
+    for _ in 0..200u64 { u.record("Medical", 0) }
+    u.record("Calculator", 0)
+    let found = search("cal", items, u, false, 0, 8)
+    assert found.len() == 3 && found[0] == 0 && found[1] == 1 && found[2] == 2
+}
+
+test "empty query lists used items first and hides unused commands" {
+    let items = commands(true)
+    items.push(app("Alpha"))
+    items.push(app("Beta"))
+    let u = Usage {}
+    u.record("Beta", 0)
+    let found = search("", items, u, false, 0, 8)
+    assert found.len() == 2 && items[found[0]].name == "Beta"
+}
+
+test "commands answer to Russian and English" {
+    let items = commands(true)
+    for q in ["кофеин", "CAFF", "awake", "засып", " не "] {
+        let found = search(q, items, Usage {}, false, 0, 8)
+        assert found.len() > 0 && items[found[0]].action == .Awake(120, false)
+    }
+}
+
+test "lid commands need a lid and rank below plain ones" {
+    let items = commands(true)
+    for q in ["крышк", "lid", "закрыт"] {
+        assert items[search(q, items, Usage {}, false, 0, 1)[0]].action == .Awake(120, true)
+    }
+    for item in commands(false) { assert !std.text.contains(item.key, "lid") }
+}
+
+test "allowing sleep is offered only while awake" {
+    let items = commands(true)
+    let u = Usage {}
+    for _ in 0..50u64 { u.record("awake.off", 0) }
+    assert items[search("разр", items, u, true, 0, 1)[0]].action == .Sleep
+    assert items[search("caff", items, u, false, 0, 1)[0]].action == .Awake(120, false)
+}
+
+test "usage fades and survives a round trip" {
+    let u = Usage {}
+    u.record("/Applications/A B.app", 1000)
+    let fresh = u.boost("/Applications/A B.app", 1000)
+    assert fresh > 0 && u.boost("/Applications/A B.app", 1000 + FADE_S) < fresh
+    let back = Usage.decode(u.encode())
+    assert back.boost("/Applications/A B.app", 1000) == fresh
+    assert Usage.decode("junk\nx\ty\tz\n1\t2").encode() == ""
+}
+
+test "awake ends on time or on a low battery" {
+    let timed = Awake.start(30, false, 1000)
+    assert !timed.has_to_end(2799, 100) && timed.has_to_end(2800, 100)
+    let open = Awake.start(0, true, 1000)
+    assert !open.has_to_end(999999999, 11) && open.has_to_end(1000, 10)
+    assert !Awake.Off.has_to_end(0, 1)
+}

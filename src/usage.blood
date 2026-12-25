@@ -1,0 +1,49 @@
+/// How often and how recently each item was opened.
+namespace blouncher
+
+/// Two weeks without use halves an item's weight.
+const FADE_S: i64 = 1209600
+
+struct Used { key: str, weight: i64, at: i64 }
+
+pub struct Usage { priv list: Vec<Used> = [] }
+
+/// `weight` is in thousandths of one launch.
+priv fn faded(u: Used, now: i64) -> i64 {
+    let age = std.num.max<i64>(now - u.at, 0)
+    u.weight * FADE_S / (FADE_S + age)
+}
+
+/// 0 to 899, so it can't lift an item over the next match tier.
+pub fn Usage.boost(u: Usage, key: str, now: i64) -> i64 {
+    for used in u.list {
+        if used.key == key { let w = faded(used, now); return 899 * w / (w + 3000) }
+    }
+    0
+}
+
+pub fn Usage.record(mut u: Usage, key: str, now: i64) {
+    for used in mut u.list {
+        if used.key == key { used.weight = faded(used, now) + 1000; used.at = now; return }
+    }
+    u.list.push(Used { key: key.clone(), weight: 1000, at: now })
+}
+
+pub fn Usage.encode(u: Usage) -> str {
+    let out = ""
+    for used in u.list { out.push("${used.weight}\t${used.at}\t${used.key}\n") }
+    out
+}
+
+/// Skips lines it can't read, so a damaged file costs only those items' history.
+pub fn Usage.decode(text: str) -> Usage {
+    let u = Usage {}
+    for line in std.text.lines(text) {
+        let parts = std.text.split(line, "\t")
+        if parts.len() != 3 { continue }
+        let weight = std.num.parse_i64(parts[0]) ?? 0
+        let at = std.num.parse_i64(parts[1]) ?? 0
+        if weight > 0 && weight < 1000000000 { u.list.push(Used { key: parts[2].clone(), weight, at }) }
+    }
+    u
+}

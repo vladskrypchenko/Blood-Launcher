@@ -1,0 +1,24 @@
+/// When keeping the Mac awake has to end.
+namespace blouncher
+
+/// On battery at or below this charge, the Mac is allowed to sleep again. The lid helper has the same number.
+pub const BATTERY_FLOOR: u64 = 10
+
+@derive(Copy, Eq, Show)
+pub enum Awake {
+    Off
+    /// `until` is Unix seconds, 0 until turned off. `lid` is staying awake with the lid closed too.
+    On { until: i64, lid: bool }
+}
+
+pub fn Awake.start(minutes: u64, lid: bool, now: i64) -> Awake {
+    .On { until: if minutes == 0 { 0 } else { now + minutes.to_i64() * 60 }, lid }
+}
+
+/// `battery` is the charge while discharging, or 100 on power.
+pub fn Awake.has_to_end(a: Awake, now: i64, battery: u64) -> bool {
+    match a {
+        .Off => false
+        .On { until, .. } => battery <= BATTERY_FLOOR || (until > 0 && now >= until)
+    }
+}
