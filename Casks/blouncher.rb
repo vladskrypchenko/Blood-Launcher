@@ -4,7 +4,7 @@ cask "blouncher" do
 
   url "https://github.com/vladskrypchenko/blouncher/releases/download/v#{version}/Blouncher-#{version}-arm64.zip"
   name "Blouncher"
-  desc "Small launcher with clipboard history, dictation, translation and a keep-awake mode"
+  desc "Launcher with clipboard history, dictation, translation and keep-awake"
   homepage "https://github.com/vladskrypchenko/blouncher"
 
   depends_on arch: :arm64

@@ -16,10 +16,11 @@ One small app in the menu bar, written in [Blood](https://blood-lang.org).
 
 ```sh
 brew tap vladskrypchenko/blouncher https://github.com/vladskrypchenko/blouncher
+brew trust --cask vladskrypchenko/blouncher/blouncher
 brew install --cask vladskrypchenko/blouncher/blouncher
 ```
 
-It needs a Mac with Apple silicon and macOS 26 or later. To update, run `brew upgrade --cask blouncher`.
+Homebrew asks for the second line before it installs anything from outside its own catalog. The app needs a Mac with Apple silicon and macOS 26 or later. To update, run `brew upgrade --cask blouncher`.
 
 Apple hasn't notarized the app, so macOS blocks the first launch. Allow it in **System Settings → Privacy & Security → Open Anyway**. The menu, the settings and every message are in 🇺🇸 English, 🇺🇦 Українська and ru.
 
