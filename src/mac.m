@@ -2,8 +2,10 @@
 // Closing the lid is a root setting, so src/lid/helper.m changes it and this file only asks.
 // Everything here runs on the main thread. Menu choices reach Blood as codes through a pipe.
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <IOKit/pwr_mgt/IOPMLib.h>
 #import <ServiceManagement/ServiceManagement.h>
+#include "mac.h"
 #include "power.h"
 #include <objc/runtime.h>
 #include <fcntl.h>
@@ -12,7 +14,7 @@
 
 // Codes, matched in main.blood. MENU_AWAKE + minutes keeps the Mac awake, 0 minutes until turned off.
 // MENU_LID + minutes does so with the lid closed too.
-enum { MENU_OPEN = 1, MENU_SLEEP = 2, MENU_QUIT = 3, MENU_SETTINGS = 4, MENU_AWAKE = 1000, MENU_LID = 100000 };
+enum { MENU_OPEN = 1, MENU_SLEEP = 2, MENU_QUIT = 3, MENU_SETTINGS = 4, MENU_CLIPS = 5, MENU_SETUP = 6, MENU_DICTATE = 20, MENU_AWAKE = 1000, MENU_LID = 100000 };
 
 static int g_pipe[2] = { -1, -1 };
 static NSStatusItem *g_item;
@@ -27,20 +29,23 @@ static xpc_connection_t g_helper;
 /// Why the last request ended or failed, for the menu.
 static NSString *g_note;
 
-static NSString *text(const uint8_t *bytes, size_t len) {
+NSString *text(const uint8_t *bytes, size_t len) {
     return [[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding];
 }
 
+uint64_t g_language;
+NSString *say(NSString *en, NSString *uk, NSString *ru) { return g_language == 1 ? uk : g_language == 2 ? ru : en; }
+
 int64_t mac_now(void) { return (int64_t)time(NULL); }
 
-static void choose_code(uint32_t code) { (void)!write(g_pipe[1], &code, sizeof(code)); }
+void choose_code(uint32_t code) { (void)!write(g_pipe[1], &code, sizeof(code)); }
 
 static NSString *awake_title(void) {
-    if (!g_awake) return @"Сон разрешён";
-    if (g_until == 0) return @"Не засыпает, пока не выключишь";
+    if (!g_awake) return say(@"Sleep is allowed", @"Сон дозволено", @"Сон разрешён");
+    if (g_until == 0) return say(@"Awake until you turn it off", @"Не засинає, поки не вимкнеш", @"Не засыпает, пока не выключишь");
     int64_t minutes = MAX(1, (g_until - mac_now() + 59) / 60);
-    if (minutes < 60) return [NSString stringWithFormat:@"Не засыпает ещё %lld мин", minutes];
-    return [NSString stringWithFormat:@"Не засыпает ещё %lld ч %lld мин", minutes / 60, minutes % 60];
+    if (minutes < 60) return [NSString stringWithFormat:say(@"Awake for %lld more min", @"Не засинає ще %lld хв", @"Не засыпает ещё %lld мин"), minutes];
+    return [NSString stringWithFormat:say(@"Awake for %lld h %lld min", @"Не засинає ще %lld год %lld хв", @"Не засыпает ещё %lld ч %lld мин"), minutes / 60, minutes % 60];
 }
 
 @interface MenuTarget : NSObject <NSMenuDelegate>
@@ -51,6 +56,10 @@ static NSString *awake_title(void) {
     if (sender.tag == MENU_SETTINGS) [SMAppService openSystemSettingsLoginItems];
     else choose_code((uint32_t)sender.tag);
 }
+- (void)reopen:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply {
+    (void)event; (void)reply;
+    choose_code(MENU_OPEN);
+}
 - (void)add:(NSString *)title code:(NSInteger)code to:(NSMenu *)menu {
     NSMenuItem *item = [menu addItemWithTitle:title action:@selector(choose:) keyEquivalent:@""];
     item.target = self;
@@ -58,28 +67,39 @@ static NSString *awake_title(void) {
 }
 - (void)menuNeedsUpdate:(NSMenu *)menu {
     [menu removeAllItems];
-    [self add:@"Открыть" code:MENU_OPEN to:menu];
-    menu.itemArray.lastObject.keyEquivalent = @" ";
-    menu.itemArray.lastObject.keyEquivalentModifierMask = NSEventModifierFlagOption;
+    [self add:say(@"Open", @"Відкрити", @"Открыть") code:MENU_OPEN to:menu];
+    keys_show(menu.itemArray.lastObject, 0);
+    [self add:say(@"Clipboard History", @"Історія буфера", @"История буфера") code:MENU_CLIPS to:menu];
+    keys_show(menu.itemArray.lastObject, 1);
     [menu addItem:NSMenuItem.separatorItem];
-    [menu addItemWithTitle:awake_title() action:nil keyEquivalent:@""];
-    if (g_lid == LID_HELD) [menu addItemWithTitle:@"Крышку можно закрыть" action:nil keyEquivalent:@""];
-    if (g_lid == LID_WAITS) [self add:@"Для закрытой крышки нужно разрешение…" code:MENU_SETTINGS to:menu];
-    if (g_note) [menu addItemWithTitle:g_note action:nil keyEquivalent:@""];
-    if (g_awake) [self add:@"Разрешить сон" code:MENU_SLEEP to:menu];
-    [self add:@"Не засыпать 30 минут" code:MENU_AWAKE + 30 to:menu];
-    [self add:@"Не засыпать 1 час" code:MENU_AWAKE + 60 to:menu];
-    [self add:@"Не засыпать 2 часа" code:MENU_AWAKE + 120 to:menu];
-    [self add:@"Не засыпать, пока не выключу" code:MENU_AWAKE to:menu];
-    if (power_has_lid()) {
-        NSMenu *lid = [NSMenu new];
-        [self add:@"1 час" code:MENU_LID + 60 to:lid];
-        [self add:@"2 часа" code:MENU_LID + 120 to:lid];
-        [self add:@"Пока не выключу" code:MENU_LID to:lid];
-        [menu addItemWithTitle:@"С закрытой крышкой" action:nil keyEquivalent:@""].submenu = lid;
+    uint64_t taken = keys_hold();
+    NSString *title = say(@"Dictate", @"Диктування", @"Диктовка");
+    for (uint64_t slot = 2; title; title = keys_target(++slot)) {
+        bool busy = taken >> slot & 1;
+        [self add:busy ? [title stringByAppendingString:say(@" (shortcut is taken)", @" (сполучення зайняте)", @" (сочетание занято)")] : title code:MENU_DICTATE + (NSInteger)slot - 2 to:menu];
+        if (!busy) keys_show(menu.itemArray.lastObject, slot);
     }
     [menu addItem:NSMenuItem.separatorItem];
-    [self add:@"Завершить Blouncher" code:MENU_QUIT to:menu];
+    [menu addItemWithTitle:awake_title() action:nil keyEquivalent:@""];
+    if (g_lid == LID_HELD) [menu addItemWithTitle:say(@"You can close the lid", @"Кришку можна закрити", @"Крышку можно закрыть") action:nil keyEquivalent:@""];
+    if (g_lid == LID_WAITS) [self add:say(@"The closed lid needs your permission…", @"Для закритої кришки потрібен дозвіл…", @"Для закрытой крышки нужно разрешение…") code:MENU_SETTINGS to:menu];
+    if (g_note) [menu addItemWithTitle:g_note action:nil keyEquivalent:@""];
+    if (g_awake) [self add:say(@"Allow Sleep", @"Дозволити сон", @"Разрешить сон") code:MENU_SLEEP to:menu];
+    [self add:say(@"Keep Awake for 30 Minutes", @"Не засинати 30 хвилин", @"Не засыпать 30 минут") code:MENU_AWAKE + 30 to:menu];
+    [self add:say(@"Keep Awake for 1 Hour", @"Не засинати 1 годину", @"Не засыпать 1 час") code:MENU_AWAKE + 60 to:menu];
+    [self add:say(@"Keep Awake for 2 Hours", @"Не засинати 2 години", @"Не засыпать 2 часа") code:MENU_AWAKE + 120 to:menu];
+    [self add:say(@"Keep Awake Until I Turn It Off", @"Не засинати, поки не вимкну", @"Не засыпать, пока не выключу") code:MENU_AWAKE to:menu];
+    if (power_has_lid()) {
+        NSMenu *lid = [NSMenu new];
+        [self add:say(@"1 Hour", @"1 година", @"1 час") code:MENU_LID + 60 to:lid];
+        [self add:say(@"2 Hours", @"2 години", @"2 часа") code:MENU_LID + 120 to:lid];
+        [self add:say(@"Until I Turn It Off", @"Поки не вимкну", @"Пока не выключу") code:MENU_LID to:lid];
+        [menu addItemWithTitle:say(@"With the Lid Closed", @"Із закритою кришкою", @"С закрытой крышкой") action:nil keyEquivalent:@""].submenu = lid;
+    }
+    [menu addItem:NSMenuItem.separatorItem];
+    [self add:say(@"Settings…", @"Параметри…", @"Настройки…") code:MENU_SETUP to:menu];
+    menu.itemArray.lastObject.keyEquivalent = @",";
+    [self add:say(@"Quit Blouncher", @"Завершити Blouncher", @"Завершить Blouncher") code:MENU_QUIT to:menu];
 }
 @end
 
@@ -91,11 +111,61 @@ static NSApplicationTerminateReply quit_now(id self, SEL _cmd, NSApplication *ap
 }
 
 static void draw_status(void) {
-    NSString *symbol = g_lid == LID_HELD ? @"laptopcomputer" : g_awake ? @"cup.and.saucer.fill" : @"command";
+    NSString *symbol = g_lid == LID_HELD ? @"laptopcomputer" : g_awake ? @"cup.and.saucer.fill" : @"drop.fill";
     NSImage *image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:@"Blouncher"];
     image.template = YES;
     g_item.button.image = image;
     g_item.button.toolTip = g_awake ? awake_title() : @"Blouncher";
+}
+
+// The panel. Three things here were first worked out by Bloodlight (MIT, github.com/sutekimeppou/bloodlight):
+// moving to the active Space, hiding at once with the keyboard's loss, and not waiting for a frame while hidden.
+static NSPanel *g_panel;
+static bool g_shown;
+
+@interface PanelLayer : CAMetalLayer
+@end
+
+@implementation PanelLayer
+// Until a panel just put on screen counts as visible, macOS takes no frames from it and has only three to give.
+// Asking for another would stop the app for a second.
+- (id<CAMetalDrawable>)nextDrawable {
+    static bool asked;
+    if (!g_panel.visible || g_panel.occlusionState & NSWindowOcclusionStateVisible) asked = false;
+    else if (asked) return nil;
+    else asked = true;
+    return [super nextDrawable];
+}
+@end
+
+static CALayer *metal_layer(CALayer *layer) {
+    if ([layer isMemberOfClass:CAMetalLayer.class]) return layer;
+    for (CALayer *inner in layer.sublayers) {
+        CALayer *found = metal_layer(inner);
+        if (found) return found;
+    }
+    return nil;
+}
+
+static void prepare_panel(NSPanel *panel) {
+    g_panel = panel;
+    // The ui package keeps AppKit's 250 ms fade when a panel hides, and has no setting for it.
+    panel.animationBehavior = NSWindowAnimationBehaviorNone;
+    // In every Space, as the ui package sets it, macOS loses a hidden panel once an app leaves full screen.
+    panel.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenAuxiliary;
+    CALayer *layer = metal_layer(panel.contentView.layer);
+    if (layer) object_setClass(layer, PanelLayer.class);
+    // The glass turns grey as soon as another window has the keyboard, a moment before Blood hides the panel.
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserverForName:NSWindowDidResignKeyNotification object:panel queue:nil usingBlock:^(NSNotification *n) { (void)n; g_panel.alphaValue = 0; }];
+    [center addObserverForName:NSWindowDidBecomeKeyNotification object:panel queue:nil usingBlock:^(NSNotification *n) { (void)n; g_panel.alphaValue = g_shown; }];
+    panel.alphaValue = 0;
+}
+
+/// Lets the panel be seen or not, apart from being on screen. A panel just opened still has its last picture.
+void mac_set_shown(uint64_t shown) {
+    g_shown = shown;
+    g_panel.alphaValue = shown;
 }
 
 /// Adds the menu bar item. Returns the descriptor that becomes readable on a menu choice, or -1.
@@ -109,16 +179,18 @@ int32_t mac_start(void) {
         SEL quit = @selector(applicationShouldTerminate:);
         Method reply = class_getInstanceMethod([(NSObject *)NSApp.delegate class], quit);
         if (reply) method_setImplementation(reply, (IMP)quit_now);
+        keys_start();
         g_target = [MenuTarget new];
         g_item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
         NSMenu *menu = [NSMenu new];
         menu.delegate = g_target;
         g_item.menu = menu;
         draw_status();
-        // The ui package keeps AppKit's 250 ms fade when a panel hides, and has no setting for it.
         for (NSWindow *window in NSApp.windows) {
-            if ([window isKindOfClass:NSPanel.class]) window.animationBehavior = NSWindowAnimationBehaviorNone;
+            if ([window isKindOfClass:NSPanel.class]) prepare_panel((NSPanel *)window);
         }
+        // Opening the app while it runs shows the panel.
+        [NSAppleEventManager.sharedAppleEventManager setEventHandler:g_target andSelector:@selector(reopen:reply:) forEventClass:kCoreEventClass andEventID:kAEReopenApplication];
         return g_pipe[0];
     }
 }
@@ -135,10 +207,10 @@ static void lid_over(int64_t reason) {
     g_lid = LID_NONE;
     switch (reason) {
         case LID_TIME: g_note = nil; break;
-        case LID_BATTERY: g_note = @"Сон разрешён: батарея почти разряжена"; break;
-        case LID_HEAT: g_note = @"Сон разрешён: Mac перегрелся"; break;
-        case LID_TAKEN: g_note = @"Крышка: сон уже отключила другая программа"; break;
-        default: g_note = @"Закрывать крышку нельзя: помощник не ответил";
+        case LID_BATTERY: g_note = say(@"Sleep is allowed: the battery is almost empty", @"Сон дозволено: батарея майже розряджена", @"Сон разрешён: батарея почти разряжена"); break;
+        case LID_HEAT: g_note = say(@"Sleep is allowed: the Mac is too hot", @"Сон дозволено: Mac перегрівся", @"Сон разрешён: Mac перегрелся"); break;
+        case LID_TAKEN: g_note = say(@"Lid: another app has turned sleep off already", @"Кришка: сон уже вимкнула інша програма", @"Крышка: сон уже отключила другая программа"); break;
+        default: g_note = say(@"Don't close the lid: the helper did not answer", @"Закривати кришку не можна: помічник не відповів", @"Закрывать крышку нельзя: помощник не ответил");
     }
     if (reason == LID_TIME || reason == LID_BATTERY || reason == LID_HEAT) choose_code(MENU_SLEEP);
     draw_status();
@@ -263,27 +335,34 @@ void mac_panel_origin(float width, float height, float *x, float *y) {
     }
 }
 
-/// Draws the app's icon as side x side straight-alpha RGBA. Returns 1 on success.
+bool draw_pixels(uint8_t *out, size_t w, size_t h, void (^draw)(CGContextRef ctx)) {
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(out, w, h, 8, w * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    if (!ctx) return false;
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+    draw(ctx);
+    CGContextRelease(ctx);
+    for (size_t i = 0; i < w * h * 4; i += 4) {
+        uint8_t a = out[i + 3];
+        if (a == 0 || a == 255) continue;
+        for (int c = 0; c < 3; c++) out[i + (size_t)c] = (uint8_t)MIN(255, out[i + (size_t)c] * 255 / a);
+    }
+    return true;
+}
+
+/// Draws the app's icon, side x side. Returns 1 on success.
 uint64_t mac_icon(const uint8_t *path, size_t path_len, uint8_t *out, size_t out_len, uint64_t side) {
     @autoreleasepool {
         if (out_len < side * side * 4) return 0;
         memset(out, 0, out_len);
-        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        CGContextRef ctx = CGBitmapContextCreate(out, side, side, 8, side * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
-        CGColorSpaceRelease(space);
-        if (!ctx) return 0;
         NSImage *icon = [NSWorkspace.sharedWorkspace iconForFile:text(path, path_len)];
-        [NSGraphicsContext saveGraphicsState];
-        NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:ctx flipped:NO];
-        [icon drawInRect:NSMakeRect(0, 0, side, side)];
-        [NSGraphicsContext restoreGraphicsState];
-        CGContextRelease(ctx);
-        for (size_t i = 0; i < side * side * 4; i += 4) {
-            uint8_t a = out[i + 3];
-            if (a == 0 || a == 255) continue;
-            for (int c = 0; c < 3; c++) out[i + (size_t)c] = (uint8_t)MIN(255, out[i + (size_t)c] * 255 / a);
-        }
-        return 1;
+        return draw_pixels(out, side, side, ^(CGContextRef ctx) {
+            [NSGraphicsContext saveGraphicsState];
+            NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:ctx flipped:NO];
+            [icon drawInRect:NSMakeRect(0, 0, side, side)];
+            [NSGraphicsContext restoreGraphicsState];
+        });
     }
 }
 

@@ -1,0 +1,66 @@
+/// The languages: the three the app speaks, and those it can translate into.
+namespace blouncher
+
+/// What the app itself is written in. English unless chosen otherwise.
+@derive(Copy, Eq)
+enum Lang { En, Uk, Ru }
+
+const LANGS: [Lang; 3] = [.En, .Uk, .Ru]
+
+/// Every text of the app stands where it is used, in all three languages. The C files have the same, see mac.h.
+fn Lang.say(l: Lang, en: str, uk: str, ru: str) -> str { match l { .En => en.clone(), .Uk => uk.clone(), .Ru => ru.clone() } }
+
+fn Lang.code(l: Lang) -> u64 { match l { .En => 0, .Uk => 1, .Ru => 2 } }
+
+/// A language by its code, its own name, which is how it is shown everywhere, and its English name for Claude.
+struct Tongue { code: str, name: str, english: str }
+
+/// The first three are those of the app and of speech, in the order of Lang.
+/// No Kazakh: Haiku answered in Russian or Ukrainian instead about every other time.
+const TONGUES: [Tongue; 39] = [
+    Tongue { code: "en", name: "🇺🇸 English", english: "English" }
+    Tongue { code: "uk", name: "🇺🇦 Українська", english: "Ukrainian" }
+    Tongue { code: "ru", name: "ru", english: "Russian" }
+    Tongue { code: "ar", name: "🇸🇦 العربية", english: "Arabic" }
+    Tongue { code: "az", name: "🇦🇿 Azərbaycanca", english: "Azerbaijani" }
+    Tongue { code: "bg", name: "🇧🇬 Български", english: "Bulgarian" }
+    Tongue { code: "cs", name: "🇨🇿 Čeština", english: "Czech" }
+    Tongue { code: "da", name: "🇩🇰 Dansk", english: "Danish" }
+    Tongue { code: "de", name: "🇩🇪 Deutsch", english: "German" }
+    Tongue { code: "et", name: "🇪🇪 Eesti", english: "Estonian" }
+    Tongue { code: "el", name: "🇬🇷 Ελληνικά", english: "Greek" }
+    Tongue { code: "es", name: "🇪🇸 Español", english: "Spanish" }
+    Tongue { code: "fr", name: "🇫🇷 Français", english: "French" }
+    Tongue { code: "he", name: "🇮🇱 עברית", english: "Hebrew" }
+    Tongue { code: "hi", name: "🇮🇳 हिन्दी", english: "Hindi" }
+    Tongue { code: "hr", name: "🇭🇷 Hrvatski", english: "Croatian" }
+    Tongue { code: "hy", name: "🇦🇲 Հայերեն", english: "Armenian" }
+    Tongue { code: "id", name: "🇮🇩 Bahasa Indonesia", english: "Indonesian" }
+    Tongue { code: "it", name: "🇮🇹 Italiano", english: "Italian" }
+    Tongue { code: "ja", name: "🇯🇵 日本語", english: "Japanese" }
+    Tongue { code: "ka", name: "🇬🇪 ქართული", english: "Georgian" }
+    Tongue { code: "ko", name: "🇰🇷 한국어", english: "Korean" }
+    Tongue { code: "lv", name: "🇱🇻 Latviešu", english: "Latvian" }
+    Tongue { code: "lt", name: "🇱🇹 Lietuvių", english: "Lithuanian" }
+    Tongue { code: "hu", name: "🇭🇺 Magyar", english: "Hungarian" }
+    Tongue { code: "nl", name: "🇳🇱 Nederlands", english: "Dutch" }
+    Tongue { code: "no", name: "🇳🇴 Norsk", english: "Norwegian" }
+    Tongue { code: "pl", name: "🇵🇱 Polski", english: "Polish" }
+    Tongue { code: "pt", name: "🇵🇹 Português", english: "Portuguese" }
+    Tongue { code: "ro", name: "🇷🇴 Română", english: "Romanian" }
+    Tongue { code: "sr", name: "🇷🇸 Srpski", english: "Serbian" }
+    Tongue { code: "sk", name: "🇸🇰 Slovenčina", english: "Slovak" }
+    Tongue { code: "sl", name: "🇸🇮 Slovenščina", english: "Slovenian" }
+    Tongue { code: "fi", name: "🇫🇮 Suomi", english: "Finnish" }
+    Tongue { code: "sv", name: "🇸🇪 Svenska", english: "Swedish" }
+    Tongue { code: "th", name: "🇹🇭 ไทย", english: "Thai" }
+    Tongue { code: "tr", name: "🇹🇷 Türkçe", english: "Turkish" }
+    Tongue { code: "vi", name: "🇻🇳 Tiếng Việt", english: "Vietnamese" }
+    Tongue { code: "zh", name: "🇨🇳 中文", english: "Chinese" }
+]
+
+/// The place of a language in TONGUES by its code.
+fn tongue_of(code: str) -> Option<u64> {
+    for i in 0..TONGUES.len() { if TONGUES[i].code == code { return .Some(i) } }
+    .None
+}

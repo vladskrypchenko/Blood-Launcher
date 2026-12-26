@@ -8,11 +8,12 @@ Package {
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
     ]
     ffi: Ffi {
-        symbols: ["mac_*"]
+        symbols: ["mac_*", "db_*", "clip_*", "voice_*", "claude_*", "capsule_*", "keys_*", "setup_*"]
         macos: Link {
-            c_sources: ["mac.m", "power.c"]
-            c_flags: ["-fobjc-arc", "-O2", "-Wall", "-Wextra", "-Werror"]
-            frameworks: ["AppKit", "IOKit", "ServiceManagement"]
+            c_sources: ["mac.m", "clip.m", "power.c", "db.c", "voice.m", "speech.m", "claude.m", "capsule.m", "keys.m", "setup.m"]
+            c_flags: ["-fobjc-arc", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-unguarded-availability-new"]
+            frameworks: ["AppKit", "IOKit", "ServiceManagement", "ApplicationServices", "ImageIO", "QuartzCore", "QuickLookThumbnailing", "UniformTypeIdentifiers", "Vision", "AVFAudio", "AudioToolbox", "CoreAudio", "Carbon", "Security"]
+            libs: ["sqlite3", "z"]
         }
     }
 }

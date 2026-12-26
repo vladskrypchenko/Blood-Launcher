@@ -1,60 +1,141 @@
-# Blouncher
+<div align="center">
 
-Своё приложение для macOS 26+: запуск программ, режим «не засыпать», история буфера, голосовой ввод с переводом.
-Написано на Blood 0.0.23, вызовы macOS — в `src/mac.m`.
+<img src="docs/assets/hero.svg" alt="Blouncher. A stupidly small launcher for macOS, written in Blood." width="100%">
 
-| Что | Состояние |
+**Launch apps, paste from history, speak a message in another language, keep the Mac awake.**<br>
+One small app in the menu bar, written in [Blood](https://blood-lang.org).
+
+[Install](#install) · [Features](#launch) · [Written in Blood](#written-in-blood) · [Guide](docs/guide.md) · [Build it](docs/building.md)
+
+</div>
+
+> [!WARNING]
+> **Blouncher is young, and Blood is early pre-alpha.** So far it has been tested on one Mac. Expect rough edges, and please [open an issue](https://github.com/vladskrypchenko/blouncher/issues) when you hit one.
+
+## Install
+
+```sh
+brew tap vladskrypchenko/blouncher https://github.com/vladskrypchenko/blouncher
+brew install --cask vladskrypchenko/blouncher/blouncher
+```
+
+It needs a Mac with Apple silicon and macOS 26 or later. To update, run `brew upgrade --cask blouncher`.
+
+Apple hasn't notarized the app, so macOS blocks the first launch. Allow it in **System Settings → Privacy & Security → Open Anyway**. The menu, the settings and every message are in 🇺🇸 English, 🇺🇦 Українська and ru.
+
+<img src="docs/assets/numbers.svg" alt="10.5 ms from the shortcut to the panel. 2.6 MB to download, and 35 MB more for speech. 52 MB of memory with the panel open. 0.1% of a CPU core while it waits." width="100%">
+
+<sub>Measured on an M4 with version 0.2.0. The first number is the median of 25 openings, from macOS reporting the shortcut to the panel on the screen. The last one is an average over five idle minutes.</sub>
+
+## Launch
+
+<img src="docs/assets/launch.png" alt="The panel with the letters ca typed in. Calendar comes first, then Calculator, then the commands that keep the Mac awake." width="100%">
+
+- <kbd>⌥</kbd> <kbd>Space</kbd> opens it over any app, full screen ones included.
+- It remembers what you opened for each query and puts it first next time. Old habits fade.
+- Everything the app does is a command here too: dictation, translation, staying awake, each page of the settings.
+
+## Clipboard
+
+<img src="docs/assets/clipboard.png" alt="The clipboard history: text, an image, a color, a link, a file and an email address, with a large preview of the image." width="100%">
+
+- <kbd>⌥</kbd> <kbd>V</kbd> shows what you copied, <kbd>↵</kbd> pastes it into the app you came from.
+- Search all of it as you type, or show only images, links, files, colors or emails.
+- Pin what you need often and paste it with <kbd>⌘</kbd> <kbd>1</kbd> to <kbd>⌘</kbd> <kbd>0</kbd>. Edit an entry, copy the text out of a picture, paste without formatting: <kbd>⌘</kbd> <kbd>K</kbd> has the rest.
+- What password managers mark as secret is never recorded.
+
+## Speak
+
+<img src="docs/assets/speak.svg" alt="A sentence said in Russian comes out as a finished message in English, Ukrainian, German or Polish." width="100%">
+
+- <kbd>⌥</kbd> <kbd>/</kbd> types what you say. <kbd>⌥</kbd> <kbd>.</kbd> types it in English, <kbd>⌥</kbd> <kbd>,</kbd> in Ukrainian. Tap the shortcut or hold it.
+- It translates into 39 languages. Pick up to ten and give each its own shortcut.
+- The result is a message, not a transcript. Fillers go, corrections are applied, and the tone fits the app you write in.
+- Speech is recognized on your Mac by [TinyASR](https://github.com/dkaraush/tinyasr), or by [Soniox](https://soniox.com) if you add a key.
+- Claude Haiku 5.5 translates, through the Claude subscription you have in Claude Code or with an API key.
+
+## Stay awake
+
+<img src="docs/assets/awake.svg" alt="A closed laptop at night. The lid is shut, the work goes on." width="100%">
+
+- For 30 minutes, 1 or 2 hours, or until you turn it off.
+- **With the lid closed too**, with no external display and no charger. A small helper turns sleep off, and only for that time.
+- The helper watches on its own. It gives sleep back at 10% battery, when the Mac gets hot, and when Blouncher quits or crashes. After a power cut it does so at the next start.
+
+## Settings
+
+<img src="docs/assets/settings.png" alt="The translation page of the settings: four languages, each with a shortcut, and a button to add one more." width="100%">
+
+- Every shortcut can be changed, and one that is already taken is refused.
+- API keys go to the Keychain. Copy a key on its website, come back, and it is picked up, checked and erased from the clipboard history.
+- The permissions page shows what macOS will ask, step by step.
+
+## Written in Blood
+
+[Blood](https://github.com/anomalyco/blood) is a new systems language: memory-safe, compiled to native code, without a garbage collector. Blouncher is a bet that it can already carry a real Mac app.
+
+**What is in Blood:** search and ranking, the clipboard history and its queries, the dictation state machine, settings, and every view, drawn by Blood's own [`ui`](https://github.com/anomalyco/blood/tree/HEAD/pkg/ui) package. **What is in C and Objective-C:** the calls to macOS, such as the menu bar, the microphone, global shortcuts and the Keychain. It is about 3,300 lines of each. There is no Electron and no web view.
+
+Rules are plain functions, so they read like rules:
+
+```rust
+pub enum Awake {
+    Off
+    /// `until` is Unix seconds, 0 until turned off. `lid` is staying awake with the lid closed too.
+    On { until: i64, lid: bool }
+}
+
+/// `battery` is the charge while discharging, or 100 on power.
+pub fn Awake.has_to_end(a: Awake, now: i64, battery: u64) -> bool {
+    match a {
+        .Off => false
+        .On { until, .. } => battery <= BATTERY_FLOOR || (until > 0 && now >= until)
+    }
+}
+```
+
+And what a function may touch is a part of its type. This one can talk to the voice code and to nothing else, neither files nor the network:
+
+```rust
+fn Voice.finish(mut v: Voice) needs { Talk } {
+    if v.phase != .Opening && v.phase != .Hearing { return }
+    v.phase = .Ending
+    Talk.hold(0, 1)
+    tell(LOOK_WORK, tidy("${v.heard}${v.guess}"))
+    Talk.finish()
+}
+```
+
+What we learned on the way, rough spots included, is in [the notes on Blood 0.0.23](docs/building.md#notes-on-blood-0023).
+
+## Privacy
+
+| | Where it goes |
 |---|---|
-| Поиск и запуск приложений, ⌥Space | работает |
-| «Не засыпать» (30 мин, 1 ч, 2 ч, без срока; выключается на 10% батареи) | работает |
-| Значок и меню в строке меню | работает |
-| Не засыпать с закрытой крышкой (1 ч, 2 ч, без срока) | работает |
-| История буфера и вставка текста | дальше |
-| Голосовой ввод (TinyASR или Soniox) и перевод | дальше |
+| Clipboard history, what you open, settings | Stay in `~/Library/Application Support/Blouncher`. The history is not encrypted. |
+| Speech with TinyASR | Never leaves the Mac. |
+| Speech with Soniox | The sound goes to Soniox while you record. |
+| Translation | What you said, the name of the app and of its window, and the text before the cursor go to Claude. |
 
-## Команды
+There is no account, no analytics and no update check.
 
-- `scripts/build.sh` — скачивает компилятор, проверяет, гоняет тесты, собирает и подписывает `build/Blouncher.app`.
-- `swiftc -O scripts/drive.swift -o build/drive` — инструмент живых проверок. Он нажимает настоящие клавиши,
-  поэтому запускать его можно, только когда за Mac никто не работает.
-- `scripts/test-lid.sh` — тесты помощника для закрытой крышки. Прав администратора не нужно, настройки Mac не меняет.
-- `scripts/memory.sh` — память после каждого действия.
-- `BLOUNCHER_DATA=папка` — отдельная история запусков для проверок. Обычная лежит в `~/Library/Application Support/Blouncher`.
+## Build it
 
-## Файлы
+```sh
+git clone https://github.com/vladskrypchenko/blouncher && cd blouncher
+scripts/build.sh
+open build/Blouncher.app
+```
 
-- `src/items.blood` — список программ и команд, поиск и порядок выдачи.
-- `src/usage.blood` — как часто и давно что запускали.
-- `src/awake.blood` — когда «не засыпать» должно закончиться.
-- `src/main.blood` — состояние, окно, сообщения.
-- `src/mac.m` — строка меню, запрет сна, связь с помощником, иконки, запуск программ.
-- `src/power.c` — заряд и крышка, общее для приложения и помощника.
-- `src/lid/helper.m` — помощник с правами root.
+The script downloads the right Blood compiler, checks its SHA-256, runs the tests and signs the app. You need the Xcode Command Line Tools. See [docs/building.md](docs/building.md).
 
-## Закрытая крышка
+## Thanks
 
-Обычный запрет сна на закрытую крышку не действует, нужна настройка `pmset disablesleep`, а её меняет только root.
-Для этого в приложении лежит помощник. macOS просит разрешить его один раз: Системные настройки → Основные → Объекты входа.
+- [Blood](https://github.com/anomalyco/blood) for the language, and [blood-lang.org](https://blood-lang.org) for the look of this page. Blouncher is not affiliated with it.
+- [Bloodlight](https://github.com/sutekimeppou/bloodlight) for how to show a panel without a flash.
+- [Console](https://github.com/traf/console) for the idea of staying awake with the lid closed.
+- [TinyASR](https://github.com/dkaraush/tinyasr) for speech that fits in 35 MB.
 
-- Помощник умеет только включать и выключать эту настройку и слушает только Blouncher, подписанный той же командой.
-- Сеанс кончается вместе с соединением: выход или сбой любой из сторон возвращают обычный сон.
-- Срок, батарею (10%) и перегрев помощник проверяет сам, даже если приложение зависло.
-- Перед включением он пишет метку на диск. После сбоя или перезагрузки macOS запускает его снова, и он возвращает сон.
-- Если сеанс кончился при закрытой крышке, помощник сразу усыпляет Mac.
-- Встроенный экран при закрытой крышке гаснет всегда, работает сам Mac.
-- Без сертификата Apple Development (бесплатный подходит) режим не включится, остальное работает.
+## License
 
-Схема подсмотрена у [Console](https://github.com/traf/console), код свой.
-
-## Что учесть в Blood 0.0.23
-
-- До 1.0 обратной совместимости нет, поэтому версия компилятора закреплена в `scripts/bootstrap.sh` вместе с суммой SHA-256.
-- Буфер может освободиться сразу после последнего использования (#717). Память, отданную в C надолго, держать через `defer keep(v)`.
-- Предупреждения в `mac.m` — ошибки сборки.
-- Полупрозрачные цвета смешиваются в линейном свете: нужна примерно четверть обычной альфы.
-- Пакет `ui` отвечает macOS отказом на просьбу выйти, что мешает выключению. `mac.m` подменяет этот ответ.
-- Кэш компилятора нельзя держать внутри git-репозитория.
-
-## Лицензия
-
-[GPL-3.0](LICENSE).
+[GPL-3.0](LICENSE). The fonts in the pictures, OpenMono, Anton and JetBrains Mono, are under the [SIL Open Font License](art/fonts).

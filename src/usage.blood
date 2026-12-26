@@ -1,12 +1,21 @@
-/// How often and how recently each item was opened.
+/// How often and how recently each item was opened, in all and for each query.
 namespace blouncher
 
 /// Two weeks without use halves an item's weight.
 const FADE_S: i64 = 1209600
+/// Queries kept. The one with the least weight goes first.
+const MAX_LEARNED: u64 = 500
 
-struct Used { key: str, weight: i64, at: i64 }
+/// Added to what was opened before for this very query, and for a longer one it begins. Both beat any match tier.
+const SAME_QUERY: i64 = 20000
+const LONGER_QUERY: i64 = 10000
+
+/// `query` is empty in the record of all openings of an item.
+struct Used { key: str, query: str = "", weight: i64, at: i64 }
 
 pub struct Usage { priv list: Vec<Used> = [] }
+
+pub struct Learned { key: str, score: i64 }
 
 /// `weight` is in thousandths of one launch.
 priv fn faded(u: Used, now: i64) -> i64 {
@@ -15,23 +24,70 @@ priv fn faded(u: Used, now: i64) -> i64 {
 }
 
 /// 0 to 899, so it can't lift an item over the next match tier.
+priv fn within_tier(weight: i64) -> i64 { 899 * weight / (weight + 3000) }
+
+/// How queries are compared: lowercase, blanks as single spaces. This also keeps the file's separators out.
+pub fn plain_query(query: str) -> str {
+    let out = ""
+    for word in std.text.split_whitespace(std.text.lower(query)) {
+        if out.len() > 0 { out.push(" ") }
+        out.push(word)
+    }
+    out
+}
+
 pub fn Usage.boost(u: Usage, key: str, now: i64) -> i64 {
     for used in u.list {
-        if used.key == key { let w = faded(used, now); return 899 * w / (w + 3000) }
+        if used.key == key && used.query.len() == 0 { return within_tier(faded(used, now)) }
     }
     0
 }
 
-pub fn Usage.record(mut u: Usage, key: str, now: i64) {
-    for used in mut u.list {
-        if used.key == key { used.weight = faded(used, now) + 1000; used.at = now; return }
+/// What was opened for `query`, with what to add to its score.
+pub fn Usage.learned(u: Usage, query: str, now: i64) -> Vec<Learned> {
+    let typed = plain_query(query)
+    let out: Vec<Learned> = []
+    if typed.len() == 0 { return out }
+    for used in u.list {
+        if !std.text.starts_with(used.query, typed) { continue }
+        let score = within_tier(faded(used, now)) + (if used.query == typed { SAME_QUERY } else { LONGER_QUERY })
+        let known = false
+        for l in mut out { if l.key == used.key { known = true; l.score = std.num.max<i64>(l.score, score) } }
+        if !known { out.push(Learned { key: used.key.clone(), score }) }
     }
-    u.list.push(Used { key: key.clone(), weight: 1000, at: now })
+    out
+}
+
+priv fn Usage.add(mut u: Usage, key: str, query: str, now: i64) {
+    for used in mut u.list {
+        if used.key == key && used.query == query { used.weight = faded(used, now) + 1000; used.at = now; return }
+    }
+    u.list.push(Used { key: key.clone(), query: query.clone(), weight: 1000, at: now })
+}
+
+/// Remembers that the item was opened, and for which query unless it was empty.
+pub fn Usage.record(mut u: Usage, key: str, query: str, now: i64) {
+    u.add(key, "", now)
+    let typed = plain_query(query)
+    if typed.len() == 0 { return }
+    u.add(key, typed, now)
+    let count: u64 = 0
+    let least: u64 = 0
+    for i in 0..u.list.len() {
+        if u.list[i].query.len() == 0 { continue }
+        if count == 0 || faded(u.list[i], now) < faded(u.list[least], now) { least = i }
+        count += 1
+    }
+    if count > MAX_LEARNED { let _ = u.list.swap_remove(least) catch { _ => return } }
 }
 
 pub fn Usage.encode(u: Usage) -> str {
     let out = ""
-    for used in u.list { out.push("${used.weight}\t${used.at}\t${used.key}\n") }
+    for used in u.list {
+        out.push("${used.weight}\t${used.at}\t${used.key}")
+        if used.query.len() > 0 { out.push("\t${used.query}") }
+        out.push("\n")
+    }
     out
 }
 
@@ -40,10 +96,11 @@ pub fn Usage.decode(text: str) -> Usage {
     let u = Usage {}
     for line in std.text.lines(text) {
         let parts = std.text.split(line, "\t")
-        if parts.len() != 3 { continue }
+        if parts.len() != 3 && parts.len() != 4 { continue }
         let weight = std.num.parse_i64(parts[0]) ?? 0
         let at = std.num.parse_i64(parts[1]) ?? 0
-        if weight > 0 && weight < 1000000000 { u.list.push(Used { key: parts[2].clone(), weight, at }) }
+        let query = if parts.len() == 4 { parts[3].clone() } else { "" }
+        if weight > 0 && weight < 1000000000 { u.list.push(Used { key: parts[2].clone(), query, weight, at }) }
     }
     u
 }

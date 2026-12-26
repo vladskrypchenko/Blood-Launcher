@@ -1,0 +1,84 @@
+/// App icons and thumbnails, uploaded when first seen and dropped when long unseen.
+namespace blouncher
+
+/// The ui package holds 256 at most.
+const MAX_PICTURES: u64 = 96
+
+struct Picture { key: str, request: u64 = 0, image: ui.ImageId = ui.ImageId.none(), w: u32 = 0, h: u32 = 0, seen: u64 = 0 }
+
+struct Pictures { list: Vec<Picture> = [], clock: u64 = 0, requests: u64 = 0 }
+
+priv fn Pictures.find(p: Pictures, key: str) -> Option<u64> {
+    for i in 0..p.list.len() { if p.list[i].key == key { return .Some(i) } }
+    .None
+}
+
+/// The picture under `key` when it is ready.
+fn Pictures.get(p: Pictures, key: str) -> Option<Picture> {
+    let at = p.find(key)?
+    if p.list[at].image.is_none() { .None } else { .Some(p.list[at].clone()) }
+}
+
+priv fn Pictures.touch(mut p: Pictures, key: str) -> bool {
+    p.clock = p.clock + 1
+    let .Some(at) = p.find(key) else { return false }
+    p.list[at].seen = p.clock
+    true
+}
+
+/// Uploads an app's icon at once. Returns whether it is new.
+fn Pictures.want_icon(mut p: Pictures, mut w: ui.Window, path: str) -> bool needs { ui.WindowHost, Mac } {
+    if path.len() == 0 || p.touch(path) { return false }
+    let pixels: Vec<u8> = Vec.filled(ICON_SIDE * ICON_SIDE * 4, 0u8)
+    let image = if Mac.icon(std.bytes.of_str(path).view_of(), mut pixels, ICON_SIDE) == 1 { w.upload_image(pixels.view_of(), ICON_SIDE, ICON_SIDE) } else { ui.ImageId.none() }
+    p.list.push(Picture { key: path.clone(), image, w: ICON_SIDE.to_u32(), h: ICON_SIDE.to_u32(), seen: p.clock })
+    true
+}
+
+fn thumb_key(path: str, side: u64) -> str { "$side:$path" }
+
+/// Asks for a file's picture, `side` pixels at most. It arrives with CODE_PICTURE.
+fn Pictures.want_thumb(mut p: Pictures, path: str, side: u64) needs { Clip } {
+    let key = thumb_key(path, side)
+    if p.touch(key) { return }
+    p.requests = p.requests + 1
+    p.list.push(Picture { key, request: p.requests, seen: p.clock })
+    Clip.draw(p.requests, side, std.bytes.of_str(path).view_of())
+}
+
+/// Uploads the pictures that are done. Returns whether there were any.
+fn Pictures.take(mut p: Pictures, mut window: ui.Window) -> bool needs { ui.WindowHost, Clip } {
+    let any = false
+    while true {
+        let w: u32 = 0
+        let h: u32 = 0
+        let request = Clip.picture(mut w, mut h)
+        if request == 0 { return any }
+        for each in mut p.list {
+            if each.request != request || w == 0 || h == 0 { continue }
+            let pixels: Vec<u8> = Vec.filled(w.to_u64() * h.to_u64() * 4, 0u8)
+            Clip.pixels(mut pixels)
+            each.image = window.upload_image(pixels.view_of(), w.to_u64(), h.to_u64())
+            each.w = w
+            each.h = h
+            any = true
+        }
+    }
+    any
+}
+
+/// Drops the pictures unseen the longest, and every large one but the last seen.
+fn Pictures.trim(mut p: Pictures, mut w: ui.Window, keep_large: bool) needs { ui.WindowHost } {
+    let last: u64 = 0
+    if keep_large { for each in p.list { if is_large(each.key) && each.seen > last { last = each.seen } } }
+    let i: u64 = 0
+    while i < p.list.len() {
+        let old = p.list.len() > MAX_PICTURES && p.list[i].seen + MAX_PICTURES < p.clock
+        if old || (is_large(p.list[i].key) && p.list[i].seen != last) {
+            w.release_image(p.list[i].image)
+            let _ = p.list.swap_remove(i) catch { _ => return }
+        } else { i = i + 1 }
+    }
+}
+
+priv fn is_large(key: str) -> bool { std.text.starts_with(key, "$PREVIEW_SIDE:") }

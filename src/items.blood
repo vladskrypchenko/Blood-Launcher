@@ -8,6 +8,12 @@ pub enum Action {
     /// Keeps the Mac awake for this many minutes, 0 until turned off. True for with the lid closed too.
     Awake(u64, bool)
     Sleep
+    /// Opens the clipboard history.
+    Clips
+    /// Listens and types what is said, or its translation when not 0: an index into TONGUES and 1 more.
+    Dictate(u64)
+    /// Opens the settings, at one of their pages or as they were.
+    Prefs(Option<Page>)
     Quit
 }
 
@@ -26,33 +32,52 @@ struct Hit { score: i64, index: u64 }
 
 priv fn folded(s: str) -> Vec<u8> { std.bytes.of_str(std.text.lower(s)) }
 
+/// A command by its names in the three languages of the app, all of which find it.
+priv fn command(mut list: Vec<Item>, l: Lang, key: str, en: str, uk: str, ru: str, action: Action, symbol: str, words: Vec<str>) {
+    let terms: Vec<Vec<u8>> = [folded(en), folded(uk), folded(ru)]
+    for word in words { terms.push(folded(word)) }
+    list.push(Item { key: key.clone(), name: l.say(en, uk, ru), action: action.clone(), symbol: symbol.clone(), terms })
+}
+
+priv fn span(minutes: u64, l: Lang) -> str {
+    match minutes {
+        30 => l.say("30 minutes", "30 хвилин", "30 минут")
+        60 => l.say("1 hour", "1 годину", "1 час")
+        120 => l.say("2 hours", "2 години", "2 часа")
+        _ => l.say("until I turn it off", "поки не вимкну", "пока не выключу")
+    }
+}
+
 /// `lid` is whether this Mac has one.
-pub fn commands(lid: bool) -> Vec<Item> {
+fn commands(lid: bool, s: Settings) -> Vec<Item> {
     let list: Vec<Item> = []
-    let spans: [(u64, str); 4] = [(120, "2 часа"), (30, "30 минут"), (60, "1 час"), (0, "пока не выключу")]
-    for span in spans {
-        list.push(Item {
-            key: "awake.${span.0}", name: "Не засыпать: ${span.1}", action: .Awake(span.0, false), symbol: "cup.and.saucer.fill"
-            terms: [folded("Не засыпать: ${span.1}"), folded("не засыпать"), folded("caffeine"), folded("awake"), folded("кофеин")]
-        })
+    let l = s.ui
+    for m in [120u64, 30, 60, 0] {
+        command(mut list, l, "awake.$m", "Keep awake: ${span(m, .En)}", "Не засинати: ${span(m, .Uk)}", "Не засыпать: ${span(m, .Ru)}", .Awake(m, false), "cup.and.saucer.fill", ["caffeine", "awake", "keep awake", "не засыпать", "не засинати", "кофеин", "кофеїн"])
     }
     if lid {
-        let spans: [(u64, str); 3] = [(120, "2 часа"), (60, "1 час"), (0, "пока не выключу")]
-        for span in spans {
-            list.push(Item {
-                key: "lid.${span.0}", name: "С закрытой крышкой: ${span.1}", action: .Awake(span.0, true), symbol: "laptopcomputer"
-                terms: [folded("С закрытой крышкой: ${span.1}"), folded("крышка закрыта"), folded("закрытая крышка"), folded("не засыпать с крышкой"), folded("caffeine lid"), folded("awake lid"), folded("lid closed"), folded("кофеин крышка")]
-            })
+        for m in [120u64, 60, 0] {
+            command(mut list, l, "lid.$m", "With the lid closed: ${span(m, .En)}", "Із закритою кришкою: ${span(m, .Uk)}", "С закрытой крышкой: ${span(m, .Ru)}", .Awake(m, true), "laptopcomputer",
+                ["lid closed", "caffeine lid", "awake lid", "крышка закрыта", "закрытая крышка", "не засыпать с крышкой", "кофеин крышка", "кришка закрита", "не засинати з кришкою"])
         }
     }
-    list.push(Item {
-        key: "awake.off", name: "Разрешить сон", action: .Sleep, symbol: "moon.zzz.fill"
-        terms: [folded("Разрешить сон"), folded("sleep"), folded("caffeine off"), folded("кофеин выкл")]
-    })
-    list.push(Item {
-        key: "quit", name: "Завершить Blouncher", action: .Quit, symbol: "power"
-        terms: [folded("Завершить Blouncher"), folded("quit blouncher")]
-    })
+    command(mut list, l, "awake.off", "Allow sleep", "Дозволити сон", "Разрешить сон", .Sleep, "moon.zzz.fill", ["sleep", "caffeine off", "кофеин выкл"])
+    command(mut list, l, "clips", "Clipboard history", "Історія буфера", "История буфера", .Clips, "doc.on.clipboard", ["буфер обмена", "буфер обміну", "копирование"])
+    command(mut list, l, "voice", "Dictation", "Диктування", "Диктовка", .Dictate(0), "mic.fill", ["голосовой ввод", "голосове введення", "надиктовать"])
+    for i in 0..s.count {
+        let tongue = s.targets[i].tongue
+        let words: Vec<str> = [TONGUES[tongue].english.clone(), "translate ${TONGUES[tongue].english}"]
+        if tongue == 0 { words.push("английский"); words.push("англійська") }
+        if tongue == 1 { words.push("украинский") }
+        if tongue == 2 { words.push("русский"); words.push("російська") }
+        // Without the flag, so that the name itself can be typed.
+        let name = std.text.split(TONGUES[tongue].name, " ")
+        words.push(name[name.len() - 1].clone())
+        command(mut list, l, "voice.${TONGUES[tongue].code}", translation_title(tongue, .En), translation_title(tongue, .Uk), translation_title(tongue, .Ru), .Dictate(tongue + 1), "character.bubble.fill", words)
+    }
+    command(mut list, l, "prefs", "Settings", "Параметри", "Настройки", .Prefs(.None), "gearshape.fill", ["preferences", "налаштування"])
+    for page in PAGES { command(mut list, l, "prefs.${page.id()}", page.title(.En), page.title(.Uk), page.title(.Ru), .Prefs(.Some(page)), page.symbol(), page.words()) }
+    command(mut list, l, "quit", "Quit Blouncher", "Завершити Blouncher", "Завершить Blouncher", .Quit, "power", [])
     list
 }
 
@@ -98,11 +123,13 @@ pub fn score(needle: [u8], hay: [u8]) -> i64 {
     if i == n { 1000 + shorter } else { 0 }
 }
 
-/// Indexes of the best `limit` items, best first. Usage reorders within a tier and never across tiers.
+/// Indexes of the best `limit` items, best first. What was opened for this query before comes first.
+/// Other usage reorders within a tier and never across tiers.
 /// With no query, used items come first and commands stay out unless used.
 /// Allowing sleep is offered only while `awake`, so it can't outrank turning Caffeine on.
 pub fn search(query: str, items: Vec<Item>, usage: Usage, awake: bool, now: i64, limit: u64) -> Vec<u64> {
     let needle = folded(std.text.trim(query))
+    let learned = usage.learned(query, now)
     let hits: Vec<Hit> = []
     for i in 0..items.len() {
         if items[i].action == .Sleep && !awake { continue }
@@ -111,7 +138,17 @@ pub fn search(query: str, items: Vec<Item>, usage: Usage, awake: bool, now: i64,
             if boost > 0 || items[i].action == .Open { hits.push(Hit { score: boost, index: i }) }
         } else {
             let best: i64 = 0
-            for term in items[i].terms { best = std.num.max<i64>(best, score(needle.view_of(), term.view_of())) }
+            let hidden: i64 = 0
+            for n in 0..items[i].terms.len() {
+                let at = score(needle.view_of(), items[i].terms[n].view_of())
+                if n < LANGS.len() { best = std.num.max<i64>(best, at) } else { hidden = std.num.max<i64>(hidden, at) }
+            }
+            // A command found only by a word nobody sees comes after what has it in its name.
+            if hidden / 1000 > best / 1000 { hidden -= 500 }
+            best = std.num.max<i64>(best, hidden)
+            // To do something is wanted more often than to set it up.
+            if best > 0 && items[i].action is .Prefs(.Some(_)) { best -= 100 }
+            if best > 0 { for l in learned { if l.key == items[i].key { best += l.score } } }
             if best > 0 { hits.push(Hit { score: best + boost, index: i }) }
         }
     }

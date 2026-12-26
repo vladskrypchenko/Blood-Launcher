@@ -1,0 +1,4 @@
+# Blood has no colors on GitHub yet, and Rust is the closest.
+*.blood linguist-language=Rust linguist-detectable=false
+src/tinyasr/** linguist-vendored
+art/** linguist-documentation

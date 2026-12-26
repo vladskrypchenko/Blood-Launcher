@@ -1,0 +1,73 @@
+namespace blouncher
+
+test "settings survive a round trip and a damaged file" {
+    let moved = Settings { cloud: true, days: 0, ui: .Uk }
+    moved.keys[1] = Chord { code: 8, mods: 2304 }
+    moved.keys[2] = Chord {}
+    let more = Settings { ui: .Ru }
+    assert more.add(8)
+    more.targets[2].key = Chord { code: 2, mods: 2048 }
+    more.remove(0)
+    let none = Settings {}
+    none.remove(1)
+    none.remove(0)
+    for s in [Settings {}, moved, more, none, Settings { speech: 1, by_key: true, chimes: false }, Settings { quiets: false, days: 7 }] {
+        assert Settings.decode(s.encode()) == s
+    }
+    assert Settings.decode("что-то\nsoniox") == Settings { cloud: true }
+    // A key without ⌘, ⌥ or ⌃, one that doesn't exist, one hotkey too many, and a language nobody knows.
+    assert Settings.decode("key-0-49-1\nkey-1-9-512\nkey-2-900-2048\nkey-9-49-2048\nkey-1-x-2048\ndays-5\nto-xx-1-2048") == Settings {}
+    // What the first version wrote.
+    assert Settings.decode("speech-ru\n") == Settings { speech: 2 }
+}
+
+test "languages are added once and leave no gaps" {
+    let s = Settings {}
+    assert !s.add(0) && s.count == 2 && s.addable().len() == TONGUES.len() - 2
+    s.remove(0)
+    assert s.count == 1 && s.targets[0] == TARGETS[1] && s.targets[1] == Target {}
+    assert s.wanted(0) == .Some(0) && s.wanted(1) == .Some(2) && s.wanted(2) == .None
+    for i in 0..TONGUES.len() { let _ = s.add(i) }
+    assert s.count == MOST_TARGETS && s.addable().len() == 0
+    assert s.targets[1].key == Chord {}
+}
+
+test "every language has a code of its own, and the first are those of the app" {
+    for i in 0..TONGUES.len() { assert tongue_of(TONGUES[i].code) == .Some(i) }
+    for lang in LANGS { assert LANGS[lang.code()] == lang }
+    assert TONGUES[0].name == "🇺🇸 English" && TONGUES[1].name == "🇺🇦 Українська" && TONGUES[2].name == "ru"
+    assert !Settings {}.translates_into(2)
+}
+
+test "a page asks for the user only when something it is for doesn't work" {
+    let k = Known {}
+    let s = Settings {}
+    for page in PAGES { assert !k.wants(page, s) }
+    assert Known { access: 0 }.wants(.Access, s) && Known { mic: 0 }.wants(.Access, s)
+    assert Known { tool: 0 }.wants(.Translation, s) && !Known { tool: 0, claude: KEY_GOOD }.wants(.Translation, Settings { by_key: true })
+    assert k.wants(.Translation, Settings { by_key: true }) && k.wants(.Dictation, Settings { cloud: true })
+}
+
+test "a new hotkey has to be free and hard to press by chance" {
+    let s = Settings {}
+    let new = Chord { code: 8, mods: 2304 }
+    assert judged(PRESSED_CHORD, new, 0, s).0 == .Some(new)
+    assert judged(PRESSED_CHORD, CHORDS[0], 0, s).0 == .Some(CHORDS[0])
+    assert judged(PRESSED_CHORD, CHORDS[1], 0, s).0 == .None && std.text.contains(judged(PRESSED_CHORD, CHORDS[1], 0, s).1, "Clipboard history")
+    assert std.text.contains(judged(PRESSED_CHORD, TARGETS[1].key, 0, s).1, "Українська")
+    assert judged(PRESSED_WEAK, new, 0, s).0 == .None && judged(PRESSED_RESERVED, new, 0, s).0 == .None
+    assert judged(PRESSED_ESCAPE, new, SLOT_TARGETS, s).0 == .Some(TARGETS[0].key)
+    // Any number of actions may be left without a hotkey.
+    s.set_chord(0, Chord {})
+    assert judged(PRESSED_BACKSPACE, new, 1, s).0 == .Some(Chord {})
+}
+
+test "the way to allow pasting is told with the names macOS gives" {
+    let told = access_steps(["Pane", "Some", "All", "Allow"], .En)
+    assert told.len() == 5 && std.text.contains(told[0], "“Pane”") && std.text.contains(told[2], "“All”") && std.text.contains(told[2], "“Some”") && std.text.contains(told[3], "“Allow”")
+    assert access_steps([], .En).len() == 3
+}
+
+test "a key is shown by its ends" {
+    assert masked("sk-ant-api03-abcdefgh1234") == "sk-ant-…1234" && masked("short") == ""
+}

@@ -1,0 +1,371 @@
+/// How the settings look: a window with pages at its left and cards of rows at its right.
+namespace blouncher
+
+const PREFS_W: f32 = 720.0
+const PREFS_H: f32 = 520.0
+const SIDE_W: f32 = 196.0
+
+@derive(Copy, Eq)
+enum PrefMsg {
+    Open(Page)
+    /// The page above or below.
+    Step(i64)
+    Close
+    Ui(Lang)
+    Speech(u64)
+    Cloud(bool)
+    ByKey(bool)
+    Days(u64)
+    Chimes
+    Quiets
+    Login
+    /// Waits for a new hotkey for this slot, or no longer.
+    Record(u64)
+    /// Shows the languages that can be added.
+    Add
+    Remove(u64)
+    /// Keeps the key that is on the clipboard.
+    Keep(Service)
+    Check(Service)
+    Forget(Service)
+    Site(Service)
+    Ask(u64)
+    Reveal
+}
+
+// Solid colors, as the window has no glass under it.
+priv fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+const INK: u32 = 0xf5f5f7
+const INK_2: u32 = 0x9a9aa0
+const INK_3: u32 = 0x6e6e74
+const AMBER: u32 = 0xffb340
+const GREEN: u32 = 0x30d158
+
+priv fn inked(mut v: ui.View<Msg>, size: f32, face: u8, color: u32) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(color)) })
+}
+
+priv fn button(mut v: ui.View<Msg>, key: str, label: str, strong: bool, msg: PrefMsg) {
+    let look = v.style(ui.Style {
+        bg: .Some(rgb(if strong { 0xf5f5f7 } else { 0x3e3e43 })), hover_bg: .Some(rgb(if strong { 0xffffff } else { 0x4a4a50 }))
+        radius: 8.0, corners: .Squircle, pad: ui.Insets.xy(12.0, 0.0)
+    })
+    let ink = inked(mut v, 13.0, ui.FACE_MEDIUM, if strong { 0x1c1c1e } else { INK })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, style: look }) { mut v => v.text("label", label, ink) }
+    v.on_click(.Pref(msg))
+}
+
+priv fn icon_button(mut v: ui.View<Msg>, key: str, symbol: str, msg: PrefMsg) {
+    let look = v.style(ui.Style { hover_bg: .Some(rgb(0x3e3e43)), radius: 7.0, corners: .Squircle })
+    v.row(key, ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: look }) { mut v =>
+        v.system_symbol("icon", symbol, 20.0, 12.0, 0u8, .Color { color: rgb(INK_2) })
+    }
+    v.on_click(.Pref(msg))
+}
+
+/// The options side by side, the chosen one lit.
+priv fn segments(mut v: ui.View<Msg>, options: Vec<str>, chosen: u64, msgs: Vec<PrefMsg>) {
+    let tray = v.style(ui.Style { bg: .Some(rgb(0x1f1f22)), radius: 9.0, corners: .Squircle, pad: ui.Insets.all(2.0) })
+    let plain = ui.Style { radius: 7.0, corners: .Squircle, pad: ui.Insets.xy(12.0, 0.0) }
+    let off = v.style(ui.Style { hover_bg: .Some(rgb(0x2c2c30)), ..plain })
+    let on = v.style(ui.Style { bg: .Some(rgb(0x505056)), ..plain })
+    let dim = inked(mut v, 13.0, ui.FACE_REGULAR, INK_2)
+    let lit = inked(mut v, 13.0, ui.FACE_REGULAR, INK)
+    v.row("options", ui.Box { w: .Hug, h: .Fixed(30.0), align: .Center, style: tray }) { mut v =>
+        for i in 0..options.len() {
+            v.row_ix(i, ui.Box { w: .Hug, h: .Fill, align: .Center, style: if i == chosen { on } else { off } }) { mut v => v.text("name", options[i], if i == chosen { lit } else { dim }) }
+            v.on_click(.Pref(msgs[i]))
+        }
+    }
+}
+
+priv fn toggle(mut v: ui.View<Msg>, on: bool, msg: PrefMsg) {
+    let track = v.style(ui.Style { bg: .Some(rgb(if on { GREEN } else { 0x4a4a50 })), radius: 12.0, pad: ui.Insets.all(2.0) })
+    let knob = v.style(ui.Style { bg: .Some(rgb(0xffffff)), radius: 10.0 })
+    v.row("switch", ui.Box { w: .Fixed(42.0), h: .Fixed(24.0), align: .Center, justify: if on { .End } else { .Start }, style: track }) { mut v =>
+        v.rect("knob", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), style: knob })
+    }
+    v.on_click(.Pref(msg))
+}
+
+/// A hotkey as key caps, the place where one is awaited, or an offer to set one.
+priv fn chord_button(mut v: ui.View<Msg>, p: Prefs, slot: u64, l: Lang) {
+    let taken = (p.known.taken >> slot) & 1 == 1
+    let waits = p.recording == .Some(slot)
+    let name = if slot < p.names.len() { p.names[slot].clone() } else { "" }
+    if waits || name.len() == 0 {
+        let open = v.style(ui.Style { hover_bg: .Some(rgb(0x37373b)), radius: 7.0, corners: .Squircle, border_w: 1.0, border: .Some(rgb(if waits { INK } else { 0x505056 })), pad: ui.Insets.xy(10.0, 0.0) })
+        let ink = inked(mut v, 13.0, ui.FACE_REGULAR, if waits { INK } else { INK_2 })
+        v.row("chord", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, style: open }) { mut v =>
+            v.text("text", if waits { l.say("Press the shortcut", "Натисни сполучення", "Нажми сочетание") } else { l.say("Set shortcut", "Задати сполучення", "Задать сочетание") }, ink)
+        }
+        v.on_click(.Pref(.Record(slot)))
+        return
+    }
+    let cap = v.style(ui.Style { bg: .Some(rgb(0x45454a)), radius: 6.0, corners: .Squircle, pad: ui.Insets.xy(8.0, 0.0) })
+    let shape = v.style(ui.Style { hover_bg: .Some(rgb(0x37373b)), radius: 8.0, corners: .Squircle, pad: ui.Insets.all(3.0) })
+    let ink = inked(mut v, 13.0, ui.FACE_REGULAR, if taken { AMBER } else { INK })
+    let parts = std.text.split(name, " ")
+    v.row("chord", ui.Box { w: .Hug, h: .Fixed(30.0), gap: 4.0, align: .Center, style: shape }) { mut v =>
+        for i in 0..parts.len() { v.row_ix(i, ui.Box { w: .Hug, h: .Fill, align: .Center, style: cap }) { mut v => v.text("key", parts[i], ink) } }
+    }
+    v.on_click(.Pref(.Record(slot)))
+}
+
+/// A row of a card: what it is, a few words about it, and what sets it.
+priv fn setting(mut v: ui.View<Msg>, key: str, title: str, hint: str, warns: bool, control: |mut ui.View<Msg>| -> ()) {
+    let label = inked(mut v, 14.0, ui.FACE_REGULAR, INK)
+    let dim = inked(mut v, 12.0, ui.FACE_REGULAR, if warns { AMBER } else { INK_2 })
+    v.row(key, ui.Box { gap: 16.0, align: .Center, pad: ui.Insets { left: 16.0, top: 11.0, right: 12.0, bottom: 11.0 } }) { mut v =>
+        v.col("words", ui.Box { gap: 3.0 }) { mut v =>
+            v.text_box("title", title, .Fill, .Hug, label)
+            if hint.len() > 0 { v.text_box("hint", hint, .Fill, .Hug, dim) }
+        }
+        control(mut v)
+    }
+}
+
+priv fn hotkey(mut v: ui.View<Msg>, key: str, title: str, hint: str, p: Prefs, slot: u64, l: Lang) {
+    let taken = (p.known.taken >> slot) & 1 == 1
+    let noted = p.note_at == slot && p.note.len() > 0
+    let about = if noted { p.note.clone() }
+        else if p.recording == .Some(slot) { l.say("⌫ no shortcut, Esc cancel", "⌫ без сполучення, Esc скасувати", "⌫ без сочетания, Esc отменить") }
+        else if taken { l.say("Another app holds this shortcut", "Це сполучення тримає інша програма", "Это сочетание держит другая программа") }
+        else { hint.clone() }
+    setting(mut v, key, title, about, noted || taken) { mut v =>
+        chord_button(mut v, p, slot, l)
+        if slot >= SLOT_TARGETS { icon_button(mut v, "remove", "xmark", .Remove(slot - SLOT_TARGETS)) }
+    }
+}
+
+priv fn split_line(mut v: ui.View<Msg>, key: str) {
+    let line = v.style(ui.Style { bg: .Some(rgb(0x3a3a3e)) })
+    v.row(key, ui.Box { h: .Fixed(1.0), pad: ui.Insets { left: 16.0 } }) { mut v => v.rect("line", ui.Box { h: .Fixed(1.0), style: line }) }
+}
+
+priv fn card(mut v: ui.View<Msg>, key: str, head: str, body: |mut ui.View<Msg>| -> ()) {
+    let dim = inked(mut v, 12.0, ui.FACE_MEDIUM, INK_2)
+    let shape = v.style(ui.Style { bg: .Some(rgb(0x2c2c30)), radius: 12.0, corners: .Squircle })
+    v.col(key, ui.Box { gap: 8.0 }) { mut v =>
+        if head.len() > 0 { v.row("head", ui.Box { pad: ui.Insets { left: 16.0 } }) { mut v => v.text("text", head, dim) } }
+        v.col("card", ui.Box { style: shape }) { mut v => body(mut v) }
+    }
+}
+
+priv fn on_off(b: bool) -> u64 { if b { 1 } else { 0 } }
+
+/// The three languages of the app and of speech.
+priv fn own_names() -> Vec<str> { [TONGUES[0].name.clone(), TONGUES[1].name.clone(), TONGUES[2].name.clone()] }
+
+/// The row about a service's key: whether it is there and good, and how to get one.
+priv fn draw_key(mut v: ui.View<Msg>, p: Prefs, x: Service, l: Lang) {
+    let state = if x == .Claude { p.known.claude } else { p.known.soniox }
+    let missing = state == KEY_NONE || state == KEY_BAD
+    let hint = if p.offer.len() > 0 { l.say("On the clipboard: ${p.offer}", "У буфері: ${p.offer}", "В буфере: ${p.offer}") }
+        else if p.note.len() > 0 && p.note_at == SLOTS { p.note.clone() }
+        else if state == KEY_NONE { l.say("Copy a key on the website and come back: it is picked up by itself", "Скопіюй ключ на сайті й повернись: він підхопиться сам", "Скопируй ключ на сайте и вернись: он подхватится сам") }
+        else if state == KEY_BAD { l.say("The key was not accepted. Copy a new one", "Ключ не підійшов. Скопіюй новий", "Ключ не подошёл. Скопируй новый") }
+        else if state == KEY_CHECKING { l.say("Checking…", "Перевіряю…", "Проверяю…") }
+        else if state == KEY_GOOD { l.say("Works. Kept in this Mac's Keychain", "Працює. Зберігається у В'язці ключів цього Mac", "Работает. Лежит в Связке ключей этого Mac") }
+        else if state == KEY_KEPT { l.say("Kept in this Mac's Keychain", "Зберігається у В'язці ключів цього Mac", "Лежит в Связке ключей этого Mac") }
+        else { l.say("Kept, but could not be checked", "Збережено, перевірити не вдалося", "Сохранён, проверить не вышло") }
+    setting(mut v, "key", if x == .Claude { l.say("Claude API key", "Ключ Claude API", "Ключ Claude API") } else { l.say("Soniox key", "Ключ Soniox", "Ключ Soniox") }, hint, missing && p.offer.len() == 0) { mut v =>
+        if p.offer.len() > 0 { button(mut v, "keep", l.say("Save", "Зберегти", "Сохранить"), true, .Keep(x)) }
+        else if missing { button(mut v, "site", l.say("Get a key", "Отримати ключ", "Получить ключ"), true, .Site(x)) }
+        else { button(mut v, "check", l.say("Check", "Перевірити", "Проверить"), false, .Check(x)) }
+        if state != KEY_NONE { icon_button(mut v, "forget", "trash", .Forget(x)) }
+    }
+}
+
+priv fn draw_general(mut v: ui.View<Msg>, p: Prefs, s: Settings) {
+    let l = s.ui
+    card(mut v, "app", "") { mut v =>
+        setting(mut v, "ui", l.say("Language", "Мова", "Язык"), "", false) { mut v => segments(mut v, own_names(), l.code(), [.Ui(.En), .Ui(.Uk), .Ui(.Ru)]) }
+        split_line(mut v, "a")
+        hotkey(mut v, "open", s.slot_title(0), l.say("Apps and commands", "Програми та команди", "Программы и команды"), p, 0, l)
+        split_line(mut v, "b")
+        let waits = p.known.login == MAY_WAITS
+        setting(mut v, "login", l.say("Start at login", "Запускати під час входу", "Запускать при входе"), if waits { l.say("macOS waits for your permission in Login Items", "macOS чекає дозволу у розділі «Автозапуск»", "macOS ждёт разрешения в «Объектах входа»") } else { "" }, waits) { mut v => toggle(mut v, p.known.login == MAY, .Login) }
+    }
+}
+
+priv fn draw_dictation(mut v: ui.View<Msg>, p: Prefs, s: Settings) {
+    let l = s.ui
+    card(mut v, "speech", "") { mut v =>
+        hotkey(mut v, "key2", s.slot_title(SLOT_VOICE), l.say("Press, speak, press again. Or hold while you speak", "Натисни, говори, натисни ще раз. Або тримай, поки говориш", "Нажми, говори, нажми ещё раз. Или держи, пока говоришь"), p, SLOT_VOICE, l)
+        split_line(mut v, "a")
+        setting(mut v, "lang", l.say("I speak", "Я говорю", "Я говорю"), if s.cloud { l.say("Soniox knows all three and expects this one most", "Soniox знає всі три, цю чекає найчастіше", "Soniox знает все три, этот ждёт чаще") } else { "" }, false) { mut v =>
+            segments(mut v, own_names(), s.speech, [.Speech(0), .Speech(1), .Speech(2)])
+        }
+        split_line(mut v, "b")
+        setting(mut v, "engine", l.say("Speech recognition", "Розпізнавання мовлення", "Распознавание речи"), if s.cloud { l.say("Sound goes to Soniox while you record", "Під час запису звук іде в Soniox", "Пока идёт запись, звук уходит в Soniox") } else { l.say("Sound never leaves this Mac", "Звук не залишає цей Mac", "Звук не покидает этот Mac") }, false) { mut v =>
+            segments(mut v, [l.say("On this Mac", "На цьому Mac", "На этом Mac"), "Soniox"], on_off(s.cloud), [.Cloud(false), .Cloud(true)])
+        }
+        if s.cloud { split_line(mut v, "c"); draw_key(mut v, p, .Soniox, l) }
+    }
+    card(mut v, "sound", "") { mut v =>
+        setting(mut v, "chimes", l.say("Sound when recording starts and ends", "Звук початку й кінця запису", "Звук начала и конца записи"), "", false) { mut v => toggle(mut v, s.chimes, .Chimes) }
+        split_line(mut v, "a")
+        setting(mut v, "quiets", l.say("Turn other sound down while recording", "Приглушувати інший звук під час запису", "Приглушать другой звук во время записи"), "", false) { mut v => toggle(mut v, s.quiets, .Quiets) }
+    }
+}
+
+priv fn draw_translation(mut v: ui.View<Msg>, p: Prefs, s: Settings) {
+    let l = s.ui
+    card(mut v, "targets", l.say("Speak as you like: a finished text comes out in the language of the shortcut", "Говори, як зручно: вставиться готовий текст мовою сполучення", "Говори как удобно: вставится готовый текст на языке сочетания")) { mut v =>
+        for i in 0..s.count {
+            // The key is the language, so a removed row takes nothing from the next one.
+            hotkey(mut v, "to.${TONGUES[s.targets[i].tongue].code}", TONGUES[s.targets[i].tongue].name, "", p, SLOT_TARGETS + i, l)
+            split_line(mut v, "line.$i")
+        }
+        if s.count < MOST_TARGETS {
+            let look = v.style(ui.Style { hover_bg: .Some(rgb(0x343438)), radius: 12.0, corners: .Squircle, pad: ui.Insets.xy(16.0, 0.0) })
+            let ink = inked(mut v, 14.0, ui.FACE_REGULAR, INK)
+            v.row("add", ui.Box { h: .Fixed(46.0), gap: 8.0, align: .Center, style: look }) { mut v =>
+                v.system_symbol("plus", "plus", 18.0, 13.0, 0u8, .Color { color: rgb(INK) })
+                v.text("text", l.say("Add language", "Додати мову", "Добавить язык"), ink)
+            }
+            v.on_click(.Pref(.Add))
+        }
+    }
+    card(mut v, "payer", "") { mut v =>
+        let lost = !s.by_key && p.known.tool == 0
+        setting(mut v, "who", l.say("Translate with Claude", "Перекладає Claude", "Переводит Claude"), if s.by_key { l.say("A translation costs a small part of a cent", "Переклад коштує малу частку цента", "Перевод стоит малую долю цента") }
+            else if lost { l.say("Claude Code was not found. Install it and sign in, or use a key", "Не знайшов Claude Code. Встанови його й увійди або обери ключ", "Не нашёл Claude Code. Установи его и войди, или выбери ключ") }
+            else { l.say("Through Claude Code, nothing extra to pay", "Через Claude Code, окремо платити не треба", "Через Claude Code, отдельно платить не нужно") }, lost) { mut v =>
+            segments(mut v, [l.say("Subscription", "Підписка", "Подписка"), l.say("API key", "Ключ API", "Ключ API")], on_off(s.by_key), [.ByKey(false), .ByKey(true)])
+        }
+        if s.by_key { split_line(mut v, "a"); draw_key(mut v, p, .Claude, l) }
+    }
+}
+
+priv fn draw_clipboard(mut v: ui.View<Msg>, p: Prefs, s: Settings) {
+    let l = s.ui
+    let chosen: u64 = 0
+    for i in 0..DAYS.len() { if DAYS[i] == s.days { chosen = i } }
+    card(mut v, "clips", "") { mut v =>
+        hotkey(mut v, "open", s.slot_title(1), l.say("Everything you copied", "Усе, що ти копіював", "Всё, что ты копировал"), p, 1, l)
+        split_line(mut v, "a")
+        let old = p.old > 0
+        setting(mut v, "days", l.say("Keep for", "Зберігати", "Хранить"), if old { l.say("Older entries go when you close this window: ${p.old}", "Коли закриєш вікно, зникнуть старі записи: ${p.old}", "Когда закроешь окно, удалятся старые записи: ${p.old}") } else { l.say("Pinned entries stay for good", "Закріплені зберігаються завжди", "Закреплённые хранятся всегда") }, old) { mut v =>
+            segments(mut v, [l.say("Week", "Тиждень", "Неделю"), l.say("Month", "Місяць", "Месяц"), l.say("3 months", "3 місяці", "3 месяца"), l.say("Always", "Завжди", "Всегда")], chosen, [.Days(DAYS[0]), .Days(DAYS[1]), .Days(DAYS[2]), .Days(DAYS[3])])
+        }
+    }
+}
+
+/// Whether macOS allows it, or the button that leads there.
+priv fn draw_permission(mut v: ui.View<Msg>, state: u64, fact: u64, l: Lang) {
+    if state != MAY && state != MAY_SOME { button(mut v, "allow", l.say("Allow…", "Дозволити…", "Разрешить…"), true, .Ask(fact)); return }
+    let ink = inked(mut v, 13.0, ui.FACE_REGULAR, INK_2)
+    v.row("state", ui.Box { w: .Hug, h: .Fixed(28.0), gap: 6.0, align: .Center }) { mut v =>
+        v.system_symbol("good", "checkmark.circle.fill", 18.0, 14.0, 0u8, .Color { color: rgb(GREEN) })
+        v.text("text", if state == MAY_SOME { l.say("For some apps", "Для частини програм", "Для части программ") } else { l.say("Allowed", "Дозволено", "Разрешено") }, ink)
+    }
+    v.on_click(.Pref(.Ask(fact)))
+}
+
+/// What to press in System Settings, with the names macOS shows there in its own language.
+fn access_steps(names: Vec<str>, l: Lang) -> Vec<str> {
+    if names.len() < 4 {
+        return [
+            l.say("Open Privacy & Security → Accessibility with the button below", "Відкрий «Приватність і безпека» → «Доступність» кнопкою нижче", "Открой «Конфиденциальность и безопасность» → «Универсальный доступ» кнопкой ниже")
+            l.say("Turn on Blouncher in the list. If it isn't there, press + and choose it", "Увімкни Blouncher у списку. Якщо його немає, натисни + і вибери", "Включи Blouncher в списке. Если его там нет, нажми + и выбери")
+            l.say("Confirm with Touch ID or your password", "Підтвердь через Touch ID або пароль", "Подтверди через Touch ID или пароль")
+        ]
+    }
+    let pane = names[0].clone()
+    let some = names[1].clone()
+    let all = names[2].clone()
+    let allow = names[3].clone()
+    [
+        l.say("Open “$pane” with the button below", "Відкрий «$pane» кнопкою нижче", "Открой «$pane» кнопкой ниже")
+        l.say("Press + under the list and choose Blouncher", "Натисни + під списком і вибери Blouncher", "Нажми + под списком и выбери Blouncher")
+        l.say("“$all” pastes into every app, “$some” only into those you pick", "«$all» — вставляти в усі програми, «$some» — лише у вибрані", "«$all» — вставлять во все программы, «$some» — только в выбранные")
+        l.say("macOS warns in red what such access can do. Press OK in every line, then “$allow”", "macOS червоним попередить, що дає такий доступ. Натисни OK у кожному рядку, потім «$allow»", "macOS красным предупредит, что даёт такой доступ. Нажми OK в каждой строке, потом «$allow»")
+        l.say("Confirm with Touch ID or your password", "Підтвердь через Touch ID або пароль", "Подтверди через Touch ID или пароль")
+    ]
+}
+
+priv fn draw_access(mut v: ui.View<Msg>, p: Prefs, s: Settings) {
+    let l = s.ui
+    let k = p.known
+    card(mut v, "all", "") { mut v =>
+        let about = if k.access == MAY_SOME { l.say("In other apps the text is copied, and you press ⌘V yourself", "В інших програмах текст копіюється, а ⌘V натискаєш сам", "В других программах текст копируется, а ⌘V нажимаешь сам") }
+            else { l.say("Blouncher presses ⌘V for you. For dictation it also reads the text before the cursor and the window's title. Without this it only copies, and you press ⌘V yourself", "Blouncher натискає ⌘V за тебе. Для диктування ще читає текст перед курсором і заголовок вікна. Без цього він лише копіює, а ⌘V натискаєш сам", "Blouncher нажимает ⌘V за тебя. Для диктовки ещё читает текст перед курсором и заголовок окна. Без этого он только копирует, а ⌘V нажимаешь сам") }
+        let title = l.say("Paste text into other apps", "Вставляти текст в інші програми", "Вставлять текст в другие программы")
+        if k.access == MAY || k.access == MAY_SOME {
+            setting(mut v, "access", title, about, false) { mut v => draw_permission(mut v, k.access, FACT_ACCESS, l) }
+        } else {
+            setting(mut v, "access", title, about, false) { mut v =>
+                let ink = inked(mut v, 13.0, ui.FACE_REGULAR, AMBER)
+                v.text("state", l.say("Not allowed", "Не дозволено", "Не разрешено"), ink)
+            }
+            let steps = access_steps(p.steps, l)
+            let words = inked(mut v, 13.0, ui.FACE_REGULAR, INK)
+            let digit = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(rgb(INK)) })
+            let circle = v.style(ui.Style { bg: .Some(rgb(0x4a4a50)), radius: 11.0 })
+            v.col("steps", ui.Box { gap: 9.0, pad: ui.Insets { left: 16.0, top: 2.0, right: 16.0, bottom: 14.0 } }) { mut v =>
+                for i in 0..steps.len() {
+                    v.row_ix(i, ui.Box { gap: 10.0, align: .Start }) { mut v =>
+                        v.row("circle", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: circle }) { mut v => v.text("n", "${i + 1}", digit) }
+                        v.col("words", ui.Box { pad: ui.Insets { top: 2.0 } }) { mut v => v.text_box("text", steps[i], .Fill, .Hug, words) }
+                    }
+                }
+                v.row("buttons", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets { left: 32.0, top: 4.0 } }) { mut v =>
+                    button(mut v, "open", l.say("Open System Settings", "Відкрити параметри macOS", "Открыть настройки macOS"), true, .Ask(FACT_ACCESS))
+                    button(mut v, "reveal", l.say("Show in Finder", "Показати у Finder", "Показать в Finder"), false, .Reveal)
+                }
+            }
+        }
+        split_line(mut v, "a")
+        setting(mut v, "mic", l.say("Microphone", "Мікрофон", "Микрофон"), l.say("For dictation, only while you record", "Для диктування, лише під час запису", "Для диктовки, только пока идёт запись"), false) { mut v => draw_permission(mut v, k.mic, FACT_MIC, l) }
+        if k.lid != MAY_NO_USE {
+            split_line(mut v, "b")
+            setting(mut v, "lid", l.say("Keep awake with the lid closed", "Не засинати із закритою кришкою", "Не засыпать с закрытой крышкой"), if k.lid == MAY_WAITS { l.say("Turn on Blouncher in Login Items", "Увімкни Blouncher у розділі «Автозапуск»", "Включи Blouncher в «Объектах входа»") } else { l.say("A small helper, needed only for this mode", "Невеликий помічник, потрібен лише для цього режиму", "Небольшой помощник, нужен только для этого режима") }, k.lid == MAY_WAITS) { mut v => draw_permission(mut v, k.lid, FACT_LID, l) }
+        }
+    }
+}
+
+fn draw_prefs(p: Prefs, s: Settings, mut v: ui.View<Msg>) {
+    let l = s.ui
+    let ground = v.style(ui.Style { bg: .Some(rgb(0x212124)) })
+    let side = v.style(ui.Style { bg: .Some(rgb(0x19191b)) })
+    let plain = ui.Style { radius: 8.0, corners: .Squircle, pad: ui.Insets { left: 8.0, right: 10.0 } }
+    let row = v.style(ui.Style { hover_bg: .Some(rgb(0x252528)), ..plain })
+    let active = v.style(ui.Style { bg: .Some(rgb(0x3a3a3e)), ..plain })
+    let label = inked(mut v, 14.0, ui.FACE_REGULAR, INK)
+    let dim = inked(mut v, 12.0, ui.FACE_REGULAR, INK_3)
+    let title = inked(mut v, 20.0, ui.FACE_SEMIBOLD, INK)
+    let dot = v.style(ui.Style { bg: .Some(rgb(AMBER)), radius: 4.0 })
+    v.key(.Escape, ui.Mods {}, .Pref(.Close))
+    v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Pref(.Close))
+    v.key(.Down, ui.Mods {}, .Pref(.Step(1)))
+    v.key(.Up, ui.Mods {}, .Pref(.Step(-1)))
+    v.row("prefs", ui.Box { w: .Fill, h: .Fill, style: ground }) { mut v =>
+        v.col("side", ui.Box { w: .Fixed(SIDE_W), h: .Fill, gap: 2.0, pad: ui.Insets { left: 10.0, top: 52.0, right: 10.0, bottom: 14.0 }, style: side }) { mut v =>
+            for i in 0..PAGES.len() {
+                let page = PAGES[i]
+                v.row_ix(i, ui.Box { h: .Fixed(34.0), gap: 8.0, align: .Center, style: if page == p.page { active } else { row } }) { mut v =>
+                    v.system_symbol("icon", page.symbol(), 22.0, 13.0, 0u8, .Color { color: rgb(if page == p.page { INK } else { INK_2 }) })
+                    v.text_box("name", page.title(l), .Fill, .Fixed(20.0), label)
+                    if p.known.wants(page, s) { v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: dot }) }
+                }
+                v.on_click(.Pref(.Open(page)))
+            }
+            v.spacer("space", .Fixed(1.0), .Fill)
+            v.row("version", ui.Box { pad: ui.Insets { left: 8.0 } }) { mut v => v.text("text", "Blouncher ${p.version}", dim) }
+        }
+        v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.row("title", ui.Box { h: .Fixed(52.0), align: .Center, pad: ui.Insets { left: 24.0 } }) { mut v => v.text("text", p.page.title(l), title) }
+            v.scroll("body.${p.page.id()}", ui.Box { w: .Fill, h: .Fill, gap: 18.0, pad: ui.Insets { left: 24.0, top: 4.0, right: 24.0, bottom: 24.0 } }) { mut v =>
+                match p.page {
+                    .General => draw_general(mut v, p, s)
+                    .Dictation => draw_dictation(mut v, p, s)
+                    .Translation => draw_translation(mut v, p, s)
+                    .Clipboard => draw_clipboard(mut v, p, s)
+                    .Access => draw_access(mut v, p, s)
+                }
+            }
+        }
+    }
+}

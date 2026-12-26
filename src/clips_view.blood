@@ -1,0 +1,258 @@
+/// How the clipboard screen looks: the list, the selected entry with its facts, and the popups.
+namespace blouncher
+
+const LIST_W: f32 = 290.0
+const FACT_H: f32 = 24.0
+const CHOICE_H: f32 = 32.0
+
+enum ClipMsg {
+    Move(i64)
+    Pick(u64)
+    Use(u64)
+    /// The pinned entry at this place.
+    Slot(u64)
+    Scroll(f32)
+    Popup(Popup)
+    Choose(u64)
+    Act(Act)
+    Enter
+    Escape
+}
+
+priv fn white(alpha: f32) -> ui.Color { ui.Color.from_rgb(0xffffffu32, alpha) }
+
+priv fn ink<Msg>(mut v: ui.View<Msg>, size: f32, alpha: f32) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, ui.FACE_REGULAR), color: .Some(white(alpha)) })
+}
+
+priv fn line<Msg>(mut v: ui.View<Msg>, key: str, w: ui.Sizing, h: ui.Sizing) {
+    let style = v.style(ui.Style { bg: .Some(white(0.02)) })
+    v.rect(key, ui.Box { w, h, style })
+}
+
+priv fn symbol_of(kind: Kind) -> str {
+    match kind { .Text | .Color => "text.alignleft", .Image => "photo", .File => "doc", .Link => "link", .Email => "envelope" }
+}
+
+/// A picture scaled down to fit, never up.
+priv fn fitted(p: Picture, w: f32, h: f32, scale: f32) -> ui.Size {
+    let pw = p.w.to_f32() / scale
+    let ph = p.h.to_f32() / scale
+    let k = std.f32.min(1.0, std.f32.min(w / pw, h / ph))
+    ui.Size { w: std.f32.round(pw * k), h: std.f32.round(ph * k) }
+}
+
+priv fn swatch<Msg>(mut v: ui.View<Msg>, c: Rgba, w: f32, h: f32, radius: f32) {
+    let r = (c.r * 255.0 + 0.5).to_u32()
+    let g = (c.g * 255.0 + 0.5).to_u32()
+    let b = (c.b * 255.0 + 0.5).to_u32()
+    let style = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(r * 65536 + g * 256 + b, c.a)), radius, corners: .Squircle, border_w: 1.0, border: .Some(white(0.05)) })
+    v.rect("swatch", ui.Box { w: .Fixed(w), h: .Fixed(h), style })
+}
+
+priv fn entry_icon<Msg>(mut v: ui.View<Msg>, e: Entry, pictures: Pictures, path: Option<str>) {
+    v.stack("icon", ui.Box.fixed(26.0, 26.0)) { mut v =>
+        v.col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            if e.kind == .Color && color_of(e.title) is .Some(c) { swatch(mut v, c, 20.0, 20.0, 6.0) }
+            else if path is .Some(at) && pictures.get(thumb_key(at, THUMB_SIDE)) is .Some(p) {
+                let round = v.style(ui.Style { radius: 4.0 })
+                v.image_styled("thumb", fitted(p, 26.0, 26.0, 2.0), p.image, round)
+            }
+            else { v.system_symbol("symbol", symbol_of(e.kind), 26.0, 14.0, 0u8, .Color { color: white(0.45) }) }
+        }
+    }
+}
+
+priv fn draw_list(c: Clips, pictures: Pictures, paths: Vec<Shown>, mut v: ui.View<Msg>) {
+    let head = ink(mut v, 11.0, 0.25)
+    let label = ink(mut v, 13.0, 1.0)
+    let plain = ui.Style { radius: 8.0, corners: .Squircle, pad: ui.Insets { left: 8.0, right: 8.0 } }
+    let row = v.style(plain)
+    let active = v.style(ui.Style { bg: .Some(white(0.03)), ..plain })
+    let at = c.scroll.shown()
+    v.list("rows", ui.Box.fill(), ui.ListAt { sticky: .None, ..at }) { mut v =>
+        for i in at.first..at.end {
+            if c.rows[i].head.len() > 0 {
+                v.row_ix(i, ui.Box { h: .Fixed(HEAD_H), align: .Center, pad: ui.Insets { left: 8.0, top: 6.0 } }) { mut v => v.text("head", c.rows[i].head, head) }
+                continue
+            }
+            let n = c.rows[i].entry
+            let e = c.list[n].clone()
+            v.row_ix(i, ui.Box { h: .Fixed(ROW_H), gap: 10.0, align: .Center, style: if n == c.selected { active } else { row } }) { mut v =>
+                let path: Option<str> = .None
+                for p in paths { if p.id == e.id { path = .Some(p.path.clone()) } }
+                entry_icon(mut v, e, pictures, path)
+                v.text_box("title", if e.kind == .Image { std.text.trim("${c.ui.say("Image", "Зображення", "Изображение")} ${e.title}").clone() } else { e.title.clone() }, .Fill, .Fixed(18.0), label)
+                if e.pinned { v.system_symbol("pin", "pin.fill", 12.0, 10.0, 0u8, .Color { color: white(0.25) }) }
+            }
+            v.on_input { move event => match event.kind {
+                .Down { button, clicks } => {
+                    if button is .Right { .Send(.Clip(.Pick(n))) } else if clicks == 2 { .Send(.Clip(.Use(n))) } else { .Send(.Clip(.Pick(n))) }
+                }
+                // A passed wheel would go on to the row under this one, not to the list around it.
+                .Wheel { dy, .. } => .Send(.Clip(.Scroll(dy)))
+                _ => .Pass
+            } }
+        }
+    }
+}
+
+priv fn draw_preview(c: Clips, e: Entry, pictures: Pictures, h: f32, mut v: ui.View<Msg>) {
+    let w = PANEL_W - LIST_W - 1.0 - 32.0
+    if e.kind == .Image || e.kind == .File {
+        v.col("picture", ui.Box { h: .Fixed(h), align: .Center, justify: .Center }) { mut v =>
+            if pictures.get(thumb_key(c.detail.text, PREVIEW_SIDE)) is .Some(p) {
+                let round = v.style(ui.Style { radius: 6.0 })
+                v.image_styled("image", fitted(p, w, h - 24.0, 2.0), p.image, round)
+            } else { v.system_symbol("symbol", symbol_of(e.kind), 64.0, 40.0, 0u8, .Color { color: white(0.1) }) }
+        }
+        return
+    }
+    if e.kind == .Color && color_of(c.detail.text) is .Some(color) {
+        let name = ink(mut v, 15.0, 1.0)
+        v.col("color", ui.Box { h: .Fixed(h), align: .Center, justify: .Center, gap: 14.0 }) { mut v =>
+            swatch(mut v, color, 180.0, 110.0, 16.0)
+            v.text("value", std.text.trim(c.detail.text), name)
+        }
+        return
+    }
+    let mono = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(white(0.85)) })
+    v.scroll("text", ui.Box { h: .Fixed(h), pad: ui.Insets.all(16.0) }) { mut v => v.text_box("body", c.detail.text, .Fill, .Hug, mono) }
+}
+
+priv fn draw_facts(c: Clips, pictures: Pictures, mut v: ui.View<Msg>) {
+    let label = ink(mut v, 12.0, 0.25)
+    let value = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(white(0.9)), text_align: .Some(.Right) })
+    v.col("facts", ui.Box { pad: ui.Insets.xy(16.0, 8.0) }) { mut v =>
+        for i in 0..c.detail.facts.len() {
+            v.row_ix(i, ui.Box { h: .Fixed(FACT_H), gap: 8.0, align: .Center }) { mut v =>
+                v.text("label", c.detail.facts[i].label, label)
+                if i == 0 && c.detail.app.len() > 0 {
+                    v.spacer("space", .Fill, .Fixed(1.0))
+                    if pictures.get(c.detail.app) is .Some(p) { v.image("icon", ui.Size { w: 16.0, h: 16.0 }, p.image) }
+                    v.text("value", c.detail.facts[i].value, value)
+                } else { v.text_box("value", c.detail.facts[i].value, .Fill, .Fixed(16.0), value) }
+            }
+        }
+    }
+}
+
+priv fn draw_popup(c: Clips, mut v: ui.View<Msg>) {
+    let label = ink(mut v, 13.0, 1.0)
+    let dim = ink(mut v, 12.0, 0.25)
+    let cover = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0u32, 0.25)) })
+    let sheet = v.style(ui.Style {
+        overlay: true, frost: 1.0, bg: .Some(ui.Color.from_rgb(0x26262au32, 0.94)), radius: 14.0, corners: .Squircle, border_w: 1.0, border: .Some(white(0.04))
+        pad: ui.Insets.all(6.0), shadow_blur: 28.0, shadow_dy: 8.0, shadow_alpha: 0.4
+    })
+    let plain = ui.Style { radius: 8.0, corners: .Squircle, pad: ui.Insets { left: 8.0, right: 10.0 } }
+    let row = v.style(plain)
+    let active = v.style(ui.Style { bg: .Some(white(0.05)), ..plain })
+    let choices = c.choices()
+    let w: f32 = if c.popup == .Filter { 200.0 } else { 300.0 }
+    v.stack("popup", ui.Box { w: .Fill, h: .Fill, style: cover }) { mut v =>
+        clip_keys(mut v, true)
+        v.rect("outside", ui.Box.fill())
+        v.on_click(.Clip(.Popup(.None)))
+        v.decorative()
+        let place = match c.popup {
+            .Filter => ui.Box { w: .Fill, h: .Fill, align: .End, pad: ui.Insets { top: 48.0, right: 12.0 } }
+            .Actions => ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets { bottom: 42.0, right: 12.0 } }
+            _ => ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }
+        }
+        v.col("place", place) { mut v =>
+            v.col("sheet", ui.Box { w: .Fixed(w), style: sheet }) { mut v =>
+                if c.popup == .Clear {
+                    v.row("title", ui.Box { h: .Fixed(CHOICE_H), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v => v.text("text", c.ui.say("Delete the clipboard history?", "Видалити історію буфера?", "Удалить историю буфера?"), label) }
+                }
+                for i in 0..choices.len() {
+                    v.row_ix(i, ui.Box { h: .Fixed(CHOICE_H), gap: 8.0, align: .Center, style: if i == c.choice { active } else { row } }) { mut v =>
+                        v.system_symbol("symbol", choices[i].symbol, 20.0, 13.0, 0u8, .Color { color: white(0.6) })
+                        v.text_box("title", choices[i].title, .Fill, .Fixed(18.0), label)
+                        if choices[i].keys.len() > 0 { v.text("keys", choices[i].keys, dim) }
+                        if c.popup == .Filter && choices[i].only == c.only { v.system_symbol("on", "checkmark", 14.0, 11.0, 0u8, .Color { color: white(0.6) }) }
+                    }
+                    v.on_click(.Clip(.Choose(i)))
+                }
+            }
+        }
+    }
+}
+
+/// The button at the end of the search field that says what is listed.
+fn draw_filter_button(c: Clips, mut v: ui.View<Msg>) {
+    let label = ink(mut v, 13.0, 0.5)
+    let shape = v.style(ui.Style { radius: 8.0, corners: .Squircle, bg: .Some(white(0.015)), hover_bg: .Some(white(0.04)), pad: ui.Insets { left: 10.0, right: 8.0 } })
+    let title = ""
+    for each in filter_choices(c.ui) { if each.only == c.only { title = each.title.clone() } }
+    v.row("filter", ui.Box { w: .Hug, h: .Fixed(26.0), gap: 4.0, align: .Center, style: shape }) { mut v =>
+        v.text("title", title, label)
+        v.system_symbol("arrow", "chevron.down", 12.0, 9.0, 0u8, .Color { color: white(0.4) })
+    }
+    v.on_click(.Clip(.Popup(.Filter)))
+}
+
+fn draw_clips(c: Clips, pictures: Pictures, paths: Vec<Shown>, query: str, mut v: ui.View<Msg>) {
+    let dim = ink(mut v, 13.0, 0.25)
+    if c.list.len() == 0 {
+        v.col("empty", ui.Box { h: .Fixed(BODY_H), align: .Center, justify: .Center }) { mut v => v.text("text", empty_text(c.only, query, c.ui), dim) }
+    } else {
+        v.row("body", ui.Box { h: .Fixed(BODY_H) }) { mut v =>
+            v.col("list", ui.Box { w: .Fixed(LIST_W), h: .Fill, pad: ui.Insets { left: 8.0, right: 8.0 } }) { mut v => draw_list(c, pictures, paths, mut v) }
+            v.on_input { move e => match e.kind { .Wheel { dy, .. } => .Send(.Clip(.Scroll(dy))), _ => .Pass } }
+            line(mut v, "line", .Fixed(1.0), .Fill)
+            v.col("detail", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                if c.entry() is .Some(e) {
+                    let facts = c.detail.facts.len().to_f32() * FACT_H + 16.0
+                    draw_preview(c, e, pictures, BODY_H - facts - 1.0, mut v)
+                    line(mut v, "line", .Fill, .Fixed(1.0))
+                    draw_facts(c, pictures, mut v)
+                }
+            }
+        }
+    }
+    line(mut v, "line2", .Fill, .Fixed(1.0))
+    v.row("footer", ui.Box { h: .Fixed(FOOTER_H), gap: 16.0, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+        v.text_box("note", c.note, .Fill, .Fixed(18.0), dim)
+        if c.list.len() > 0 {
+            v.text("paste", "${c.ui.say("Paste", "Вставити", "Вставить")}  ↵", dim)
+            v.row("actions", ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v => v.text("text", "${c.ui.say("Actions", "Дії", "Действия")}  ⌘K", dim) }
+            v.on_click(.Clip(.Popup(.Actions)))
+        }
+    }
+}
+
+/// An open popup keeps keys from the field under it, so then they are the window's.
+priv fn bind(mut v: ui.View<Msg>, popup: bool, key: ui.KeyIn, mods: ui.Mods, move msg: ClipMsg) {
+    if popup { v.key(key, mods, .Clip(move msg)) } else { v.on_key(key, mods, .Clip(move msg)) }
+}
+
+priv fn chord(mut v: ui.View<Msg>, popup: bool, letter: u32, mods: ui.Mods, act: Act) { bind(mut v, popup, .Char { ch: letter }, mods, .Act(act)) }
+
+/// The chords of this screen, for the field just drawn or for an open popup.
+fn clip_keys(mut v: ui.View<Msg>, popup: bool) {
+    let none = ui.Mods {}
+    let cmd = ui.Mods { cmd: true }
+    let cmd_shift = ui.Mods { cmd: true, shift: true }
+    bind(mut v, popup, .Down, none, .Move(1))
+    bind(mut v, popup, .Up, none, .Move(-1))
+    bind(mut v, popup, .PageDown, none, .Move(9))
+    bind(mut v, popup, .PageUp, none, .Move(-9))
+    bind(mut v, popup, .Enter, none, .Enter)
+    bind(mut v, popup, .Escape, none, .Escape)
+    bind(mut v, popup, .Enter, cmd, .Act(.Copy))
+    bind(mut v, popup, .Enter, ui.Mods { cmd: true, ctrl: true }, .Act(.Plain))
+    bind(mut v, popup, .Enter, ui.Mods { opt: true }, .Act(.Stay))
+    bind(mut v, popup, .Backspace, cmd, .Act(.Delete))
+    bind(mut v, popup, .Char { ch: 'k' }, cmd, .Popup(.Actions))
+    bind(mut v, popup, .Char { ch: 'p' }, cmd, .Popup(.Filter))
+    chord(mut v, popup, '.', cmd, .Pin)
+    chord(mut v, popup, 'e', cmd, .Edit)
+    chord(mut v, popup, 'f', cmd, .Reveal)
+    chord(mut v, popup, 'o', cmd, .Open)
+    chord(mut v, popup, 't', cmd_shift, .Words)
+    chord(mut v, popup, 'c', cmd_shift, .CopyPath)
+    chord(mut v, popup, 'x', ui.Mods { ctrl: true }, .Delete)
+    chord(mut v, popup, 'x', ui.Mods { ctrl: true, shift: true }, .Clear)
+    for i in 0..10u32 { bind(mut v, popup, .Char { ch: 48u32 + (i + 1) % 10 }, cmd, .Slot(i.to_u64())) }
+}

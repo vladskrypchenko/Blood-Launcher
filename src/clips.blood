@@ -1,0 +1,354 @@
+/// The clipboard screen: what is listed and selected, and what each action does to an entry.
+namespace blouncher
+
+extern service Clip {
+    fn start(folder: [u8]) = "clip_start";
+    fn next() -> i32 = "clip_next";
+    fn field(at: u64) -> u64 = "clip_field";
+    fn reply(mut out: [u8]) = "clip_reply";
+    fn write(kind: u64, plain: u64, content: [u8]) -> u64 = "clip_write";
+    fn aim() = "clip_aim";
+    fn may_paste() -> u64 = "clip_may_paste";
+    fn paste(stay: u64) = "clip_paste";
+    fn file_facts(path: [u8]) -> u64 = "clip_file_facts";
+    fn app(id: [u8]) -> u64 = "clip_app";
+    fn date(at: i64) -> u64 = "clip_date";
+    fn days(mut today: i64, mut yesterday: i64, mut week: i64, mut month: i64) = "clip_days";
+    fn reveal(path: [u8]) = "clip_reveal";
+    fn open(is_file: u64, what: [u8]) -> u64 = "clip_open";
+    fn draw(request: u64, side: u64, path: [u8]) = "clip_draw";
+    fn picture(mut w: u32, mut h: u32) -> u64 = "clip_picture";
+    fn pixels(mut out: [u8]) = "clip_pixels";
+    fn read_words(path: [u8]) = "clip_read_words";
+    fn words() -> u64 = "clip_words";
+    fn edit(id: i64, content: [u8]) = "clip_edit";
+    fn edited() -> i64 = "clip_edited";
+}
+
+const DAY_S: i64 = 86400
+const TIDY_S: i64 = 3600
+
+const ROW_H: f32 = 36.0
+const HEAD_H: f32 = 28.0
+const BODY_H: f32 = 381.0
+const THUMB_SIDE: u64 = 52
+const PREVIEW_SIDE: u64 = 860
+
+@derive(Copy, Eq)
+enum Act { Paste, Copy, Plain, Stay, Edit, Pin, Words, Reveal, Open, CopyPath, Delete, Clear }
+
+@derive(Copy, Eq)
+enum Popup { None, Filter, Actions, Clear }
+
+struct Choice { title: str, symbol: str, keys: str = "", act: Act = .Paste, only: Option<Kind> = .None }
+
+/// A section title, or the entry at `entry`.
+struct Row { head: str = "", entry: u64 = 0 }
+
+struct Fact { label: str, value: str }
+
+/// What the right side shows about the selected entry.
+struct Detail { id: i64 = 0, text: str = "", facts: Vec<Fact> = [], app: str = "" }
+
+struct Clips {
+    ui: Lang = .En
+    history: History
+    list: Vec<Entry> = []
+    rows: Vec<Row> = []
+    scroll: ui.VList
+    selected: u64 = 0
+    only: Option<Kind> = .None
+    popup: Popup = .None
+    choice: u64 = 0
+    detail: Detail = Detail {}
+    /// What just happened, shown at the bottom.
+    note: str = ""
+    tidied: i64 = 0
+    /// Entries last used longer ago are deleted, except pinned ones. 0 keeps everything.
+    days: u64 = 90
+}
+
+fn reply(size: u64) -> str needs { Clip } {
+    let out: Vec<u8> = Vec.filled(size, 0u8)
+    Clip.reply(mut out)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn no_rows() -> ui.VList { ui.VList.from(0, 0, [], [], BODY_H, ROW_H * 3.0) }
+
+priv fn remove_files(paths: Vec<str>) needs { std.sys.Fs } {
+    for path in paths { std.sys.Fs.remove(path) catch { _ => {} } }
+}
+
+/// Stores what was copied. Returns whether the history changed.
+fn Clips.take(mut c: Clips, now: i64) -> bool needs { Clip, Db, std.sys.Fs } {
+    let changed = false
+    while true {
+        let code = Clip.next()
+        if code < 0 { break }
+        let text = reply(Clip.field(1))
+        let note = reply(Clip.field(2))
+        let app = reply(Clip.field(3))
+        let kind = if code == 0 { kind_of(text) } else { Kind.from_code(code.to_i64()) }
+        if c.history.add(kind, text, note, app, now) { changed = true }
+    }
+    if now - c.tidied > TIDY_S { c.tidy(now) }
+    changed
+}
+
+fn Clips.tidy(mut c: Clips, now: i64) needs { Db, std.sys.Fs } {
+    c.tidied = now
+    if c.days > 0 { remove_files(c.history.forget(now - c.days.to_i64() * DAY_S)) }
+}
+
+fn Clips.entry(c: Clips) -> Option<Entry> {
+    if c.selected < c.list.len() { .Some(c.list[c.selected].clone()) } else { .None }
+}
+
+/// Lists what matches `query`. Selects the entry `keep`, or the newest unpinned one, or the first match.
+fn Clips.refresh(mut c: Clips, query: str, keep: i64) needs { Clip, Db } {
+    c.list = c.history.list(query, c.only)
+    let days = Days { today: 0, yesterday: 0, week: 0, month: 0 }
+    Clip.days(mut days.today, mut days.yesterday, mut days.week, mut days.month)
+    c.rows = []
+    let heights: Vec<i64> = []
+    let heads: Vec<bool> = []
+    let section = ""
+    for i in 0..c.list.len() {
+        let next = days.section(c.list[i], c.ui)
+        if next != section {
+            section = next
+            c.rows.push(Row { head: section.clone() })
+            heights.push(ui.engine.units(HEAD_H))
+            heads.push(true)
+        }
+        c.rows.push(Row { entry: i })
+        heights.push(ui.engine.units(ROW_H))
+        heads.push(false)
+    }
+    let count = heights.len()
+    c.scroll = ui.VList.from(count, 0, heights, heads, BODY_H, ROW_H * 3.0)
+    let at: u64 = 0
+    if std.text.trim(query).len() == 0 { while at < c.list.len() && c.list[at].pinned { at = at + 1 } }
+    if at >= c.list.len() { at = 0 }
+    if keep != 0 { for i in 0..c.list.len() { if c.list[i].id == keep { at = i } } }
+    c.selected = at
+    c.follow(true)
+    c.look()
+}
+
+/// Scrolls so that the selection is seen, in the middle when `center`.
+priv fn Clips.follow(mut c: Clips, center: bool) {
+    let top: f32 = 0.0
+    let above: f32 = 0.0
+    for i in 0..c.rows.len() {
+        let head = c.rows[i].head.len() > 0
+        if !head && c.rows[i].entry == c.selected { above = if i > 0 && c.rows[i - 1].head.len() > 0 { HEAD_H } else { 0.0 }; break }
+        top = top + if head { HEAD_H } else { ROW_H }
+    }
+    let now = ui.engine.points(c.scroll.offset())
+    let first = top - above
+    let last = top + ROW_H - BODY_H + 8.0
+    let to = if center && (first < now || last > now) { top - (BODY_H - ROW_H) / 2.0 } else if first < now { first } else if last > now { last } else { return }
+    let _ = c.scroll.scroll_to(ui.engine.units(std.f32.max(to, 0.0)))
+}
+
+/// Reads the selected entry in full for the right side.
+priv fn Clips.look(mut c: Clips) needs { Clip, Db } {
+    let .Some(e) = c.entry() else { c.detail = Detail {}; return }
+    if c.detail.id == e.id && c.detail.text.len() > 0 { return }
+    let text = c.history.text(e.id)
+    let facts: Vec<Fact> = []
+    let app = reply(Clip.app(raw(e.app).view_of()))
+    let parts = std.text.split(app, "\t")
+    if parts.len() == 2 { facts.push(Fact { label: c.ui.say("Source", "Джерело", "Источник"), value: parts[0].clone() }) }
+    if e.kind == .Image || e.kind == .File {
+        let known = reply(Clip.file_facts(raw(text).view_of()))
+        for line in std.text.lines(known) {
+            let pair = std.text.split(line, "\t")
+            if pair.len() == 2 { facts.push(Fact { label: pair[0].clone(), value: pair[1].clone() }) }
+        }
+        if known.len() == 0 { facts.push(Fact { label: c.ui.say("Type", "Тип", "Тип"), value: c.ui.say("The file is no longer on the disk", "Файлу більше немає на диску", "Файла больше нет на диске") }) }
+        if e.kind == .File { facts.push(Fact { label: c.ui.say("Path", "Шлях", "Путь"), value: text.clone() }) }
+    } else {
+        facts.push(Fact { label: c.ui.say("Type", "Тип", "Тип"), value: match e.kind { .Color => c.ui.say("Color", "Колір", "Цвет"), .Link => c.ui.say("Link", "Посилання", "Ссылка"), .Email => c.ui.say("Email", "Пошта", "Почта"), _ => c.ui.say("Text", "Текст", "Текст") } })
+        facts.push(Fact { label: c.ui.say("Characters", "Символів", "Символов"), value: "${std.text.char_count(text)}" })
+        facts.push(Fact { label: c.ui.say("Words", "Слів", "Слов"), value: "${std.text.split_whitespace(text).len()}" })
+    }
+    facts.push(Fact { label: c.ui.say("Copied", "Скопійовано", "Скопировано"), value: reply(Clip.date(e.at)) })
+    c.detail = Detail { id: e.id, text, facts, app: if parts.len() == 2 { parts[1].clone() } else { "" } }
+}
+
+fn Clips.select(mut c: Clips, at: u64) needs { Clip, Db } {
+    if at >= c.list.len() { return }
+    c.selected = at
+    c.note = ""
+    c.follow(false)
+    c.look()
+}
+
+/// Frees everything only the open screen needs.
+fn Clips.rest(mut c: Clips) {
+    c.list = []
+    c.rows = []
+    c.scroll = no_rows()
+    c.detail = Detail {}
+    c.popup = .None
+    c.only = .None
+    c.note = ""
+    c.selected = 0
+}
+
+fn filter_choices(l: Lang) -> Vec<Choice> {
+    [
+        Choice { title: l.say("All", "Усе", "Всё"), symbol: "tray.full" }
+        Choice { title: l.say("Text", "Текст", "Текст"), symbol: "text.alignleft", only: .Some(.Text) }
+        Choice { title: l.say("Images", "Зображення", "Изображения"), symbol: "photo", only: .Some(.Image) }
+        Choice { title: l.say("Files", "Файли", "Файлы"), symbol: "doc", only: .Some(.File) }
+        Choice { title: l.say("Colors", "Кольори", "Цвета"), symbol: "paintpalette", only: .Some(.Color) }
+        Choice { title: l.say("Links", "Посилання", "Ссылки"), symbol: "link", only: .Some(.Link) }
+        Choice { title: l.say("Emails", "Пошта", "Почта"), symbol: "envelope", only: .Some(.Email) }
+    ]
+}
+
+/// What can be done with an entry, in menu order.
+fn action_choices(e: Entry, l: Lang) -> Vec<Choice> {
+    let list: Vec<Choice> = [
+        Choice { title: l.say("Paste", "Вставити", "Вставить"), symbol: "arrow.turn.down.left", keys: "↵", act: .Paste }
+        Choice { title: l.say("Copy", "Скопіювати", "Скопировать"), symbol: "doc.on.doc", keys: "⌘↵", act: .Copy }
+    ]
+    if e.kind != .Image { list.push(Choice { title: if e.kind == .File { l.say("Paste path", "Вставити шлях", "Вставить путь") } else { l.say("Paste as plain text", "Вставити без форматування", "Вставить без оформления") }, symbol: "textformat", keys: "⌃⌘↵", act: .Plain }) }
+    list.push(Choice { title: l.say("Paste and keep open", "Вставити, не закриваючи", "Вставить, не закрывая"), symbol: "macwindow", keys: "⌥↵", act: .Stay })
+    if e.kind != .Image && e.kind != .File { list.push(Choice { title: l.say("Edit", "Змінити", "Изменить"), symbol: "pencil", keys: "⌘E", act: .Edit }) }
+    list.push(Choice { title: if e.pinned { l.say("Unpin", "Відкріпити", "Открепить") } else { l.say("Pin", "Закріпити", "Закрепить") }, symbol: if e.pinned { "pin.slash" } else { "pin" }, keys: "⌘.", act: .Pin })
+    if e.kind == .Image { list.push(Choice { title: l.say("Copy text from image", "Скопіювати текст із зображення", "Скопировать текст с картинки"), symbol: "text.viewfinder", keys: "⇧⌘T", act: .Words }) }
+    if e.kind == .Image || e.kind == .File { list.push(Choice { title: l.say("Show in Finder", "Показати у Finder", "Показать в Finder"), symbol: "folder", keys: "⌘F", act: .Reveal }) }
+    if e.kind == .Image || e.kind == .File || e.kind == .Link || e.kind == .Email { list.push(Choice { title: l.say("Open", "Відкрити", "Открыть"), symbol: "arrow.up.forward.app", keys: "⌘O", act: .Open }) }
+    if e.kind == .File { list.push(Choice { title: l.say("Copy path", "Скопіювати шлях", "Скопировать путь"), symbol: "link", keys: "⇧⌘C", act: .CopyPath }) }
+    list.push(Choice { title: l.say("Delete", "Видалити", "Удалить"), symbol: "trash", keys: "⌃X", act: .Delete })
+    list.push(Choice { title: l.say("Delete all", "Видалити все", "Удалить всё"), symbol: "trash.slash", keys: "⌃⇧X", act: .Clear })
+    list
+}
+
+/// The rows of the open popup.
+fn Clips.choices(c: Clips) -> Vec<Choice> {
+    match c.popup {
+        .None => []
+        .Filter => filter_choices(c.ui)
+        .Actions => if c.entry() is .Some(e) { action_choices(e, c.ui) } else { [] }
+        .Clear => [Choice { title: c.ui.say("Cancel", "Скасувати", "Отмена"), symbol: "xmark" }, Choice { title: c.ui.say("Delete all but pinned", "Видалити все, крім закріплених", "Удалить всё, кроме закреплённых"), symbol: "trash", act: .Clear }]
+    }
+}
+
+fn Clips.open_popup(mut c: Clips, popup: Popup) {
+    c.popup = if c.popup == popup { .None } else { popup }
+    c.choice = 0
+    if c.popup == .Filter {
+        let all = filter_choices(c.ui)
+        for i in 0..all.len() { if all[i].only == c.only { c.choice = i } }
+    }
+    if c.popup == .Actions && c.list.len() == 0 { c.popup = .None }
+}
+
+/// What the panel does after an action. Copied hides it too, and says why nothing was pasted.
+@derive(Copy, Eq)
+enum After { Nothing, Hide, Copied }
+
+/// Puts the selected entry on the clipboard, then pastes it unless only copying.
+priv fn Clips.use_entry(mut c: Clips, e: Entry, plain: bool, paste: bool, stay: bool, now: i64) -> After needs { Clip, Db } {
+    let text = c.history.text(e.id)
+    let kind = if e.kind == .Image { 1u64 } else if e.kind == .File { 2u64 } else { 0u64 }
+    if Clip.write(kind, if plain { 1 } else { 0 }, raw(text).view_of()) != 1 { c.note = c.ui.say("The file is no longer on the disk", "Файлу більше немає на диску", "Файла больше нет на диске"); return .Nothing }
+    if !stay { c.history.promote(e.id, now) }
+    if !paste { return .Hide }
+    if Clip.may_paste() != 1 {
+        // The entry is on the clipboard already.
+        return .Copied
+    }
+    Clip.paste(if stay { 1 } else { 0 })
+    if stay { .Nothing } else { .Hide }
+}
+
+fn Clips.perform(mut c: Clips, act: Act, query: str, now: i64) -> After needs { Clip, Db, std.sys.Fs } {
+    c.popup = .None
+    let .Some(e) = c.entry() else { return .Nothing }
+    let is_file = e.kind == .Image || e.kind == .File
+    match act {
+        .Paste => return c.use_entry(e, false, true, false, now)
+        .Copy => return c.use_entry(e, false, false, false, now)
+        .Plain => return c.use_entry(e, e.kind != .Image, e.kind != .Image, false, now)
+        .Stay => return c.use_entry(e, false, true, true, now)
+        .CopyPath => if e.kind == .File { return c.use_entry(e, true, false, false, now) }
+        .Edit => if !is_file { Clip.edit(e.id, raw(c.history.text(e.id)).view_of()); return .Hide }
+        .Pin => {
+            if e.pinned { c.history.unpin(e.id, now) } else { c.history.pin(e.id) }
+            c.refresh(query, e.id)
+        }
+        .Words => if e.kind == .Image { c.note = c.ui.say("Reading the text… The first time may take a minute", "Читаю текст… Перший раз може тривати до хвилини", "Читаю текст… Первый раз может занять до минуты"); Clip.read_words(raw(c.history.text(e.id)).view_of()) }
+        .Reveal => if is_file { Clip.reveal(raw(c.history.text(e.id)).view_of()); return .Hide }
+        .Open => if is_file || e.kind == .Link || e.kind == .Email {
+            if Clip.open(if is_file { 1 } else { 0 }, raw(c.history.text(e.id)).view_of()) == 1 { return .Hide }
+            c.note = c.ui.say("It could not be opened", "Не вдалося відкрити", "Открыть не получилось")
+        }
+        .Delete => {
+            let next = if c.selected + 1 < c.list.len() { c.list[c.selected + 1].id } else if c.selected > 0 { c.list[c.selected - 1].id } else { 0 }
+            remove_files(c.history.remove(e.id))
+            c.refresh(query, next)
+        }
+        .Clear => c.open_popup(.Clear)
+    }
+    .Nothing
+}
+
+/// Runs the popup's row at `at`.
+fn Clips.choose(mut c: Clips, at: u64, query: str, now: i64) -> After needs { Clip, Db, std.sys.Fs } {
+    let all = c.choices()
+    let popup = c.popup
+    c.popup = .None
+    if at >= all.len() { return .Nothing }
+    match popup {
+        .None => .Nothing
+        .Filter => { c.only = all[at].only; c.refresh(query, 0); .Nothing }
+        .Actions => c.perform(all[at].act, query, now)
+        .Clear => {
+            if all[at].act == .Clear { remove_files(c.history.clear()); c.refresh(query, 0) }
+            .Nothing
+        }
+    }
+}
+
+/// Puts the text found in a picture on the clipboard, where it is recorded like any copy.
+fn Clips.take_words(mut c: Clips, listed: bool, query: str, now: i64) needs { Clip, Db } {
+    let words = reply(Clip.words())
+    if std.text.trim(words).len() == 0 { c.note = c.ui.say("No text in this image", "На зображенні немає тексту", "На картинке нет текста"); return }
+    let _ = Clip.write(0, 0, raw(words).view_of())
+    let _ = c.history.add(kind_of(words), words, "", "dev.blouncher.app", now)
+    if !listed { return }
+    c.refresh(query, if c.entry() is .Some(e) { e.id } else { 0 })
+    c.note = c.ui.say("The text is copied", "Текст скопійовано", "Текст скопирован")
+}
+
+/// Stores an edited text, puts it on the clipboard and returns its entry, or 0 when editing was cancelled.
+fn Clips.take_edit(mut c: Clips, now: i64) -> i64 needs { Clip, Db } {
+    let id = Clip.edited()
+    if id == 0 { return 0 }
+    let text = reply(Clip.words())
+    if std.text.trim(text).len() == 0 { return id }
+    c.history.edit(id, text)
+    c.history.promote(id, now)
+    let _ = Clip.write(0, 0, raw(text).view_of())
+    id
+}
+
+fn empty_text(only: Option<Kind>, query: str, l: Lang) -> str {
+    if query.len() > 0 { return l.say("Nothing found", "Нічого не знайдено", "Ничего не нашлось") }
+    let .Some(kind) = only else { return l.say("Empty so far. Copy something", "Поки порожньо. Скопіюй щось", "Пока пусто. Скопируй что-нибудь") }
+    match kind {
+        .Text => l.say("No text yet", "Тексту поки немає", "Текста пока нет")
+        .Image => l.say("No images yet", "Зображень поки немає", "Изображений пока нет")
+        .File => l.say("No files yet", "Файлів поки немає", "Файлов пока нет")
+        .Color => l.say("No colors yet", "Кольорів поки немає", "Цветов пока нет")
+        .Link => l.say("No links yet", "Посилань поки немає", "Ссылок пока нет")
+        .Email => l.say("No emails yet", "Адрес поки немає", "Адресов пока нет")
+    }
+}

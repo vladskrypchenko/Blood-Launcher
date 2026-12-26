@@ -19,54 +19,89 @@ test "usage reorders inside a tier, never across" {
     let items: Vec<Item> = [app("Calculator"), app("Calendar"), app("Medical")]
     let u = Usage {}
     assert search("cal", items, u, false, 0, 8)[0] == 1
-    for _ in 0..200u64 { u.record("Medical", 0) }
-    u.record("Calculator", 0)
+    for _ in 0..200u64 { u.record("Medical", "", 0) }
+    u.record("Calculator", "", 0)
     let found = search("cal", items, u, false, 0, 8)
     assert found.len() == 3 && found[0] == 0 && found[1] == 1 && found[2] == 2
 }
 
 test "empty query lists used items first and hides unused commands" {
-    let items = commands(true)
+    let items = commands(true, Settings {})
     items.push(app("Alpha"))
     items.push(app("Beta"))
     let u = Usage {}
-    u.record("Beta", 0)
+    u.record("Beta", "", 0)
     let found = search("", items, u, false, 0, 8)
     assert found.len() == 2 && items[found[0]].name == "Beta"
 }
 
-test "commands answer to Russian and English" {
-    let items = commands(true)
-    for q in ["кофеин", "CAFF", "awake", "засып", " не "] {
+test "commands answer to all three languages, whichever is shown" {
+    let items = commands(true, Settings {})
+    for q in ["кофеин", "CAFF", "awake", "засып", "засин", "keep"] {
         let found = search(q, items, Usage {}, false, 0, 8)
         assert found.len() > 0 && items[found[0]].action == .Awake(120, false)
     }
 }
 
+test "names come before the unseen words of commands" {
+    let items = commands(true, Settings {})
+    items.push(app("Calculator"))
+    items.push(app("Calendar"))
+    let found = search("ca", items, Usage {}, false, 0, 8)
+    assert items[found[0]].name == "Calendar" && items[found[1]].name == "Calculator" && found.len() > 2
+}
+
 test "lid commands need a lid and rank below plain ones" {
-    let items = commands(true)
-    for q in ["крышк", "lid", "закрыт"] {
+    let items = commands(true, Settings {})
+    for q in ["крышк", "lid", "закрыт", "кришк"] {
         assert items[search(q, items, Usage {}, false, 0, 1)[0]].action == .Awake(120, true)
     }
-    for item in commands(false) { assert !std.text.contains(item.key, "lid") }
+    for item in commands(false, Settings {}) { assert !std.text.contains(item.key, "lid") }
 }
 
 test "allowing sleep is offered only while awake" {
-    let items = commands(true)
+    let items = commands(true, Settings {})
     let u = Usage {}
-    for _ in 0..50u64 { u.record("awake.off", 0) }
+    for _ in 0..50u64 { u.record("awake.off", "", 0) }
     assert items[search("разр", items, u, true, 0, 1)[0]].action == .Sleep
     assert items[search("caff", items, u, false, 0, 1)[0]].action == .Awake(120, false)
 }
 
 test "usage fades and survives a round trip" {
     let u = Usage {}
-    u.record("/Applications/A B.app", 1000)
+    u.record("/Applications/A B.app", "", 1000)
     let fresh = u.boost("/Applications/A B.app", 1000)
     assert fresh > 0 && u.boost("/Applications/A B.app", 1000 + FADE_S) < fresh
     let back = Usage.decode(u.encode())
     assert back.boost("/Applications/A B.app", 1000) == fresh
     assert Usage.decode("junk\nx\ty\tz\n1\t2").encode() == ""
+}
+
+test "what was opened for a query comes first for it" {
+    let items: Vec<Item> = [app("Safari"), app("Slack"), app("Notes Archive")]
+    let u = Usage {}
+    assert search("s", items, u, false, 0, 8)[0] == 1
+    u.record("Safari", " S ", 0)
+    assert search("s", items, u, false, 0, 8)[0] == 0
+    // A longer query teaches its beginning too, but less than that query itself.
+    u.record("Notes Archive", "no", 0)
+    u.record("Slack", "sla", 0)
+    assert search("s", items, u, false, 0, 8)[0] == 0 && search("sl", items, u, false, 0, 8)[0] == 1
+    // The habit follows the newer choice once it is made more often.
+    for _ in 0..3u64 { u.record("Slack", "s", 0) }
+    assert search("s", items, u, false, 0, 8)[0] == 1
+    // It never brings up what doesn't match at all.
+    u.record("Slack", "zzz", 0)
+    assert search("zzz", items, u, false, 0, 8).len() == 0
+    let back = Usage.decode(u.encode())
+    assert back.encode() == u.encode() && search("s", items, back, false, 0, 8)[0] == 1
+}
+
+test "only so many queries are kept, and the weakest goes" {
+    let u = Usage {}
+    for _ in 0..5u64 { u.record("A", "often", 0) }
+    for i in 0..(MAX_LEARNED + 20) { u.record("A", "q$i", 10) }
+    assert u.list.len() == MAX_LEARNED + 1 && u.learned("often", 10).len() == 1
 }
 
 test "awake ends on time or on a low battery" {

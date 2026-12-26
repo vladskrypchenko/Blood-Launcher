@@ -4,14 +4,16 @@ set -e
 cd "$(dirname "$0")/.."
 NAME=Blouncher
 ID=dev.blouncher.app
-VERSION=0.1.0
+VERSION=$(<VERSION)
 ./scripts/bootstrap.sh
 blood=.tools/blood-0.0.23/blood
 export BLOOD_CACHE_MAX_GB=2
 $blood check
 $blood test
 app=build/$NAME.app/Contents
-mkdir -p $app/MacOS
+mkdir -p $app/MacOS $app/Resources/{en,uk,ru}.lproj
+# Drawn by art/icon.swift, and kept so that a build needs nothing for it.
+cp art/blouncher.icns $app/Resources/
 $blood build blouncher.main --release -o $app/MacOS/$NAME
 strip -x $app/MacOS/$NAME 2>/dev/null
 cat > $app/Info.plist <<P
@@ -20,20 +22,29 @@ cat > $app/Info.plist <<P
 <key>CFBundleIdentifier</key><string>$ID</string>
 <key>CFBundleName</key><string>$NAME</string>
 <key>CFBundleExecutable</key><string>$NAME</string>
+<key>CFBundleIconFile</key><string>blouncher</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$VERSION</string>
 <key>CFBundleVersion</key><string>$VERSION</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>LSUIElement</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>To hear what you say while dictation is on.</string>
 </dict></plist>
 P
+# macOS asks for the microphone in its own language, whatever the app is set to.
+print 'NSMicrophoneUsageDescription = "To hear what you say while dictation is on.";' > $app/Resources/en.lproj/InfoPlist.strings
+print 'NSMicrophoneUsageDescription = "Щоб чути, що ти говориш, поки ввімкнено диктування.";' > $app/Resources/uk.lproj/InfoPlist.strings
+print 'NSMicrophoneUsageDescription = "Чтобы слышать, что ты говоришь, пока включена диктовка.";' > $app/Resources/ru.lproj/InfoPlist.strings
 mkdir -p $app/Library/LaunchDaemons
 cp src/lid/dev.blouncher.lid.plist $app/Library/LaunchDaemons/
 clang -fobjc-arc -O2 -Wall -Wextra -Werror -mmacosx-version-min=26.0 src/lid/helper.m src/power.c \
   -framework Foundation -framework IOKit -o $app/MacOS/blouncher-lid
+clang -O2 -Wall -Wextra -Werror -mmacosx-version-min=26.0 src/ear/ear.c -Lsrc/tinyasr -ltinyasr -o $app/MacOS/blouncher-ear
 # A stable identity lets macOS remember permissions between builds. Ad hoc works, but forgets them.
 identity=$(security find-identity -v -p codesigning | sed -nE 's/.*([0-9A-F]{40}) "Apple Development.*/\1/p' | head -1)
 # The hardened runtime keeps other programs from loading code into the app and using its helper.
+codesign -f -o runtime -i dev.blouncher.ear -s "${identity:--}" $app/MacOS/blouncher-ear
 codesign -f -o runtime -i dev.blouncher.lid -s "${identity:--}" $app/MacOS/blouncher-lid
-codesign -f -o runtime -s "${identity:--}" build/$NAME.app
+codesign -f -o runtime --entitlements src/app.entitlements -s "${identity:--}" build/$NAME.app
 codesign --verify --strict --deep build/$NAME.app

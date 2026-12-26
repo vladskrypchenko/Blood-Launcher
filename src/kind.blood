@@ -1,0 +1,174 @@
+/// What a copied text is: a colour, a link, an address, or just text.
+namespace blouncher
+
+@derive(Copy, Eq)
+pub enum Kind { Text, Image, File, Color, Link, Email }
+
+/// The number kept in the database. Never reuse one.
+pub fn Kind.code(k: Kind) -> i64 {
+    match k { .Text => 0, .Image => 1, .File => 2, .Color => 3, .Link => 4, .Email => 5 }
+}
+
+pub fn Kind.from_code(code: i64) -> Kind {
+    if code == 1 { .Image } else if code == 2 { .File } else if code == 3 { .Color } else if code == 4 { .Link } else if code == 5 { .Email } else { .Text }
+}
+
+/// Longer texts are never a single value.
+const MAX_VALUE: u64 = 2048
+const MAX_COLOR: u64 = 64
+
+/// Endings that make a bare lower-case word like `example.com` a link. Files such as `notes.md` are not.
+const ENDINGS: [str; 44] = [
+    "com", "org", "net", "edu", "gov", "int", "io", "ai", "app", "dev", "co", "me", "tv", "cc", "to", "gg", "xyz", "info", "biz",
+    "site", "online", "store", "shop", "tech", "blog", "cloud", "design", "page", "link", "ua", "ru", "by", "kz", "uk", "de", "fr",
+    "pl", "it", "es", "nl", "eu", "us", "ca", "jp",
+]
+
+priv fn is_space(b: u8) -> bool { b == 32 || (b >= 9 && b <= 13) }
+priv fn is_digit(b: u8) -> bool { b >= 48 && b <= 57 }
+priv fn is_letter(b: u8) -> bool { (b | 32) >= 97 && (b | 32) <= 122 }
+
+/// Whether `s` is `scheme://something`.
+priv fn has_scheme(s: str) -> bool {
+    let at = std.text.find(s, "://") ?? return false
+    if at == 0 || at + 3 >= s.len() { return false }
+    let b = std.bytes.of_str(s)
+    if !is_letter(b[0]) { return false }
+    for i in 0..at { if !(is_letter(b[i]) || is_digit(b[i]) || b[i] == 43 || b[i] == 45 || b[i] == 46) { return false } }
+    true
+}
+
+/// Whether `s` is a dotted lower-case name: `docs.example.com`.
+priv fn is_host(s: str) -> bool {
+    let parts = std.text.split(s, ".")
+    if parts.len() < 2 { return false }
+    for part in parts {
+        let b = std.bytes.of_str(part)
+        if b.len() == 0 || b[0] == 45 || b[b.len() - 1] == 45 { return false }
+        for i in 0..b.len() { if !((b[i] >= 97 && b[i] <= 122) || is_digit(b[i]) || b[i] == 45) { return false } }
+    }
+    true
+}
+
+priv fn is_bare_link(s: str) -> bool {
+    let end = s.len()
+    let b = std.bytes.of_str(s)
+    for i in 0..s.len() { if b[i] == 47 || b[i] == 63 || b[i] == 35 || b[i] == 58 { end = i; break } }
+    let host = s[0..end].clone()
+    if !is_host(host) { return false }
+    if std.text.starts_with(host, "www.") { return true }
+    let parts = std.text.split(host, ".")
+    let last = parts[parts.len() - 1].clone()
+    for e in ENDINGS { if last == e { return true } }
+    false
+}
+
+priv fn is_address(s: str) -> bool {
+    let parts = std.text.split(s, "@")
+    if parts.len() != 2 || parts[0].len() == 0 { return false }
+    if std.text.contains(parts[0], "/") || std.text.contains(parts[0], ":") { return false }
+    is_host(std.text.lower(parts[1]))
+}
+
+pub fn kind_of(text: str) -> Kind {
+    if text.len() > MAX_VALUE { return .Text }
+    let s = std.text.trim(text)
+    if s.len() == 0 { return .Text }
+    if color_of(s) is .Some(_) { return .Color }
+    let b = std.bytes.of_str(s)
+    for i in 0..b.len() { if is_space(b[i]) { return .Text } }
+    if std.text.starts_with(s, "mailto:") { return if is_address(s[7..]) { .Email } else { .Text } }
+    if has_scheme(s) { return .Link }
+    if is_address(s) { return .Email }
+    if is_bare_link(s) { return .Link }
+    .Text
+}
+
+/// Red, green and blue in 0 to 1 as sRGB.
+@derive(Copy)
+pub struct Rgba { r: f32, g: f32, b: f32, a: f32 }
+
+priv fn hex_digit(b: u8) -> Option<u32> {
+    if is_digit(b) { return .Some((b - 48).to_u32()) }
+    let low = b | 32
+    if low >= 97 && low <= 102 { .Some((low - 87).to_u32()) } else { .None }
+}
+
+priv fn hex_color(s: str) -> Option<Rgba> {
+    let b = std.bytes.of_str(s)
+    let n = b.len() - 1
+    if n != 3 && n != 4 && n != 6 && n != 8 { return .None }
+    let parts: Vec<f32> = []
+    let step: u64 = if n < 6 { 1 } else { 2 }
+    let i: u64 = 1
+    while i <= n {
+        let hi = hex_digit(b[i])?
+        let lo = hex_digit(b[i + step - 1])?
+        parts.push((hi * 16 + lo).to_f32() / 255.0)
+        i = i + step
+    }
+    .Some(Rgba { r: parts[0], g: parts[1], b: parts[2], a: if parts.len() == 4 { parts[3] } else { 1.0 } })
+}
+
+priv fn limited(x: f32) -> f32 { std.f32.clamp(x, 0.0, 1.0) }
+
+/// A number, or a percentage of `whole`. `deg` may follow an angle.
+priv fn part(s: str, whole: f32) -> Option<f32> {
+    if std.text.ends_with(s, "%") { return .Some((std.num.parse_f64(s[0..s.len() - 1]) ?? return .None).to_f32() / 100.0 * whole) }
+    let cut = if std.text.ends_with(s, "deg") { s.len() - 3 } else { s.len() }
+    .Some((std.num.parse_f64(s[0..cut]) ?? return .None).to_f32())
+}
+
+/// One channel of `hsl()`; `n` is 0 for red, 8 for green, 4 for blue.
+priv fn hsl_part(n: f32, h: f32, s: f32, l: f32) -> f32 {
+    let k = std.f32.rem_euclid(n + h / 30.0, 12.0)
+    let edge = std.f32.max(-1.0, std.f32.min(std.f32.min(k - 3.0, 9.0 - k), 1.0))
+    limited(l - s * std.f32.min(l, 1.0 - l) * edge)
+}
+
+priv fn gamma(x: f32) -> f32 {
+    limited(if x <= 0.0031308 { x * 12.92 } else { 1.055 * std.f32.pow(x, 1.0 / 2.4) - 0.055 })
+}
+
+priv fn oklch(l: f32, c: f32, h: f32, a: f32) -> Rgba {
+    let turn = h * 0.017453293
+    let x = c * std.f32.cos(turn)
+    let y = c * std.f32.sin(turn)
+    let p = l + 0.39633778 * x + 0.21580376 * y
+    let q = l - 0.10556135 * x - 0.06385417 * y
+    let s = l - 0.08948418 * x - 1.2914855 * y
+    let p3 = p * p * p
+    let q3 = q * q * q
+    let s3 = s * s * s
+    Rgba {
+        r: gamma(4.0767417 * p3 - 3.3077116 * q3 + 0.23096993 * s3)
+        g: gamma(-1.268438 * p3 + 2.6097574 * q3 - 0.34131938 * s3)
+        b: gamma(-0.0041960863 * p3 - 0.70341861 * q3 + 1.7076147 * s3)
+        a
+    }
+}
+
+/// Reads `#hex`, `rgb()`, `hsl()` and `oklch()`, with or without commas and alpha.
+pub fn color_of(text: str) -> Option<Rgba> {
+    let s = std.text.lower(std.text.trim(text))
+    if s.len() < 4 || s.len() > MAX_COLOR { return .None }
+    if std.text.starts_with(s, "#") { return hex_color(s) }
+    let open = std.text.find(s, "(") ?? return .None
+    if !std.text.ends_with(s, ")") { return .None }
+    let name = s[0..open]
+    if name != "rgb" && name != "rgba" && name != "hsl" && name != "hsla" && name != "oklch" { return .None }
+    let inner = std.text.replace(std.text.replace(s[open + 1..s.len() - 1].clone(), ",", " "), "/", " ")
+    let parts: Vec<str> = []
+    for p in std.text.split(inner, " ") { if p.len() > 0 { parts.push(p.clone()) } }
+    if parts.len() != 3 && parts.len() != 4 { return .None }
+    let a = limited(if parts.len() == 4 { part(parts[3], 1.0)? } else { 1.0 })
+    if name == "rgb" || name == "rgba" {
+        return .Some(Rgba { r: limited(part(parts[0], 255.0)? / 255.0), g: limited(part(parts[1], 255.0)? / 255.0), b: limited(part(parts[2], 255.0)? / 255.0), a })
+    }
+    if name == "oklch" { return .Some(oklch(part(parts[0], 1.0)?, part(parts[1], 0.4)?, part(parts[2], 360.0)?, a)) }
+    if !std.text.ends_with(parts[1], "%") || !std.text.ends_with(parts[2], "%") { return .None }
+    let h = part(parts[0], 360.0)?
+    let sat = limited(part(parts[1], 1.0)?)
+    let l = limited(part(parts[2], 1.0)?)
+    .Some(Rgba { r: hsl_part(0.0, h, sat, l), g: hsl_part(8.0, h, sat, l), b: hsl_part(4.0, h, sat, l), a })
+}

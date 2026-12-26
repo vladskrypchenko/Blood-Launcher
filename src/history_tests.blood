@@ -1,0 +1,99 @@
+namespace blouncher
+
+priv fn titles(list: Vec<Entry>) -> str {
+    let out = ""
+    for e in list { out.push("${e.title}|") }
+    out
+}
+
+priv fn near(a: f32, b: f32) -> bool { a - b < 0.01 && b - a < 0.01 }
+
+priv fn at(d: Days, time: i64, pinned: bool) -> str { d.section(Entry { id: 1, kind: .Text, title: "", app: "", at: time, pinned }, .En) }
+
+test "kinds of copied text" {
+    for s in ["#fff", "#FF5733", "#ff573380", " rgb(255, 87, 51) ", "rgba(1 2 3 / 50%)", "hsl(11, 100%, 60%)", "oklch(70% 0.1 200)"] { assert kind_of(s) == .Color }
+    for s in ["https://example.com/a?b=1", "www.example.com", "example.com", "docs.example.co/path", "ftp://host", "tel://1"] { assert kind_of(s) == .Link }
+    for s in ["me@example.com", "mailto:me@example.com", "Some.One+tag@Mail.Example.org"] { assert kind_of(s) == .Email }
+    for s in ["", "hello", "#ggg", "#12345", "Safari.app", "report.pdf", "index.html", "see https://example.com", "a@b", "a@b@c.com", "://x", "rgb(1,2)", "hsl(1,2,3)", "привет.мир", "1.5", "e.g."] { assert kind_of(s) == .Text }
+}
+
+test "colours are read right" {
+    for s in ["#ff0000", "#f00", "rgb(255,0,0)", "hsl(0, 100%, 50%)", "oklch(0.628 0.2577 29.23)"] {
+        let .Some(c) = color_of(s) else { assert false; return }
+        assert near(c.r, 1.0) && near(c.g, 0.0) && near(c.b, 0.0) && near(c.a, 1.0)
+    }
+    let .Some(c) = color_of("hsl(210 50% 40% / 0.5)") else { assert false; return }
+    assert near(c.r, 0.2) && near(c.g, 0.4) && near(c.b, 0.6) && near(c.a, 0.5)
+}
+
+test "history skips only the entry it repeats" {
+    provide { Db } {
+        let h = History.open(":memory:")
+        assert h.add(.Text, "one", "", "a", 1) && !h.add(.Text, "one", "", "b", 2)
+        assert h.add(.Text, "two", "", "a", 3) && h.add(.Text, "one", "", "a", 4)
+        assert titles(h.list("", .None)) == "one|two|one|"
+        h.close()
+    }
+}
+
+test "history finds text in any alphabet and keeps signs literal" {
+    provide { Db } {
+        let h = History.open(":memory:")
+        for s in ["Привет, мир", "a \"quoted\" word", "100% OR nothing", "SELECT * FROM x", "  first\n\n second  "] { let _ = h.add(.Text, s, "", "", 1) }
+        let _ = h.add(.File, "/Users/me/Отчёт.pdf", "", "", 1)
+        let _ = h.add(.Image, "/images/МИР.png", "2 × 3", "", 1)
+        assert titles(h.list("ПРИВ", .None)) == "Привет, мир|"
+        assert titles(h.list("мИ", .None)) == "Привет, мир|"
+        assert titles(h.list("\"quo", .None)) == "a \"quoted\" word|"
+        assert titles(h.list("% OR", .None)) == "100% OR nothing|"
+        assert titles(h.list("* F", .None)) == "SELECT * FROM x|"
+        assert titles(h.list("отчёт", .None)) == "Отчёт.pdf|"
+        assert titles(h.list("first", .None)) == "first second|"
+        assert titles(h.list("", .Some(.Image))) == "2 × 3|"
+        assert h.list("missing", .None).len() == 0 && h.list("о", .Some(.Image)).len() == 0
+        h.close()
+    }
+}
+
+test "pins lead, stay through clearing, and unpin to the top" {
+    provide { Db } {
+        let h = History.open(":memory:")
+        for s in ["a1", "b2", "c3", "d4"] { let _ = h.add(.Text, s, "", "", 10) }
+        let first = h.list("", .None)
+        h.pin(first[2].id)
+        h.pin(first[0].id)
+        assert titles(h.list("", .None)) == "b2|d4|c3|a1|"
+        h.promote(first[2].id, 20)
+        h.promote(first[3].id, 20)
+        assert titles(h.list("", .None)) == "b2|d4|a1|c3|"
+        h.unpin(first[2].id, 30)
+        assert titles(h.list("", .None)) == "d4|b2|a1|c3|"
+        assert h.forget(15).len() == 0
+        assert titles(h.list("", .None)) == "d4|b2|a1|"
+        assert h.clear().len() == 0
+        assert titles(h.list("", .None)) == "d4|"
+        h.close()
+    }
+}
+
+test "deleting hands back only image files, and edits are searchable" {
+    provide { Db } {
+        let h = History.open(":memory:")
+        let _ = h.add(.Image, "/i/1.png", "", "", 1)
+        let _ = h.add(.File, "/keep/me.txt", "", "", 1)
+        let _ = h.add(.Text, "plain words", "", "", 1)
+        let id = h.list("", .None)[0].id
+        h.edit(id, "https://example.com")
+        assert h.list("", .None)[0].kind == .Link && h.list("plain", .None).len() == 0 && h.list("example", .None).len() == 1
+        let gone = h.clear()
+        assert gone.len() == 1 && gone[0] == "/i/1.png"
+        assert h.list("example", .None).len() == 0
+        h.close()
+    }
+}
+
+test "sections follow the calendar" {
+    let d = Days { today: 100, yesterday: 90, week: 70, month: 40 }
+    assert at(d, 100, false) == "Today" && at(d, 99, false) == "Yesterday" && at(d, 89, false) == "This week"
+    assert at(d, 50, false) == "This month" && at(d, 1, false) == "Earlier" && at(d, 100, true) == "Pinned"
+}

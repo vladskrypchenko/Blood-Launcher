@@ -1,0 +1,318 @@
+/// The settings: what can be chosen, how it is kept, and what their window knows.
+/// Everything takes effect at once. There is nothing to save or confirm.
+namespace blouncher
+
+extern service Host {
+    fn language(ui: u64) = "setup_language";
+    fn set_key(slot: u64, code: u64, mods: u64) = "keys_set";
+    fn set_target(slot: u64, name: [u8]) = "keys_set_target";
+    fn hold_keys() -> u64 = "keys_hold";
+    fn record(on: u64) = "keys_record";
+    fn pressed(mut code: u32, mut mods: u32) -> u64 = "keys_pressed";
+    fn name(code: u64, mods: u64) -> u64 = "keys_name";
+    fn fact(at: u64) -> u64 = "setup_fact";
+    fn ask(at: u64) = "setup_ask";
+    fn steps() -> u64 = "setup_steps";
+    fn reveal() = "setup_reveal";
+    fn login(on: u64) -> u64 = "setup_login";
+    fn version() -> u64 = "setup_version";
+    fn front() = "setup_front";
+    fn pick(names: [u8]) = "setup_pick";
+    fn key(name: [u8]) -> u64 = "setup_key";
+    fn offer(name: [u8]) -> u64 = "setup_key_offer";
+    fn check(name: [u8]) = "setup_check_key";
+    fn keep(name: [u8], key: [u8]) -> u64 = "setup_keep_key";
+    fn site(name: [u8]) = "setup_key_site";
+    fn manners(chimes: u64, quiets: u64) = "voice_manners";
+}
+
+// Matched in setup.m.
+const MAY: u64 = 1
+const MAY_WAITS: u64 = 2
+const MAY_NO_USE: u64 = 3
+const MAY_SOME: u64 = 4
+const FACT_MIC: u64 = 0
+const FACT_ACCESS: u64 = 1
+const FACT_LID: u64 = 2
+const FACT_LOGIN: u64 = 3
+const FACT_TOOL: u64 = 4
+const KEY_NONE: u64 = 0
+const KEY_KEPT: u64 = 1
+const KEY_CHECKING: u64 = 2
+const KEY_GOOD: u64 = 3
+const KEY_BAD: u64 = 4
+
+// Matched in keys.m.
+const PRESSED_CHORD: u64 = 1
+const PRESSED_WEAK: u64 = 2
+const PRESSED_RESERVED: u64 = 3
+const PRESSED_ESCAPE: u64 = 4
+const PRESSED_BACKSPACE: u64 = 5
+
+/// A key by its place on the keyboard, and Carbon's bits for ⌘ ⇧ ⌥ ⌃. Without any bits there is no hotkey.
+@derive(Copy, Eq)
+struct Chord { code: u32 = 0, mods: u32 = 0 }
+
+fn Chord.is_set(c: Chord) -> bool { c.mods != 0 }
+
+/// A language to translate into, an index into TONGUES, and its hotkey.
+@derive(Copy, Eq)
+struct Target { tongue: u64 = 0, key: Chord = Chord {} }
+
+// Hotkey slots, matched in keys.m: the apps, the clipboard history, dictation, then the targets.
+const SLOT_VOICE: u64 = 2
+const SLOT_TARGETS: u64 = 3
+const MOST_TARGETS: u64 = 10
+const SLOTS: u64 = 13
+
+/// ⌥Space, ⌥V and ⌥/. Then ⌥. for English and ⌥, for Ukrainian.
+const CHORDS: [Chord; 3] = [Chord { code: 49, mods: 2048 }, Chord { code: 9, mods: 2048 }, Chord { code: 44, mods: 2048 }]
+const TARGETS: [Target; 10] = [
+    Target { tongue: 0, key: Chord { code: 47, mods: 2048 } }, Target { tongue: 1, key: Chord { code: 43, mods: 2048 } }
+    Target {}, Target {}, Target {}, Target {}, Target {}, Target {}, Target {}, Target {}
+]
+
+/// How many of TONGUES can be spoken to the app. The model on this Mac gets one of them, told by the user: asked to
+/// choose among them, it took three times longer and slipped from Russian into Ukrainian in the middle of a phrase.
+const SPOKEN: u64 = 3
+
+/// How long the clipboard history may be kept, 0 for good.
+const DAYS: [u64; 4] = [7, 30, 90, 0]
+
+/// Kept in settings.txt, a word a line, and only what differs from here.
+@derive(Copy, Eq)
+struct Settings {
+    /// The language of the app.
+    ui: Lang = .En
+    /// The language of speech, an index into TONGUES.
+    speech: u64 = 0
+    /// Speech goes to Soniox instead of staying on this Mac.
+    cloud: bool = false
+    /// Translation is paid by an API key instead of the Claude subscription.
+    by_key: bool = false
+    /// Recording starts and ends with a sound.
+    chimes: bool = true
+    /// Other sound is turned down while recording.
+    quiets: bool = true
+    days: u64 = 90
+    keys: [Chord; 3] = CHORDS
+    /// The languages to translate into are the first `count` of `targets`. The rest are Target {}.
+    count: u64 = 2
+    targets: [Target; 10] = TARGETS
+}
+
+fn Settings.encode(s: Settings) -> str {
+    let out = "speech-${TONGUES[s.speech].code}\n"
+    if s.ui != .En { out.push("app-${TONGUES[s.ui.code()].code}\n") }
+    if s.cloud { out.push("soniox\n") }
+    if s.by_key { out.push("claude-api\n") }
+    if !s.chimes { out.push("no-chimes\n") }
+    if !s.quiets { out.push("no-quiet\n") }
+    if s.days != 90 { out.push("days-${s.days}\n") }
+    for i in 0..CHORDS.len() { if s.keys[i] != CHORDS[i] { out.push("key-$i-${s.keys[i].code}-${s.keys[i].mods}\n") } }
+    if s.count != 2 || s.targets != TARGETS {
+        out.push("to-none\n")
+        for i in 0..s.count { let t = s.targets[i]; out.push("to-${TONGUES[t.tongue].code}-${t.key.code}-${t.key.mods}\n") }
+    }
+    out
+}
+
+/// A chord as it is written in the file. One without ⌘, ⌥ or ⌃ would take a letter away from every app.
+priv fn read_chord(code: str, mods: str) -> Option<Chord> {
+    let c = std.num.parse_u64(code) ?? 1000
+    let m = std.num.parse_u64(mods) ?? 1
+    if m == 0 { return .Some(Chord {}) }
+    if c < 128 && m > 512 && m < 8192 { .Some(Chord { code: c.to_u32(), mods: m.to_u32() }) } else { .None }
+}
+
+fn Settings.decode(text: str) -> Settings {
+    let s = Settings {}
+    for line in std.text.lines(text) {
+        for i in 0..SPOKEN { if line == "speech-${TONGUES[i].code}" { s.speech = i }; if line == "app-${TONGUES[i].code}" { s.ui = LANGS[i] } }
+        for d in DAYS { if line == "days-$d" { s.days = d } }
+        if line == "soniox" { s.cloud = true }
+        if line == "claude-api" { s.by_key = true }
+        if line == "no-chimes" { s.chimes = false }
+        if line == "no-quiet" { s.quiets = false }
+        if line == "to-none" { while s.count > 0 { s.remove(0) } }
+        let parts = std.text.split(line, "-")
+        if parts.len() != 4 { continue }
+        let .Some(chord) = read_chord(parts[2], parts[3]) else { continue }
+        if parts[0] == "key" {
+            let at = std.num.parse_u64(parts[1]) ?? CHORDS.len()
+            if at < CHORDS.len() { s.keys[at] = chord }
+        } else if parts[0] == "to" {
+            if tongue_of(parts[1]) is .Some(tongue) { if s.add(tongue) { s.targets[s.count - 1].key = chord } }
+        }
+    }
+    s
+}
+
+fn Settings.translates_into(s: Settings, tongue: u64) -> bool {
+    for i in 0..s.count { if s.targets[i].tongue == tongue { return true } }
+    false
+}
+
+/// Adds a language without a hotkey. Returns false when it is there already or there are too many.
+fn Settings.add(mut s: Settings, tongue: u64) -> bool {
+    if s.count == MOST_TARGETS || s.translates_into(tongue) { return false }
+    s.targets[s.count] = Target { tongue }
+    s.count = s.count + 1
+    true
+}
+
+fn Settings.remove(mut s: Settings, at: u64) {
+    if at >= s.count { return }
+    for i in at..(s.count - 1) { s.targets[i] = s.targets[i + 1] }
+    s.count = s.count - 1
+    s.targets[s.count] = Target {}
+}
+
+/// The languages that can still be added.
+fn Settings.addable(s: Settings) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if s.count < MOST_TARGETS { for i in 0..TONGUES.len() { if !s.translates_into(i) { out.push(i) } } }
+    out
+}
+
+fn Settings.chord(s: Settings, slot: u64) -> Chord {
+    if slot < SLOT_TARGETS { s.keys[slot] } else if slot < SLOT_TARGETS + s.count { s.targets[slot - SLOT_TARGETS].key } else { Chord {} }
+}
+
+fn Settings.set_chord(mut s: Settings, slot: u64, chord: Chord) {
+    if slot < SLOT_TARGETS { s.keys[slot] = chord } else if slot < SLOT_TARGETS + s.count { s.targets[slot - SLOT_TARGETS].key = chord }
+}
+
+/// What a voice hotkey or menu item asks for, counted from dictation: 0 to dictate, or the language after it.
+fn Settings.wanted(s: Settings, at: u64) -> Option<u64> {
+    if at == 0 { .Some(0) } else if at <= s.count { .Some(s.targets[at - 1].tongue + 1) } else { .None }
+}
+
+fn translation_title(tongue: u64, l: Lang) -> str {
+    let name = TONGUES[tongue].name.clone()
+    l.say("Translate to $name", "Переклад: $name", "Перевод: $name")
+}
+
+/// What a hotkey does, by its slot.
+fn Settings.slot_title(s: Settings, slot: u64) -> str {
+    match slot {
+        0 => s.ui.say("Open Blouncher", "Відкрити Blouncher", "Открыть Blouncher")
+        1 => s.ui.say("Clipboard history", "Історія буфера", "История буфера")
+        2 => s.ui.say("Dictation", "Диктування", "Диктовка")
+        _ => if slot < SLOT_TARGETS + s.count { translation_title(s.targets[slot - SLOT_TARGETS].tongue, s.ui) } else { "" }
+    }
+}
+
+/// The pages of the window.
+@derive(Copy, Eq)
+enum Page { General, Dictation, Translation, Clipboard, Access }
+
+const PAGES: [Page; 5] = [.General, .Dictation, .Translation, .Clipboard, .Access]
+
+fn Page.id(p: Page) -> str {
+    match p { .General => "general", .Dictation => "dictation", .Translation => "translation", .Clipboard => "clipboard", .Access => "access" }
+}
+
+fn Page.title(p: Page, l: Lang) -> str {
+    match p {
+        .General => l.say("General", "Загальні", "Основные")
+        .Dictation => l.say("Dictation", "Диктування", "Диктовка")
+        .Translation => l.say("Translation", "Переклад", "Перевод")
+        .Clipboard => l.say("Clipboard", "Буфер обміну", "Буфер обмена")
+        .Access => l.say("Permissions", "Дозволи", "Доступы")
+    }
+}
+
+fn Page.symbol(p: Page) -> str {
+    match p { .General => "gearshape.fill", .Dictation => "mic.fill", .Translation => "character.bubble.fill", .Clipboard => "doc.on.clipboard", .Access => "hand.raised.fill" }
+}
+
+/// What the page is found by among the apps, besides its titles.
+fn Page.words(p: Page) -> Vec<str> {
+    match p {
+        .General => ["language", "shortcut", "hotkey", "launch at login", "startup", "мова", "сполучення", "автозапуск", "язык", "сочетание", "горячие клавиши"]
+        .Dictation => ["soniox", "tinyasr", "speech", "api key", "volume", "мовлення", "звук", "речь", "распознавание", "громкость"]
+        .Translation => ["claude", "anthropic", "api key", "languages", "мови", "языки", "подписка"]
+        .Clipboard => ["history", "days", "термін", "срок"]
+        .Access => ["permissions", "accessibility", "microphone", "lid", "мікрофон", "микрофон", "разрешения", "крышка"]
+    }
+}
+
+/// What macOS and the services say. Looked up while the window is open.
+@derive(Copy, Eq)
+struct Known { mic: u64 = 1, access: u64 = 1, lid: u64 = 3, login: u64 = 0, tool: u64 = 1, soniox: u64 = 0, claude: u64 = 0, taken: u64 = 0 }
+
+fn Known.look() -> Known needs { Host } {
+    Known {
+        mic: Host.fact(FACT_MIC), access: Host.fact(FACT_ACCESS), lid: Host.fact(FACT_LID), login: Host.fact(FACT_LOGIN), tool: Host.fact(FACT_TOOL)
+        soniox: Host.key(raw("soniox").view_of()), claude: Host.key(raw("anthropic").view_of()), taken: Host.hold_keys()
+    }
+}
+
+/// Whether something the page is for waits for the user.
+fn Known.wants(k: Known, p: Page, s: Settings) -> bool {
+    match p {
+        .Access => k.access != MAY || k.mic != MAY
+        .Dictation => s.cloud && (k.soniox == KEY_NONE || k.soniox == KEY_BAD)
+        .Translation => s.count > 0 && (if s.by_key { k.claude == KEY_NONE || k.claude == KEY_BAD } else { k.tool == 0 })
+        _ => false
+    }
+}
+
+/// Enough of a key to know it by, and no more.
+fn masked(key: str) -> str {
+    if key.len() < 16 { return "" }
+    "${key[..7]}…${key[(key.len() - 4)..]}"
+}
+
+/// The two services with keys, by the names their keys are kept under.
+@derive(Copy, Eq)
+enum Service { Soniox, Claude }
+
+fn Service.id(x: Service) -> str { if x == .Claude { "anthropic" } else { "soniox" } }
+
+struct Prefs {
+    open: bool = false
+    page: Page = .General
+    /// The slot whose hotkey the next chord becomes.
+    recording: Option<u64> = .None
+    /// Where a change didn't go as wanted, and why.
+    note_at: u64 = 0
+    note: str = ""
+    known: Known = Known {}
+    /// The hotkeys as they are drawn, by slot: "⌥ Space", or "" without one.
+    names: Vec<str> = []
+    /// The key on the clipboard that would fit the open page, masked.
+    offer: str = ""
+    /// Entries older than the chosen time. They go when the window closes.
+    old: i64 = 0
+    /// The names macOS has for what must be pressed to allow pasting. Empty before macOS 27.3.
+    steps: Vec<str> = []
+    version: str = ""
+}
+
+fn key_name(c: Chord) -> str needs { Host, Clip } { if c.is_set() { reply(Host.name(c.code.to_u64(), c.mods.to_u64())) } else { "" } }
+
+/// Asks again what macOS says and how the keys are called.
+fn Prefs.refresh(mut p: Prefs, s: Settings) needs { Host, Clip } {
+    if p.recording is .None { p.known = Known.look() }
+    p.names = []
+    for i in 0..(SLOT_TARGETS + s.count) { p.names.push(key_name(s.chord(i))) }
+    let service: Option<Service> = if p.page == .Dictation && s.cloud { .Some(.Soniox) } else if p.page == .Translation && s.by_key { .Some(.Claude) } else { .None }
+    p.offer = if service is .Some(x) { masked(reply(Host.offer(raw(x.id()).view_of()))) } else { "" }
+}
+
+/// What a chord pressed while recording leads to: the chord to use, or why not. Esc gives back the old one and ⌫ leaves none.
+fn judged(pressed: u64, chord: Chord, slot: u64, s: Settings) -> (Option<Chord>, str) {
+    if pressed == PRESSED_ESCAPE { return (.Some(s.chord(slot)), "") }
+    if pressed == PRESSED_BACKSPACE { return (.Some(Chord {}), "") }
+    if pressed == PRESSED_WEAK { return (.None, s.ui.say("Use it together with ⌘, ⌥ or ⌃", "Потрібне сполучення з ⌘, ⌥ або ⌃", "Нужно сочетание с ⌘, ⌥ или ⌃")) }
+    if pressed == PRESSED_RESERVED { return (.None, s.ui.say("macOS uses this one. Press another", "Це сполучення використовує macOS. Натисни інше", "Это сочетание занято macOS. Нажми другое")) }
+    for i in 0..(SLOT_TARGETS + s.count) {
+        if i != slot && s.chord(i) == chord {
+            let whose = s.slot_title(i)
+            return (.None, s.ui.say("Already used: $whose. Press another", "Уже зайнято: $whose. Натисни інше", "Уже занято: $whose. Нажми другое"))
+        }
+    }
+    (.Some(chord), "")
+}

@@ -1,0 +1,94 @@
+name: Release
+
+# To release, change VERSION and push to main. A version that has a tag already is not built again.
+# Signing is optional, see "Releasing" in docs/building.md: secrets SIGN_P12 (base64) and SIGN_PASSWORD.
+on:
+  push:
+    branches: [main]
+    paths: [VERSION]
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+  artifact-metadata: write
+
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      # The app has to run on every Apple silicon Mac, not only on one like the runner.
+      BLOOD_CPU: generic
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Read version
+        id: version
+        run: |
+          version=$(<VERSION)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          if git ls-remote --exit-code origin "refs/tags/v$version" > /dev/null; then
+            echo "::notice::v$version is out already"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Import the signing certificate
+        if: steps.version.outputs.new
+        env:
+          SIGN_P12: ${{ secrets.SIGN_P12 }}
+          SIGN_PASSWORD: ${{ secrets.SIGN_PASSWORD }}
+        run: |
+          if [[ -z "$SIGN_P12" ]]; then echo "::notice::no certificate, signing ad hoc"; exit 0; fi
+          keychain="$RUNNER_TEMP/sign.keychain-db"
+          password=$(uuidgen)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          base64 --decode <<< "$SIGN_P12" > "$RUNNER_TEMP/sign.p12"
+          security import "$RUNNER_TEMP/sign.p12" -k "$keychain" -P "$SIGN_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/sign.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+
+      - name: Check, test and build
+        if: steps.version.outputs.new
+        run: scripts/build.sh
+
+      - name: Package
+        if: steps.version.outputs.new
+        run: scripts/package.sh
+
+      # Lets anyone check a download: gh attestation verify <zip> -R vladskrypchenko/blouncher
+      - name: Attest build
+        if: steps.version.outputs.new
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: build/release/*.zip
+
+      - name: Publish release
+        if: steps.version.outputs.new
+        run: gh release create "v$VERSION" build/release/*.zip build/release/SHA256SUMS --target "$GITHUB_SHA" --title "Blouncher $VERSION" --generate-notes
+
+      - name: Update cask
+        if: steps.version.outputs.new
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          mkdir -p Casks
+          cp build/release/blouncher.rb Casks/blouncher.rb
+          git add Casks/blouncher.rb
+          git commit -m "Cask $VERSION"
+          git pull --rebase origin main
+          git push origin HEAD:main

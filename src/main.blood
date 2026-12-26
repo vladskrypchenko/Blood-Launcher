@@ -1,4 +1,5 @@
-/// The app: one panel, one state, and what each message does to it. ⌥Space opens the palette.
+/// The app: a panel with the apps or the clipboard history, a window with the settings, one state, and what each message does to it.
+/// Hotkeys come from keys.m, through the pipe like everything else from outside.
 namespace blouncher
 
 extern service Mac {
@@ -12,25 +13,47 @@ extern service Mac {
     fn panel_origin(width: f32, height: f32, mut x: f32, mut y: f32) = "mac_panel_origin";
     fn icon(path: [u8], mut out: [u8], side: u64) -> u64 = "mac_icon";
     fn open(path: [u8]) = "mac_open";
+    fn set_shown(shown: u64) = "mac_set_shown";
 }
 
-const WIDTH: f32 = 640.0
-const HEIGHT: f32 = 407.0
-const ROWS: u64 = 8
+const PANEL_W: f32 = 750.0
+const PANEL_H: f32 = 475.0
+const FOOTER_H: f32 = 36.0
+const ROWS: u64 = 9
 const ICON_SIDE: u64 = 56
-const HOTKEY: u32 = 1
-const KEY_SPACE: u32 = 49
 
 // Menu codes, matched in mac.m.
 const MENU_OPEN: u32 = 1
 const MENU_SLEEP: u32 = 2
 const MENU_QUIT: u32 = 3
+const MENU_CLIPS: u32 = 5
+const MENU_PREFS: u32 = 6
+const MENU_DICTATE: u32 = 20
 const MENU_AWAKE: u32 = 1000
 const MENU_LID: u32 = 100000
 
-enum Msg { Toggle, Hide, Focus(bool), Query(str), Move(i64), Run, Pick(u64), Menu, Tick, Quit }
+// Codes from the other files, matched in mac.h.
+const CODE_COPIED: u32 = 10
+const CODE_PICTURE: u32 = 11
+const CODE_WORDS: u32 = 12
+const CODE_EDITED: u32 = 13
+const CODE_VOICE: u32 = 14
+const CODE_APPS: u32 = 15
+const CODE_CLIPS: u32 = 16
+const CODE_CHORD: u32 = 17
+const CODE_SETUP: u32 = 18
+const CODE_PICK: u32 = 100
 
-struct Icon { key: str, image: ui.ImageId }
+@derive(Copy, Eq, Show)
+enum Win { Panel, Prefs }
+
+@derive(Copy, Eq)
+enum Screen { Apps, Clips }
+
+enum Msg { Toggle(Screen), ShowPrefs, Hide, Focus(bool), Query(str), Move(i64), Run, Pick(u64), Clip(ClipMsg), Pref(PrefMsg), Pipe, Tick, Quit }
+
+/// The file of an entry in view.
+struct Shown { id: i64, path: str }
 
 struct State {
     home: str
@@ -38,18 +61,25 @@ struct State {
     folder: str
     items: Vec<Item> = []
     results: Vec<u64> = []
-    icons: Vec<Icon> = []
     usage: Usage = Usage {}
+    clips: Clips
+    voice: Voice = Voice {}
+    settings: Settings = Settings {}
+    prefs: Prefs = Prefs {}
+    /// Files of the entries in view, for their pictures.
+    paths: Vec<Shown> = []
+    pictures: Pictures = Pictures {}
     awake: Awake = .Off
     /// Whether the lid helper is still awaited, mostly for the user to allow it.
     lid_waits: bool = false
+    screen: Screen = .Apps
     query: str = ""
     selected: u64 = 0
     visible: bool = false
     /// Whether the panel got the keyboard since it was shown. Losing it then hides the panel.
     focused: bool = false
     origin: Option<ui.app.Point> = .None
-    menu_fd: i32 = -1
+    pipe_fd: i32 = -1
 }
 
 fn refresh(mut s: State) needs { Mac } {
@@ -59,25 +89,55 @@ fn refresh(mut s: State) needs { Mac } {
 
 fn reload(mut s: State) needs { std.sys.Fs, Mac } {
     s.items = scan(s.home)
-    for item in move commands(Mac.has_lid() == 1) { s.items.push(move item) }
+    for item in move commands(Mac.has_lid() == 1, s.settings) { s.items.push(move item) }
 }
 
-fn show(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac } {
-    reload(mut s)
-    refresh(mut s)
+fn field_id() -> ui.Id { ui.key("root").child("main").child("bar").child("query") }
+
+fn show(mut s: State, screen: Screen, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac, Clip, Db, Host } {
+    s.screen = screen
+    s.query = ""
+    match screen {
+        .Apps => { s.clips.rest(); reload(mut s); refresh(mut s) }
+        .Clips => { let _ = s.clips.take(Mac.now()); s.clips.refresh("", 0) }
+    }
+    cmds.focus(field_id())
+    if s.visible { return }
+    Clip.aim()
     let x: f32 = 0.0
     let y: f32 = 0.0
-    Mac.panel_origin(WIDTH, HEIGHT, mut x, mut y)
+    Mac.panel_origin(PANEL_W, PANEL_H, mut x, mut y)
     s.origin = .Some(ui.app.Point.new(x, y))
     s.visible = true
     s.focused = false
-    cmds.focus(ui.key("root").child("bar").child("query"))
+}
+
+/// Opens the settings window at `page`, or brings it back to the front.
+fn show_prefs(mut s: State, page: Option<Page>) needs { std.sys.Fs, Mac, Clip, Db, Host } {
+    hide(mut s)
+    if !s.prefs.open {
+        s.prefs = Prefs { open: true, version: reply(Host.version()) }
+        for line in std.text.lines(reply(Host.steps())) { s.prefs.steps.push(line.clone()) }
+    }
+    if page is .Some(at) { s.prefs.page = at }
+    s.prefs.refresh(s.settings)
+    Host.front()
+}
+
+/// Deleting waits until here, so passing by "Week" deletes nothing.
+fn close_prefs(mut s: State) needs { std.sys.Fs, Mac, Db, Host } {
+    if !s.prefs.open { return }
+    if s.prefs.recording is .Some(_) { Host.record(0) }
+    s.prefs = Prefs {}
+    if s.clips.days != s.settings.days { s.clips.days = s.settings.days; s.clips.tidy(Mac.now()) }
 }
 
 fn hide(mut s: State) {
     s.visible = false
     s.focused = false
     s.query = ""
+    s.clips.rest()
+    s.paths = []
 }
 
 fn set_awake(mut s: State, next: Awake) needs { Mac } {
@@ -89,162 +149,408 @@ fn set_awake(mut s: State, next: Awake) needs { Mac } {
     s.lid_waits = match s.awake { .On { lid, .. } => lid, .Off => false }
 }
 
-fn run(mut s: State, row: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac } {
+fn save(name: str, text: str, folder: str) needs { std.sys.Fs, std.sys.Stdio } {
+    std.sys.Fs.write_atomic("$folder/$name", std.bytes.of_str(text).view_of()) catch {
+        std.sys.IoError { .. } => std.sys.Stdio.eprintln("blouncher: $name was not saved")
+    }
+}
+
+/// Puts settings into effect and keeps them.
+fn apply(mut s: State, next: Settings) needs { std.sys.Fs, std.sys.Stdio, Host } {
+    s.settings = next
+    s.clips.ui = next.ui
+    set_up(next)
+    save("settings.txt", next.encode(), s.folder)
+}
+
+fn set_up(s: Settings) needs { Host } {
+    Host.language(s.ui.code())
+    for slot in 0..SLOTS {
+        let chord = s.chord(slot)
+        Host.set_key(slot, chord.code.to_u64(), chord.mods.to_u64())
+        if slot >= SLOT_TARGETS { Host.set_target(slot, raw(s.slot_title(slot)).view_of()) }
+    }
+    let _ = Host.hold_keys()
+    Host.manners(if s.chimes { 1 } else { 0 }, if s.quiets { 1 } else { 0 })
+}
+
+/// Takes what was pressed for a new hotkey.
+fn take_chord(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Clip, Host } {
+    let .Some(slot) = s.prefs.recording else { return }
+    let chord = Chord {}
+    let pressed = Host.pressed(mut chord.code, mut chord.mods)
+    let verdict = judged(pressed, chord, slot, s.settings)
+    s.prefs.note_at = slot
+    s.prefs.note = verdict.1.clone()
+    let .Some(wanted) = verdict.0 else { return }
+    let old = s.settings
+    let next = old
+    next.set_chord(slot, wanted)
+    s.prefs.recording = .None
+    Host.set_key(slot, wanted.code.to_u64(), wanted.mods.to_u64())
+    Host.record(0)
+    if (Host.hold_keys() >> slot) & 1 == 1 && wanted != old.chord(slot) {
+        let name = key_name(wanted)
+        s.prefs.note = old.ui.say("Another app holds $name", "$name уже тримає інша програма", "$name уже держит другая программа")
+        next = old
+    }
+    apply(mut s, next)
+    s.prefs.refresh(s.settings)
+}
+
+/// Waits for a new hotkey for `slot`.
+fn record(mut s: State, slot: u64) needs { Host } {
+    s.prefs.recording = .Some(slot)
+    s.prefs.note = ""
+    Host.record(1)
+}
+
+/// Adds the language picked in the menu and asks for its hotkey at once.
+fn add_target(mut s: State, at: u64) needs { std.sys.Fs, std.sys.Stdio, Clip, Host } {
+    let can = s.settings.addable()
+    if !s.prefs.open || at >= can.len() { return }
+    let next = s.settings
+    let _ = next.add(can[at])
+    apply(mut s, next)
+    record(mut s, SLOT_TARGETS + next.count - 1)
+    s.prefs.refresh(s.settings)
+}
+
+fn on_pref(mut s: State, msg: PrefMsg) needs { std.sys.Fs, std.sys.Stdio, Mac, Clip, Db, Host } {
+    if !s.prefs.open { return }
+    // A click elsewhere ends the wait for a chord, and so does another click on its place.
+    let waited = s.prefs.recording
+    if waited is .Some(_) { s.prefs.recording = .None; Host.record(0) }
+    s.prefs.note = ""
+    let next = s.settings
+    match msg {
+        .Open(page) => s.prefs.page = page
+        .Step(delta) => {
+            let at: i64 = 0
+            for i in 0..PAGES.len() { if PAGES[i] == s.prefs.page { at = i.to_i64() } }
+            s.prefs.page = PAGES[std.num.clamp<i64>(at + delta, 0, PAGES.len().to_i64() - 1).to_u64()]
+        }
+        .Close => { close_prefs(mut s); return }
+        .Ui(lang) => next.ui = lang
+        .Speech(at) => next.speech = at
+        .Cloud(on) => next.cloud = on
+        .ByKey(on) => next.by_key = on
+        .Chimes => next.chimes = !next.chimes
+        .Quiets => next.quiets = !next.quiets
+        .Days(days) => {
+            next.days = days
+            s.prefs.old = if days == 0 || days == s.clips.days { 0 } else { s.clips.history.older(Mac.now() - days.to_i64() * DAY_S) }
+        }
+        .Login => { let _ = Host.login(if s.prefs.known.login == MAY { 0 } else { 1 }) }
+        .Record(slot) => if waited != .Some(slot) { record(mut s, slot) }
+        .Add => {
+            let names = ""
+            for at in s.settings.addable() { names.push("${TONGUES[at].name}\n") }
+            Host.pick(raw(names).view_of())
+        }
+        .Remove(at) => next.remove(at)
+        .Keep(service) => {
+            let id = raw(service.id())
+            let offer = reply(Host.offer(id.view_of()))
+            if offer.len() > 0 {
+                if Host.keep(id.view_of(), raw(offer).view_of()) == 1 { Host.check(id.view_of()) }
+                else {
+                    s.prefs.note_at = SLOTS
+                    s.prefs.note = next.ui.say("The Keychain did not take the key", "В'язка ключів не прийняла ключ", "Связка ключей не приняла ключ")
+                }
+                // It was copied to get here, and the history shouldn't keep it.
+                s.clips.history.drop_text(offer)
+            }
+        }
+        .Check(service) => Host.check(raw(service.id()).view_of())
+        .Forget(service) => { let _ = Host.keep(raw(service.id()).view_of(), raw("").view_of()) }
+        .Site(service) => Host.site(raw(service.id()).view_of())
+        .Ask(fact) => Host.ask(fact)
+        .Reveal => Host.reveal()
+    }
+    if next != s.settings { apply(mut s, next) }
+    s.prefs.refresh(s.settings)
+}
+
+fn run(mut s: State, row: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Clip, Db, Talk, Host } {
     if row >= s.results.len() { return }
     let at = s.results[row]
     let key = s.items[at].key.clone()
     let action = s.items[at].action.clone()
     let now = Mac.now()
-    hide(mut s)
+    let query = s.query.clone()
+    if action != .Clips { hide(mut s) }
     match action {
         .Open => Mac.open(std.bytes.of_str(key).view_of())
         .Awake(minutes, lid) => set_awake(mut s, Awake.start(minutes, lid, now))
         .Sleep => set_awake(mut s, .Off)
+        .Clips => show(mut s, .Clips, mut cmds)
+        .Dictate(to) => s.voice.press(to, s.settings, s.folder)
+        .Prefs(page) => show_prefs(mut s, page)
         .Quit => { cmds.quit(); return }
     }
-    s.usage.record(key, now)
-    std.sys.Fs.write_atomic("${s.folder}/usage.tsv", std.bytes.of_str(s.usage.encode()).view_of()) catch {
-        std.sys.IoError { .. } => std.sys.Stdio.eprintln("blouncher: usage was not saved")
-    }
+    s.usage.record(key, query, now)
+    save("usage.tsv", s.usage.encode(), s.folder)
 }
 
-fn menu(mut s: State, mut cmds: ui.Cmds<Msg>) needs { Mac } {
+/// Takes everything the pipe has: menu choices and news of the clipboard.
+fn on_pipe(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Clip, Db, Talk, Host } {
     let code = Mac.next_choice()
+    let listed = s.visible && s.screen == .Clips
     while code != 0 {
-        if code == MENU_OPEN { if !s.visible { cmds.send(.Toggle) } }
+        if code == MENU_OPEN { if !s.visible { cmds.send(.Toggle(.Apps)) } }
+        else if code == MENU_CLIPS { if !listed { cmds.send(.Toggle(.Clips)) } }
+        else if code == MENU_PREFS { show_prefs(mut s, .None) }
+        else if code == CODE_APPS { cmds.send(.Toggle(.Apps)) }
+        else if code == CODE_CLIPS { cmds.send(.Toggle(.Clips)) }
+        else if code == CODE_CHORD { take_chord(mut s) }
+        else if code == CODE_SETUP { if s.prefs.open { s.prefs.refresh(s.settings) } }
+        else if code >= CODE_PICK && code < CODE_PICK + TONGUES.len().to_u32() { add_target(mut s, (code - CODE_PICK).to_u64()) }
         else if code == MENU_SLEEP { set_awake(mut s, .Off) }
         else if code == MENU_QUIT { cmds.quit() }
+        else if code == CODE_COPIED {
+            if s.clips.take(Mac.now()) && listed { s.clips.refresh(s.query, if s.clips.entry() is .Some(e) { e.id } else { 0 }) }
+        }
+        else if code == CODE_WORDS { s.clips.take_words(listed, s.query, Mac.now()) }
+        else if code == CODE_EDITED {
+            let id = s.clips.take_edit(Mac.now())
+            show(mut s, .Clips, mut cmds)
+            if id != 0 { s.clips.refresh("", id) }
+        }
+        // The palette would take the text meant for the app under it.
+        else if code == CODE_VOICE { if s.voice.take(s.settings, s.folder) && s.visible { hide(mut s) } }
+        else if code >= MENU_DICTATE && code <= MENU_DICTATE + MOST_TARGETS.to_u32() {
+            if s.settings.wanted((code - MENU_DICTATE).to_u64()) is .Some(to) { s.voice.press(to, s.settings, s.folder) }
+        }
         else if code >= MENU_LID { set_awake(mut s, Awake.start((code - MENU_LID).to_u64(), true, Mac.now())) }
         else if code >= MENU_AWAKE { set_awake(mut s, Awake.start((code - MENU_AWAKE).to_u64(), false, Mac.now())) }
         code = Mac.next_choice()
     }
 }
 
-fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac } {
+fn on_clip(mut s: State, msg: ClipMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac, Clip, Db, Talk, Host } {
+    let now = Mac.now()
+    let had_popup = s.clips.popup != .None
+    let after = match msg {
+        .Move(delta) => {
+            let popup = s.clips.popup != .None
+            let count = if popup { s.clips.choices().len() } else { s.clips.list.len() }
+            let from = if popup { s.clips.choice } else { s.clips.selected }
+            if count > 0 {
+                let to = std.num.clamp<i64>(from.to_i64() + delta, 0, count.to_i64() - 1).to_u64()
+                if popup { s.clips.choice = to } else { s.clips.select(to) }
+            }
+            After.Nothing
+        }
+        .Pick(at) => { s.clips.select(at); After.Nothing }
+        .Use(at) => { s.clips.select(at); s.clips.perform(.Paste, s.query, now) }
+        .Slot(at) => if at < s.clips.list.len() && s.clips.list[at].pinned { s.clips.select(at); s.clips.perform(.Paste, s.query, now) } else { After.Nothing }
+        .Scroll(dy) => { let _ = s.clips.scroll.scroll_by(dy); After.Nothing }
+        .Popup(popup) => { s.clips.open_popup(popup); After.Nothing }
+        .Choose(at) => s.clips.choose(at, s.query, now)
+        .Act(act) => s.clips.perform(act, s.query, now)
+        .Enter => if s.clips.popup != .None { s.clips.choose(s.clips.choice, s.query, now) } else { s.clips.perform(.Paste, s.query, now) }
+        .Escape => {
+            if s.clips.popup != .None { s.clips.popup = .None; After.Nothing }
+            else if s.query.len() > 0 { s.query = ""; s.clips.refresh("", 0); After.Nothing }
+            else { After.Hide }
+        }
+    }
+    if after == .Copied {
+        hide(mut s)
+        let note = copied_note(s.settings.ui)
+        Talk.show(LOOK_NOTE, raw(note).view_of(), note.len())
+    }
+    else if after == .Hide { hide(mut s) } else if s.clips.popup == .None && (had_popup || msg is .Pick(_)) { cmds.focus(field_id()) }
+}
+
+fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Clip, Db, Talk, Host } {
     match move msg {
-        .Toggle => if s.visible { hide(mut s) } else { show(mut s, mut cmds) }
+        .Toggle(screen) => if s.visible && s.screen == screen { hide(mut s) } else { show(mut s, screen, mut cmds) }
+        .ShowPrefs => show_prefs(mut s, .None)
         .Hide => hide(mut s)
         .Focus(gained) => if gained { s.focused = true } else if s.visible && s.focused { hide(mut s) }
-        .Query(text) => { s.query = text; refresh(mut s) }
+        .Query(text) => {
+            s.query = text
+            match s.screen { .Apps => refresh(mut s), .Clips => s.clips.refresh(s.query, 0) }
+        }
         .Move(delta) => {
             let next = s.selected.to_i64() + delta
             if next >= 0 && next < s.results.len().to_i64() { s.selected = next.to_u64() }
         }
         .Run => run(mut s, s.selected, mut cmds)
         .Pick(row) => run(mut s, row, mut cmds)
-        .Menu => menu(mut s, mut cmds)
+        .Clip(event) => on_clip(mut s, event, mut cmds)
+        .Pref(event) => on_pref(mut s, event)
+        .Pipe => on_pipe(mut s, mut cmds)
         .Tick => {
             if s.awake.has_to_end(Mac.now(), Mac.battery()) { set_awake(mut s, .Off) }
             s.lid_waits = Mac.lid_waits() == 1
+            if s.prefs.open { s.prefs.refresh(s.settings) }
         }
         .Quit => cmds.quit()
     }
 }
 
-fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
-    sh.window_with(ui.app.MAIN, "Blouncher", ui.app.WindowSpec {
-        kind: .FloatingPanel { size: ui.app.Size.new(WIDTH, HEIGHT), origin: s.origin, visible: s.visible }
+fn shell(s: State, mut sh: ui.app.Shell<Win, Msg>) {
+    sh.window_with(.Panel, "Blouncher", ui.app.WindowSpec {
+        kind: .FloatingPanel { size: ui.app.Size.new(PANEL_W, PANEL_H), origin: s.origin, visible: s.visible }
     })
     sh.on_change { w => .Focus(w.focused) }
     // ⌘Q and logging out ask the window to close. Without this they would only hide it.
     sh.on_close(.Quit)
-    if s.menu_fd >= 0 { sh.fd(s.menu_fd, .Menu) }
+    if s.prefs.open {
+        sh.window_with(.Prefs, s.settings.ui.say("Blouncher Settings", "Параметри Blouncher", "Настройки Blouncher"), ui.app.WindowSpec {
+            kind: .Standard { initial_size: ui.app.Size.new(PREFS_W, PREFS_H), min: .Some(ui.app.Size.new(PREFS_W, 420.0)), toolbar: .Unified { sidebar_w: SIDE_W }, close: .Ask }
+        })
+        sh.on_close(.Pref(.Close))
+    }
+    if s.pipe_fd >= 0 { sh.fd(s.pipe_fd, .Pipe) }
     if s.awake != .Off { sh.every(if s.lid_waits { "lid" } else { "awake" }, std.time.seconds(if s.lid_waits { 3 } else { 15 }), .Tick) }
+    // Permissions change in System Settings, and keys get copied in a browser.
+    if s.prefs.open { sh.every("prefs", std.time.seconds(1), .Tick) }
 }
 
-fn icon_of(s: State, key: str) -> ui.ImageId {
-    for icon in s.icons { if icon.key == key { return icon.image } }
-    ui.ImageId.none()
-}
-
-fn draw(_window: ui.app.Main, s: State, mut v: ui.View<Msg>) {
+fn draw_apps(s: State, mut v: ui.View<Msg>) {
     let white = ui.Color.from_rgb(0xffffffu32, 1.0)
-    let input = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_REGULAR), color: .Some(white), bg: .Some(ui.Color.clear()) })
-    // Alpha blends in linear light, so these look about four times stronger than in sRGB.
-    let line = v.style(ui.Style { bg: .Some(white.with_alpha(0.02)) })
     let label = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(white) })
+    let dim = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(white.with_alpha(0.25)) })
     let plain = ui.Style { radius: 10.0, corners: .Squircle, pad: ui.Insets { left: 12.0, right: 12.0 } }
     let row = v.style(plain)
     let active = v.style(ui.Style { bg: .Some(white.with_alpha(0.03)), ..plain })
     let size = ui.Size { w: 28.0, h: 28.0 }
-    v.col("root", ui.Box { h: .Fill }) { mut v =>
-        v.key(.Hotkey { id: HOTKEY }, ui.Mods {}, .Toggle)
-        v.col("bar", ui.Box { h: .Fixed(56.0), pad: ui.Insets { left: 20.0, top: 15.0, right: 20.0, bottom: 15.0 } }) { mut v =>
-            v.field("query", "Приложение или команда", s.query, ui.FieldSpec { h: .Fixed(26.0), style: input }, { move text => .Query(text) })
-            v.on_key(.Down, ui.Mods {}, .Move(1))
-            v.on_key(.Up, ui.Mods {}, .Move(-1))
-            v.on_key(.Enter, ui.Mods {}, .Run)
-            v.on_key(.Escape, ui.Mods {}, .Hide)
-        }
-        v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
-        v.col("list", ui.Box { gap: 2.0, pad: ui.Insets.all(8.0) }) { mut v =>
-            for i in 0..s.results.len() {
-                let at = s.results[i]
-                let style = if i == s.selected { active } else { row }
-                v.row_ix(at, ui.Box { h: .Fixed(40.0), gap: 12.0, align: .Center, style }) { mut v =>
-                    if s.items[at].action == .Open {
-                        v.image("icon", size, icon_of(s, s.items[at].key))
-                    } else {
-                        v.system_symbol("icon", s.items[at].symbol, 28.0, 17.0, 0u8, .Color { color: white })
-                    }
-                    v.text("name", s.items[at].name, label)
+    v.col("list", ui.Box { gap: 2.0, pad: ui.Insets.all(8.0) }) { mut v =>
+        for i in 0..s.results.len() {
+            let at = s.results[i]
+            let style = if i == s.selected { active } else { row }
+            v.row_ix(at, ui.Box { h: .Fixed(40.0), gap: 12.0, align: .Center, style }) { mut v =>
+                if s.items[at].action == .Open {
+                    v.image("icon", size, if s.pictures.get(s.items[at].key) is .Some(p) { p.image } else { ui.ImageId.none() })
+                } else {
+                    v.system_symbol("icon", s.items[at].symbol, 28.0, 17.0, 0u8, .Color { color: white })
                 }
-                v.on_click(.Pick(i))
+                v.text_box("name", s.items[at].name, .Fill, .Fixed(20.0), label)
+                if s.items[at].action is .Prefs(.Some(_)) { v.text("where", s.settings.ui.say("Settings", "Параметри", "Настройки"), dim) }
+            }
+            v.on_click(.Pick(i))
+        }
+    }
+}
+
+fn draw(window: Win, s: State, mut v: ui.View<Msg>) {
+    if window == .Prefs { draw_prefs(s.prefs, s.settings, mut v); return }
+    let l = s.settings.ui
+    let white = ui.Color.from_rgb(0xffffffu32, 1.0)
+    let input = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_REGULAR), color: .Some(white), bg: .Some(ui.Color.clear()) })
+    // Alpha blends in linear light, so these look about four times stronger than in sRGB.
+    let line = v.style(ui.Style { bg: .Some(white.with_alpha(0.02)) })
+    v.stack("root", ui.Box.fill()) { mut v =>
+        v.col("main", ui.Box.fill()) { mut v =>
+            v.row("bar", ui.Box { h: .Fixed(56.0), align: .Center, gap: 12.0, pad: ui.Insets { left: 20.0, right: 14.0 } }) { mut v =>
+                let hint = match s.screen { .Apps => l.say("App or command", "Програма або команда", "Приложение или команда"), .Clips => l.say("Search the clipboard", "Пошук у буфері", "Поиск в буфере") }
+                v.field("query", hint, s.query, ui.FieldSpec { h: .Fixed(32.0), style: input }, { move text => .Query(text) })
+                if s.screen == .Apps {
+                    v.on_key(.Down, ui.Mods {}, .Move(1))
+                    v.on_key(.Up, ui.Mods {}, .Move(-1))
+                    v.on_key(.Enter, ui.Mods {}, .Run)
+                    v.on_key(.Escape, ui.Mods {}, .Hide)
+                    v.on_key(.Char { ch: ',' }, ui.Mods { cmd: true }, .ShowPrefs)
+                    let gear = v.style(ui.Style { radius: 8.0, corners: .Squircle, hover_bg: .Some(white.with_alpha(0.04)) })
+                    v.row("prefs", ui.Box { w: .Fixed(30.0), h: .Fixed(30.0), align: .Center, justify: .Center, style: gear }) { mut v => v.system_symbol("gear", "gearshape", 20.0, 15.0, 0u8, .Color { color: white.with_alpha(0.3) }) }
+                    v.on_click(.ShowPrefs)
+                } else {
+                    clip_keys(mut v, false)
+                    v.on_key(.Char { ch: ',' }, ui.Mods { cmd: true }, .ShowPrefs)
+                    draw_filter_button(s.clips, mut v)
+                }
+            }
+            v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
+            match s.screen {
+                .Apps => draw_apps(s, mut v)
+                .Clips => draw_clips(s.clips, s.pictures, s.paths, s.query, mut v)
             }
         }
+        if s.screen == .Clips && s.clips.popup != .None { draw_popup(s.clips, mut v) }
     }
 }
 
-/// Uploads icons the current results still lack. Returns whether any were added.
-fn load_icons(mut s: State, mut w: ui.Window) -> bool needs { ui.WindowHost, Mac } {
-    let added = false
-    for at in s.results {
-        if s.items[at].action != .Open || !icon_of(s, s.items[at].key).is_none() { continue }
-        let pixels: Vec<u8> = Vec.filled(ICON_SIDE * ICON_SIDE * 4, 0u8)
-        if Mac.icon(std.bytes.of_str(s.items[at].key).view_of(), mut pixels, ICON_SIDE) != 1 { continue }
-        let image = w.upload_image(pixels.view_of(), ICON_SIDE, ICON_SIDE)
-        if image.is_none() { continue }
-        s.icons.push(Icon { key: s.items[at].key.clone(), image })
-        added = true
+/// Readies the pictures of what is in view. Returns whether anything has to be drawn again.
+fn load_pictures(mut s: State, mut w: ui.Window) -> bool needs { ui.WindowHost, Mac, Clip, Db } {
+    let changed = s.pictures.take(mut w)
+    if !s.visible { s.pictures.trim(mut w, false); return changed }
+    if s.screen == .Apps {
+        for at in s.results { if s.items[at].action == .Open && s.pictures.want_icon(mut w, s.items[at].key) { changed = true } }
+    } else if s.screen == .Clips {
+        let at = s.clips.scroll.shown()
+        let paths: Vec<Shown> = []
+        for i in at.first..at.end {
+            if s.clips.rows[i].head.len() > 0 { continue }
+            let e = s.clips.list[s.clips.rows[i].entry].clone()
+            if e.kind != .Image && e.kind != .File { continue }
+            let known: Option<str> = .None
+            for p in s.paths { if p.id == e.id { known = .Some(p.path.clone()) } }
+            if known is .None { changed = true }
+            let path = known ?? s.clips.history.text(e.id)
+            s.pictures.want_thumb(path, THUMB_SIDE)
+            paths.push(Shown { id: e.id, path })
+        }
+        s.paths = paths
+        if s.clips.entry() is .Some(e) && (e.kind == .Image || e.kind == .File) { s.pictures.want_thumb(s.clips.detail.text, PREVIEW_SIDE) }
+        if s.pictures.want_icon(mut w, s.clips.detail.app) { changed = true }
     }
-    added
+    s.pictures.trim(mut w, s.screen == .Clips)
+    changed
 }
 
-/// Finishes setup once the window exists. Returns false when the hotkey is taken.
-fn start(mut s: State, mut w: ui.Window) -> bool needs { ui.WindowHost, Mac } {
+/// Finishes setup once the window exists. Returns false when another app holds a hotkey.
+fn start(mut s: State, mut w: ui.Window) -> bool needs { ui.WindowHost, Mac, Clip, Talk, Host } {
     let _ = w.set_dock_icon_visible(false)
     let _ = w.set_glass(ui.GlassKnobs.glass(.Regular, 20.0))
-    s.menu_fd = Mac.start()
-    w.register_hotkey(HOTKEY, KEY_SPACE, ui.Mods { opt: true })
+    s.pipe_fd = Mac.start()
+    Clip.start(std.bytes.of_str("${s.folder}/images").view_of())
+    Talk.start()
+    set_up(s.settings)
+    Host.hold_keys() == 0
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, Mac } {
+    provide { std.sys.Host, ui.WindowHost, Mac, Clip, Db, Talk, Host } {
         let home = std.sys.Env.var("HOME") ?? ""
         let folder = std.sys.Env.var("BLOUNCHER_DATA") ?? "$home/Library/Application Support/Blouncher"
         std.sys.Fs.create_dir(folder) catch { std.sys.IoError { .. } => {} }
+        let settings = Settings.decode(std.sys.Fs.read_text("$folder/settings.txt") ?? "")
         let usage = Usage.decode(std.sys.Fs.read_text("$folder/usage.tsv") ?? "")
-        let s = State { home, folder, usage }
+        let clips = Clips { history: History.open("$folder/clipboard.sqlite"), scroll: no_rows(), days: settings.days, ui: settings.ui }
+        let s = State { home, folder, usage, clips, settings }
         reload(mut s)
         refresh(mut s)
 
-        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        let r = ui.app.Runner.open<Win, Msg>()
         defer r.close()
         r.set_quit_policy(.Explicit)
         let started = false
+        // The panel can be seen from the second frame after opening, once the first has replaced its old picture.
+        let frames: u64 = 0
         while r.next(mut s, shell, draw, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) }) {
             let again = false
-            let open = r.with_window(ui.app.MAIN) { mut w =>
+            let open = r.with_window(.Panel) { mut w =>
                 if !started {
                     started = true
                     again = true
-                    if !start(mut s, mut w) { std.sys.Stdio.eprintln("blouncher: ⌥Space is taken by another app") }
+                    if !start(mut s, mut w) { std.sys.Stdio.eprintln("blouncher: another app holds a hotkey") }
                     std.sys.Stdio.eprintln("ready")
                 }
-                if load_icons(mut s, mut w) { again = true }
+                if load_pictures(mut s, mut w) { again = true }
             }
             if !open { return 2 }
-            if again { r.invalidate(ui.app.MAIN); r.wake_now() }
+            if !s.visible {
+                if frames > 0 { Mac.set_shown(0) }
+                frames = 0
+            } else if frames < 2 {
+                frames = frames + 1
+                if frames == 2 { Mac.set_shown(1) } else { again = true }
+            }
+            if again { r.invalidate(.Panel); r.wake_now() }
         }
         0
     }
