@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Blouncher: a stupidly small launcher for macOS</title>
+<meta name="description" content="Launch apps, paste from history, speak a message in another language, keep the Mac awake with the lid closed. One small free app, written in Blood.">
+<meta name="theme-color" content="#0a0a0a">
+<link rel="canonical" href="https://blouncher.vlad.wf/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Blouncher">
+<meta property="og:url" content="https://blouncher.vlad.wf/">
+<meta property="og:title" content="Blouncher: a stupidly small launcher for macOS">
+<meta property="og:description" content="Launch, paste, speak, translate, stay awake. Written in Blood. No garbage collector, no Electron.">
+<meta property="og:image" content="https://blouncher.vlad.wf/card.png">
+<meta property="og:image:width" content="1920">
+<meta property="og:image:height" content="960">
+<meta property="og:image:alt" content="Blouncher: a red drop of a rocket takes off from the moon">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@vladskrypchenko">
+<meta name="twitter:creator" content="@vladskrypchenko">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/openmono.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/anton.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{file site.css}}">
+<script src="{{file site.js}}" defer></script>
+</head>
+<body>
+<svg class="defs" aria-hidden="true" width="0" height="0">
+<filter id="ink" x="-6%" y="-10%" width="112%" height="120%"><feTurbulence type="fractalNoise" baseFrequency=".03 .05" numOctaves="2" seed="4"/><feDisplacementMap in="SourceGraphic" scale="4" xChannelSelector="R" yChannelSelector="G"/></filter>
+<filter id="torn-1" x="-12%" y="-25%" width="124%" height="150%"><feTurbulence type="fractalNoise" baseFrequency=".055 .085" numOctaves="2" seed="7"/><feDisplacementMap in="SourceGraphic" scale="3.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+<filter id="torn-2" x="-12%" y="-25%" width="124%" height="150%"><feTurbulence type="fractalNoise" baseFrequency=".055 .085" numOctaves="2" seed="23"/><feDisplacementMap in="SourceGraphic" scale="3.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+<symbol id="out" viewBox="0 0 10 10"><path d="M1.500 8.500 8 2M3 1.700h5.300V7" fill="none" stroke="currentColor" stroke-width="1.500"/></symbol>
+</svg>
+<a class="skip" href="#launch">skip to the features</a>
+
+<div class="page">
+<header id="top">
+  <nav class="corner" aria-label="Elsewhere">
+    <a href="{{repo}}">github</a><span aria-hidden="true">|</span><a href="https://x.com/vladskrypchenko">twitter</a>
+  </nav>
+  <img class="rocket" src="{{file hero.svg}}" width="1000" height="800" alt="">
+  <h1><svg class="drop" viewBox="0 0 32 42" aria-hidden="true"><path d="M16 0C21 10 32 17 32 27a16 15 0 0 1-32 0C0 17 11 10 16 0z"/></svg><span>Blouncher</span></h1>
+  <p class="lead">a <b class="stamp">stupidly small</b> launcher for macOS.<br>
+    <a class="stamp" href="#launch">launch</a> apps, <a class="stamp" href="#clipboard">paste</a> from history, <a class="stamp" href="#speak">speak</a> a message in another language, keep the Mac <a class="stamp" href="#awake">awake</a> with the lid closed.</p>
+  <p class="quiet"><em>free and young.</em> tested on one Mac so far. expect rough edges.</p>
+
+  <section id="install" aria-label="Install" data-tabs>
+    <div class="tabs"><button type="button">download</button><button type="button">homebrew</button></div>
+    <div class="box" data-tab>
+      <p>Blouncher {{version}} for Apple silicon, 2.8 MB</p>
+      <a class="get" href="/download">download</a>
+    </div>
+    <div class="box" data-tab>
+      <pre><code id="brew">brew tap vladskrypchenko/blouncher {{repo}}
+brew trust --cask vladskrypchenko/blouncher/blouncher
+brew install --cask vladskrypchenko/blouncher/blouncher</code></pre>
+      <button type="button" class="copy" data-copy="brew">copy</button>
+    </div>
+    <p class="note">needs macOS 26 or later. Apple hasn’t notarized the app, so macOS blocks the first launch. allow it in System Settings, Privacy &amp; Security, <strong>Open Anyway</strong>.</p>
+  </section>
+  <p class="links">
+    <a href="{{repo}}">GitHub<svg><use href="#out"/></svg></a>
+    <a href="https://x.com/vladskrypchenko">Twitter<svg><use href="#out"/></svg></a>
+    <a href="{{repo}}/blob/main/docs/guide.md">Guide<svg><use href="#out"/></svg></a>
+  </p>
+</header>
+
+<main>
+<section class="row" id="small">
+  <div class="rail"><h2>really small</h2>
+    <p>native code, no garbage collector, no Electron, no web view.</p></div>
+  <div class="numbers">
+    <p><b>10.5</b><i>ms</i><span>from the shortcut to the panel</span></p>
+    <p><b>2.8</b><i>MB</i><span>to download. speech adds 35</span></p>
+    <p><b>52</b><i>MB</i><span>of memory with the panel open</span></p>
+    <p><b>0.1</b><i>%</i><span>of a CPU core while it waits</span></p>
+    <p class="note">the size is that of version 0.3.0, the rest was measured on an M4 with 0.2.0. the first number is the median of 25 openings, the last one an average over five idle minutes.</p>
+  </div>
+</section>
+
+<section class="row" id="launch">
+  <div class="rail"><h2>launch</h2>
+    <p>type a few letters. it learns what you open for each query and puts that first next time.</p>
+    <p class="keys"><kbd>⌥</kbd><kbd>space</kbd></p></div>
+  <div data-tabs>
+    <div class="tabs"><button type="button">try it</button><button type="button">the real one</button></div>
+    <div data-tab>
+      <p class="hint">this page has a launcher too. <span>type <b>aw</b>, or pick a row.</span></p>
+      <div class="window" id="panel">
+        <label class="find"><span class="hidden">Search</span><input id="query" type="text" placeholder="Search apps and commands" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="found" aria-autocomplete="list"></label>
+        <ul id="found" role="listbox" aria-label="Apps and commands"></ul>
+      </div>
+      <p class="said" id="opened" role="status">the ranking is the app’s own.</p>
+    </div>
+    <div data-tab>
+      <p class="hint">every command of the app is here too, next to your apps.</p>
+      <img class="shot" src="{{file launch.webp}}" width="1500" height="950" loading="lazy" alt="The panel with the letters ca typed in. Calendar comes first, then Calculator, then the commands that keep the Mac awake.">
+    </div>
+  </div>
+</section>
+
+<section class="row" id="clipboard">
+  <div class="rail"><h2>clipboard</h2>
+    <p>90 days of text, images, files, links and colors. pin what you need often. what password managers mark as secret is never recorded.</p>
+    <p class="keys"><kbd>⌥</kbd><kbd>V</kbd></p></div>
+  <div data-tabs>
+    <div class="tabs"><button type="button">try it</button><button type="button">the real one</button></div>
+    <div data-tab>
+      <p class="hint">a history of what you copy here. <span>select any words on this page and copy them.</span></p>
+      <div class="window clips">
+        <ul id="clips" role="listbox" aria-label="Copied on this page"></ul>
+        <div id="clip" aria-live="polite"></div>
+      </div>
+      <p class="said">it stays in this tab, and is gone when you close it.</p>
+    </div>
+    <div data-tab>
+      <p class="hint">search it as you type, edit an entry, copy the text out of a picture, paste without formatting.</p>
+      <img class="shot" src="{{file clips.webp}}" width="1500" height="950" loading="lazy" alt="The clipboard history: text, an image, a color, a link, a file and an email address, with a large preview of the image.">
+    </div>
+  </div>
+</section>
+
+<section class="row" id="speak">
+  <div class="rail"><h2>speak</h2>
+    <p>say it in any words. a finished message comes out where the cursor is, in the language you chose.</p>
+    <p class="keys"><kbd>⌥</kbd><kbd>.</kbd></p></div>
+  <div id="voice">
+    <div class="tabs"><button type="button" data-to="en">english</button><button type="button" data-to="uk">ukrainian</button><button type="button" data-to="de">german</button><button type="button" data-to="pl">polish</button><button type="button" class="again">replay</button></div>
+    <p class="hint">said in Russian. <span>pick what comes out.</span></p>
+    <div class="desk">
+      <p class="field"><span class="to">to</span> Oksana</p>
+      <p class="field message" id="message" lang="en">Hi, I won’t have time to finish the report tomorrow. Can we move our meeting to Wednesday?</p>
+      <div class="pill" id="pill" aria-hidden="true"><canvas width="44" height="28"></canvas><div class="line"><span lang="ru">Привет, я завтра не успею доделать отчёт, давай перенесём встречу на среду.</span></div></div>
+    </div>
+    <ul class="facts">
+      <li><b>39 languages.</b> pick up to ten and give each its own shortcut.</li>
+      <li><b>a message, not a transcript.</b> fillers go, corrections are applied, the tone fits the app you write in.</li>
+      <li><b>heard on your Mac</b> by <a href="https://github.com/dkaraush/tinyasr">TinyASR</a>, or by <a href="https://soniox.com">Soniox</a> if you add a key.</li>
+      <li><b>translated by Claude or ChatGPT,</b> through your subscription in Claude Code or Codex, or with a Claude API key.</li>
+      <li><b>any text you select</b> can be translated too, or rewritten as you ask: “make a Telegram post out of this”. press <kbd>⌥</kbd><kbd>T</kbd>.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="row" id="awake">
+  <div class="rail"><h2>stay awake</h2>
+    <p>for 30 minutes, 1 or 2 hours, or until you turn it off. with no external display and no charger.</p></div>
+  <div id="lid">
+    <div class="tabs"><button type="button" data-with="1">with Blouncher</button><button type="button" data-with="0">without</button><button type="button" class="again" id="shut">close the lid</button></div>
+    <p class="hint">a download is running. <span>close the lid.</span></p>
+    <canvas id="laptop" role="img" aria-label="A laptop. Its lid closes, and the work goes on."></canvas>
+    <p class="bar"><span id="done"></span></p>
+    <p class="said" role="status" id="state"><b class="stamp">downloading</b> <span>the lid is open.</span></p>
+    <ul class="facts">
+      <li><b>it gives sleep back by itself:</b> at 10% battery, when the Mac gets hot, and when the app quits or crashes.</li>
+      <li><b>a small helper does it.</b> it can turn sleep off and on, and nothing else.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="big" aria-label="In short">
+  <p id="big"><i>press a key and it is there. </i><i>press another and it is gone.</i></p>
+</section>
+
+<section class="row" id="settings">
+  <div class="rail"><h2>settings</h2>
+    <p>add the languages you write in and give each a shortcut. a shortcut that is already taken is refused.</p>
+    <p><b>or let your AI agent do it.</b> everything is in one file, explained in place: <code>~/.config/blouncher/config.toml</code>. saved changes work at once.</p>
+    <p>the app speaks English, Українська and ru.</p>
+    <p class="keys"><kbd>⌘</kbd><kbd>,</kbd></p></div>
+  <img class="shot" src="{{file settings.webp}}" width="1440" height="1040" loading="lazy" alt="The settings window: the language of the app, its shortcut, a prompt for an AI agent, and updates.">
+</section>
+
+<section class="row" id="blood">
+  <div class="rail"><h2>written in blood</h2>
+    <p>a new systems language: memory safe, compiled, without a garbage collector. this app is a bet that it can already carry a real Mac app.</p>
+    <p><a class="red" href="https://blood-lang.org">blood-lang.org<svg><use href="#out"/></svg></a></p>
+    <p><a class="red" href="{{repo}}/blob/main/docs/building.md#notes-on-blood-0023">what we learned<svg><use href="#out"/></svg></a></p></div>
+  <div data-tabs>
+    <div class="tabs"><button type="button">rules</button><button type="button">effects</button></div>
+    <div data-tab>
+      <p class="hint">rules are plain functions, so they read like rules.</p>
+<pre class="blood">
+pub enum Awake {
+    Off
+    /// `until` is Unix seconds, 0 until turned off.
+    /// `lid` is staying awake with the lid closed too.
+    On { until: i64, lid: bool }
+}
+
+/// `battery` is the charge while discharging, or 100 on power.
+pub fn Awake.has_to_end(a: Awake, now: i64, battery: u64) -> bool {
+    match a {
+        .Off => false
+        .On { until, .. } => battery <= BATTERY_FLOOR || (until > 0 && now >= until)
+    }
+}
+</pre>
+    </div>
+    <div data-tab>
+      <p class="hint">what a function may touch is a part of its type. this one can reach the voice code, and neither files nor the network.</p>
+<pre class="blood">
+fn Voice.finish(mut v: Voice) needs { Talk } {
+    if v.phase != .Opening && v.phase != .Hearing { return }
+    v.phase = .Ending
+    Talk.hold(0, 1)
+    tell(LOOK_WORK, tidy("${v.heard}${v.guess}"))
+    Talk.finish()
+}
+</pre>
+    </div>
+    <p class="said">about 4,800 lines of Blood, and 3,800 of C and Objective-C that call macOS.</p>
+  </div>
+</section>
+
+<section class="row" id="privacy">
+  <div class="rail"><h2>privacy</h2>
+    <p>no account, no analytics. this page has none either.</p></div>
+  <dl>
+    <div><dt>clipboard history, what you open, settings</dt><dd>stay on the Mac. the history is not encrypted.</dd></div>
+    <div><dt>speech with TinyASR</dt><dd>never leaves the Mac.</dd></div>
+    <div><dt>speech with Soniox</dt><dd>the sound goes to Soniox while you record.</dd></div>
+    <div><dt>translation</dt><dd>what you said, the name of the app and of its window, and the text before the cursor go to the model you chose, Claude or ChatGPT.</dd></div>
+    <div><dt>selected text</dt><dd>only when you press the shortcut: the text, your request and the name of the app go to that model.</dd></div>
+    <div><dt>looking for updates</dt><dd>the app asks GitHub for the number of the latest version, a few times a day at most. you can turn it off.</dd></div>
+  </dl>
+</section>
+
+<section class="row" id="questions">
+  <div class="rail"><h2>questions</h2>
+    <p>something else? <a class="red" href="https://x.com/vladskrypchenko">ask me on Twitter<svg><use href="#out"/></svg></a></p></div>
+  <div class="asked">
+    <details><summary>is it free?</summary><p>yes. the code is open under GPL-3.0. Soniox, Claude and ChatGPT cost what they charge, and none of them is needed to launch, paste, dictate or stay awake.</p></details>
+    <details><summary>why does macOS block it?</summary><p>notarization needs a paid Apple developer account, and this app goes without one for now. it is signed, the archive comes with a SHA-256, and you can build it yourself with one script.</p></details>
+    <details><summary>which permissions does it ask for?</summary><p>none to launch apps. the microphone when you dictate, accessibility if it should paste for you, and a background helper for the closed lid. each is asked for when you first need it.</p></details>
+    <details><summary>does it run on an Intel Mac?</summary><p>no. it needs Apple silicon and macOS 26 or later.</p></details>
+    <details><summary>how do I update or remove it?</summary><p>an update button appears beside the search field. press it, and the new version opens by itself. to remove the app, run <code>brew uninstall --cask blouncher</code> or put it in the Trash.</p></details>
+  </div>
+</section>
+</main>
+
+<footer>
+  <p class="end"><a class="get" href="/download">download Blouncher {{version}}</a></p>
+  <p>made by <a href="https://x.com/vladskrypchenko">@vladskrypchenko<svg><use href="#out"/></svg></a> &nbsp; <a href="{{repo}}">GitHub<svg><use href="#out"/></svg></a> &nbsp; <a href="{{repo}}/issues">report a bug<svg><use href="#out"/></svg></a></p>
+  <p class="quiet">GPL-3.0. the look is borrowed with love from <a href="https://blood-lang.org">blood-lang.org</a>. not affiliated with Blood or Apple.</p>
+</footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,124 @@
+/// The language models that translate and work with text: which there are and how each is reached.
+namespace blouncher
+
+extern service Ask {
+    fn prepare(who: u64, way: u64, model: [u8], rules: [u8], folder: [u8]) = "ask_prepare";
+    fn send(who: u64, message: [u8]) = "ask_send";
+    fn cancel(who: u64) = "ask_cancel";
+    fn next() -> u32 = "ask_next";
+    fn field() -> u64 = "ask_field";
+    fn look(folder: [u8]) = "ask_look";
+    fn codex() -> u64 = "ask_codex";
+    fn plan() -> u64 = "ask_codex_plan";
+    fn models() -> u64 = "ask_codex_models";
+    fn login(folder: [u8]) = "ask_codex_login";
+}
+
+// Matched in ask.m.
+const FOR_VOICE: u64 = 0
+const FOR_TEXT: u64 = 1
+const CODEX_NONE: u64 = 0
+const CODEX_GOOD: u64 = 1
+const CODEX_LOOKING: u64 = 2
+const CODEX_OUT: u64 = 3
+
+/// How a model is reached: Claude by subscription or by key, ChatGPT by subscription. In the order of ask.m.
+@derive(Copy, Eq)
+enum Way { ClaudeCode, ClaudeKey, Codex }
+
+fn Way.code(w: Way) -> u64 { match w { .ClaudeCode => 0, .ClaudeKey => 1, .Codex => 2 } }
+
+/// A model's id, like "claude-haiku-5-5". Of a fixed size, so that the settings stay plain values.
+@derive(Copy, Eq)
+struct Model { size: u64 = 0, bytes: [u8; 48] = [0u8; 48] }
+
+/// Nothing when `id` is too long or has signs no model has.
+fn model_of(id: str) -> Option<Model> {
+    let m = Model {}
+    let from = raw(id)
+    if from.len() == 0 || from.len() > 48 { return .None }
+    for i in 0..from.len() {
+        let c = from[i]
+        let fine = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_'
+        if !fine { return .None }
+        m.bytes[i] = c
+    }
+    m.size = from.len()
+    .Some(m)
+}
+
+fn Model.id(m: Model) -> str {
+    let out: Vec<u8> = []
+    for i in 0..m.size { out.push(m.bytes[i]) }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn Model.is_claude(m: Model) -> bool { std.text.starts_with(m.id(), "claude-") }
+
+/// The Claude models, the fastest first. Those of ChatGPT differ from account to account, so Codex tells them.
+const CLAUDES: [(str, str); 3] = [("claude-haiku-5-5", "Claude Haiku 5.5"), ("claude-sonnet-5-6", "Claude Sonnet 5.6"), ("claude-opus-5-6", "Claude Opus 5.6")]
+
+/// Translations want to be there at once, and requests want to be done well.
+fn quick_model() -> Model { model_of(CLAUDES[0].0) ?? Model {} }
+fn good_model() -> Model { model_of(CLAUDES[1].0) ?? Model {} }
+
+/// The name people know a model by. "gpt-6.1-terra" is "GPT-6.1 Terra".
+fn Model.name(m: Model) -> str {
+    let id = m.id()
+    for each in CLAUDES { if each.0 == id { return each.1.clone() } }
+    let out = ""
+    for part in std.text.split(id, "-") {
+        if part.len() == 0 { continue }
+        if part == "gpt" { out.push("GPT"); continue }
+        let digit = part.byte(0) >= '0' && part.byte(0) <= '9'
+        if out.len() > 0 { out.push(if digit { "-" } else { " " }) }
+        out.push("${std.text.upper(part[..1])}${part[1..]}")
+    }
+    out
+}
+
+fn Settings.way(s: Settings, m: Model) -> Way { if !m.is_claude() { .Codex } else if s.by_key { .ClaudeKey } else { .ClaudeCode } }
+
+/// Gets the model ready while the user still speaks or types, for one request under `rules`.
+fn get_ready(who: u64, m: Model, s: Settings, rules: str, folder: str) needs { Ask } {
+    Ask.prepare(who, s.way(m).code(), raw(m.id()).view_of(), raw(rules).view_of(), raw("$folder/claude").view_of())
+}
+
+/// A choice of the menu of models.
+struct Offer { id: str, name: str }
+
+/// What can be chosen, Claude first. `lines` is what Codex told: an id, a tab and a name in each.
+fn offers(lines: str) -> Vec<Offer> {
+    let out: Vec<Offer> = []
+    for each in CLAUDES { out.push(Offer { id: each.0.clone(), name: each.1.clone() }) }
+    for line in std.text.lines(lines) {
+        let parts = std.text.split(line, "\t")
+        if parts.len() == 2 && model_of(parts[0]) is .Some(m) { out.push(Offer { id: parts[0].clone(), name: m.name() }) }
+    }
+    out
+}
+
+/// The menu for mac_pick, with `chosen` checked.
+fn model_menu(all: Vec<Offer>, chosen: Model) -> str {
+    let out = "#Claude\n"
+    let id = chosen.id()
+    for i in 0..all.len() {
+        if i == CLAUDES.len() { out.push("#ChatGPT\n") }
+        out.push("${if all[i].id == id { "✓" } else { "" }}${all[i].name}\n")
+    }
+    out
+}
+
+/// What is inside `<tag>…</tag>` in what a model has said so far. The last one counts: it may notice a mistake and write again.
+fn within(said: str, tag: str) -> str {
+    let open = "<$tag>"
+    let close = "</$tag>"
+    let all = std.text.trim(said).clone()
+    if std.text.starts_with(open, all) { return "" }
+    let text = all.clone()
+    for part in std.text.split(all, open) { text = part.clone() }
+    if std.text.contains(text, close) { text = std.text.split(text, close)[0].clone() }
+    // The end of the answer may still be on its way.
+    else { for n in 1..close.len() { if std.text.ends_with(text, close[..n]) { text = text[..text.len() - n].clone(); break } } }
+    std.text.trim(text).clone()
+}

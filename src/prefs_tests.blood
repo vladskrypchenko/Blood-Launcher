@@ -1,24 +1,13 @@
 namespace blouncher
 
-test "settings survive a round trip and a damaged file" {
-    let moved = Settings { cloud: true, days: 0, ui: .Uk }
-    moved.keys[1] = Chord { code: 8, mods: 2304 }
-    moved.keys[2] = Chord {}
-    let more = Settings { ui: .Ru }
-    assert more.add(8)
-    more.targets[2].key = Chord { code: 2, mods: 2048 }
-    more.remove(0)
-    let none = Settings {}
-    none.remove(1)
-    none.remove(0)
-    for s in [Settings {}, moved, more, none, Settings { speech: 1, by_key: true, chimes: false }, Settings { quiets: false, days: 7 }] {
-        assert Settings.decode(s.encode()) == s
-    }
-    assert Settings.decode("что-то\nsoniox") == Settings { cloud: true }
+test "what version 0.2.0 wrote is still read" {
+    assert Settings.old("speech-ru\n") == Settings { speech: 2 }
+    let s = Settings { speech: 1, cloud: true, days: 0, ui: .Uk }
+    s.keys[1] = Chord { code: 8, mods: 2304 }
+    s.remove(0)
+    assert Settings.old("speech-uk\napp-uk\nsoniox\ndays-0\nkey-1-8-2304\nto-none\nto-uk-43-2048\n") == s
     // A key without ⌘, ⌥ or ⌃, one that doesn't exist, one hotkey too many, and a language nobody knows.
-    assert Settings.decode("key-0-49-1\nkey-1-9-512\nkey-2-900-2048\nkey-9-49-2048\nkey-1-x-2048\ndays-5\nto-xx-1-2048") == Settings {}
-    // What the first version wrote.
-    assert Settings.decode("speech-ru\n") == Settings { speech: 2 }
+    assert Settings.old("key-0-49-1\nkey-1-9-512\nkey-2-900-2048\nkey-9-49-2048\nkey-1-x-2048\ndays-5\nto-xx-1-2048\nmodel-\nmodel-GPT 6\ninto-xx") == Settings {}
 }
 
 test "languages are added once and leave no gaps" {
@@ -44,8 +33,11 @@ test "a page asks for the user only when something it is for doesn't work" {
     let s = Settings {}
     for page in PAGES { assert !k.wants(page, s) }
     assert Known { access: 0 }.wants(.Access, s) && Known { mic: 0 }.wants(.Access, s)
-    assert Known { tool: 0 }.wants(.Translation, s) && !Known { tool: 0, claude: KEY_GOOD }.wants(.Translation, Settings { by_key: true })
-    assert k.wants(.Translation, Settings { by_key: true }) && k.wants(.Dictation, Settings { cloud: true })
+    assert Known { tool: 0 }.wants(.Accounts, s) && !Known { tool: 0, claude: KEY_GOOD }.wants(.Accounts, Settings { by_key: true })
+    assert k.wants(.Accounts, Settings { by_key: true }) && k.wants(.Dictation, Settings { cloud: true })
+    let gpt = model_of("gpt-6-luna") ?? Model {}
+    assert Known { codex: CODEX_OUT }.wants(.Accounts, Settings { writer: gpt }) && !Known { codex: CODEX_LOOKING }.wants(.Accounts, Settings { writer: gpt })
+    assert !Known { tool: 0, codex: CODEX_GOOD }.wants(.Accounts, Settings { model: gpt, writer: gpt }) && !Known { codex: CODEX_NONE }.wants(.Accounts, s)
 }
 
 test "a new hotkey has to be free and hard to press by chance" {
@@ -70,4 +62,17 @@ test "the way to allow pasting is told with the names macOS gives" {
 
 test "a key is shown by its ends" {
     assert masked("sk-ant-api03-abcdefgh1234") == "sk-ant-…1234" && masked("short") == ""
+}
+
+test "models are told apart, named and offered" {
+    let claude = quick_model()
+    assert claude.id() == "claude-haiku-5-5" && claude.name() == "Claude Haiku 5.5" && good_model().is_claude()
+    let gpt = model_of("gpt-6.1-terra") ?? Model {}
+    assert gpt.name() == "GPT-6.1 Terra" && (model_of("gpt-6-luna") ?? Model {}).name() == "GPT-6 Luna"
+    assert model_of("") == .None && model_of("two words") == .None
+    assert Settings {}.way(claude) == .ClaudeCode && Settings { by_key: true }.way(claude) == .ClaudeKey && Settings { by_key: true }.way(gpt) == .Codex
+    let all = offers("gpt-6.1-terra\tGPT-6.1 Terra\nbroken\n")
+    assert all.len() == CLAUDES.len() + 1 && all[CLAUDES.len()].id == "gpt-6.1-terra"
+    let menu = model_menu(all, gpt)
+    assert std.text.contains(menu, "#ChatGPT\n✓GPT-6.1 Terra\n") && std.text.contains(menu, "#Claude\nClaude Haiku 5.5\n")
 }

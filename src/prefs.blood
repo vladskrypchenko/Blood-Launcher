@@ -16,8 +16,9 @@ extern service Host {
     fn reveal() = "setup_reveal";
     fn login(on: u64) -> u64 = "setup_login";
     fn version() -> u64 = "setup_version";
+    fn watch(path: [u8]) = "setup_watch";
+    fn program() -> u64 = "setup_program";
     fn front() = "setup_front";
-    fn pick(names: [u8]) = "setup_pick";
     fn key(name: [u8]) -> u64 = "setup_key";
     fn offer(name: [u8]) -> u64 = "setup_key_offer";
     fn check(name: [u8]) = "setup_check_key";
@@ -59,14 +60,18 @@ fn Chord.is_set(c: Chord) -> bool { c.mods != 0 }
 @derive(Copy, Eq)
 struct Target { tongue: u64 = 0, key: Chord = Chord {} }
 
-// Hotkey slots, matched in keys.m: the apps, the clipboard history, dictation, then the targets.
+// Hotkey slots, matched in keys.m: the apps, the clipboard history, dictation, the selected text, its history, then the targets.
 const SLOT_VOICE: u64 = 2
-const SLOT_TARGETS: u64 = 3
+const SLOT_TEXT: u64 = 3
+const SLOT_TEXTS: u64 = 4
+const SLOT_TARGETS: u64 = 5
 const MOST_TARGETS: u64 = 10
-const SLOTS: u64 = 13
+const SLOTS: u64 = 15
+/// Where a note about the settings file goes. One about a key goes to SLOTS.
+const NOTE_FILE: u64 = 16
 
-/// ⌥Space, ⌥V and ⌥/. Then ⌥. for English and ⌥, for Ukrainian.
-const CHORDS: [Chord; 3] = [Chord { code: 49, mods: 2048 }, Chord { code: 9, mods: 2048 }, Chord { code: 44, mods: 2048 }]
+/// ⌥Space, ⌥V, ⌥/, ⌥T and ⇧⌥T. Then ⌥. for English and ⌥, for Ukrainian.
+const CHORDS: [Chord; 5] = [Chord { code: 49, mods: 2048 }, Chord { code: 9, mods: 2048 }, Chord { code: 44, mods: 2048 }, Chord { code: 17, mods: 2048 }, Chord { code: 17, mods: 2560 }]
 const TARGETS: [Target; 10] = [
     Target { tongue: 0, key: Chord { code: 47, mods: 2048 } }, Target { tongue: 1, key: Chord { code: 43, mods: 2048 } }
     Target {}, Target {}, Target {}, Target {}, Target {}, Target {}, Target {}, Target {}
@@ -79,7 +84,7 @@ const SPOKEN: u64 = 3
 /// How long the clipboard history may be kept, 0 for good.
 const DAYS: [u64; 4] = [7, 30, 90, 0]
 
-/// Kept in settings.txt, a word a line, and only what differs from here.
+/// Kept in config.toml, see config.blood.
 @derive(Copy, Eq)
 struct Settings {
     /// The language of the app.
@@ -94,30 +99,26 @@ struct Settings {
     chimes: bool = true
     /// Other sound is turned down while recording.
     quiets: bool = true
+    /// The drop in the menu bar. The panel has the same menu.
+    icon: bool = true
+    /// Whether macOS starts the app at login, as far as the file knows. macOS has the last word.
+    login: bool = false
+    /// Asks GitHub whether there is a newer version.
+    updates: bool = true
     days: u64 = 90
-    keys: [Chord; 3] = CHORDS
+    /// What translates speech and selected text, and what does everything else with selected text.
+    model: Model = quick_model()
+    writer: Model = good_model()
+    /// Selected text is translated as soon as it is taken, into this index into TONGUES.
+    at_once: bool = true
+    into: u64 = 0
+    keys: [Chord; 5] = CHORDS
     /// The languages to translate into are the first `count` of `targets`. The rest are Target {}.
     count: u64 = 2
     targets: [Target; 10] = TARGETS
 }
 
-fn Settings.encode(s: Settings) -> str {
-    let out = "speech-${TONGUES[s.speech].code}\n"
-    if s.ui != .En { out.push("app-${TONGUES[s.ui.code()].code}\n") }
-    if s.cloud { out.push("soniox\n") }
-    if s.by_key { out.push("claude-api\n") }
-    if !s.chimes { out.push("no-chimes\n") }
-    if !s.quiets { out.push("no-quiet\n") }
-    if s.days != 90 { out.push("days-${s.days}\n") }
-    for i in 0..CHORDS.len() { if s.keys[i] != CHORDS[i] { out.push("key-$i-${s.keys[i].code}-${s.keys[i].mods}\n") } }
-    if s.count != 2 || s.targets != TARGETS {
-        out.push("to-none\n")
-        for i in 0..s.count { let t = s.targets[i]; out.push("to-${TONGUES[t.tongue].code}-${t.key.code}-${t.key.mods}\n") }
-    }
-    out
-}
-
-/// A chord as it is written in the file. One without ⌘, ⌥ or ⌃ would take a letter away from every app.
+/// A chord as it was written in settings.txt. One without ⌘, ⌥ or ⌃ would take a letter away from every app.
 priv fn read_chord(code: str, mods: str) -> Option<Chord> {
     let c = std.num.parse_u64(code) ?? 1000
     let m = std.num.parse_u64(mods) ?? 1
@@ -125,7 +126,8 @@ priv fn read_chord(code: str, mods: str) -> Option<Chord> {
     if c < 128 && m > 512 && m < 8192 { .Some(Chord { code: c.to_u32(), mods: m.to_u32() }) } else { .None }
 }
 
-fn Settings.decode(text: str) -> Settings {
+/// Reads settings.txt, where version 0.2.0 kept the settings.
+fn Settings.old(text: str) -> Settings {
     let s = Settings {}
     for line in std.text.lines(text) {
         for i in 0..SPOKEN { if line == "speech-${TONGUES[i].code}" { s.speech = i }; if line == "app-${TONGUES[i].code}" { s.ui = LANGS[i] } }
@@ -134,6 +136,11 @@ fn Settings.decode(text: str) -> Settings {
         if line == "claude-api" { s.by_key = true }
         if line == "no-chimes" { s.chimes = false }
         if line == "no-quiet" { s.quiets = false }
+        if line == "no-icon" { s.icon = false }
+        if line == "no-translation-at-once" { s.at_once = false }
+        if std.text.starts_with(line, "into-") && tongue_of(line[5..]) is .Some(at) { s.into = at }
+        if std.text.starts_with(line, "model-") && model_of(line[6..]) is .Some(m) { s.model = m }
+        if std.text.starts_with(line, "writer-") && model_of(line[7..]) is .Some(m) { s.writer = m }
         if line == "to-none" { while s.count > 0 { s.remove(0) } }
         let parts = std.text.split(line, "-")
         if parts.len() != 4 { continue }
@@ -199,40 +206,44 @@ fn Settings.slot_title(s: Settings, slot: u64) -> str {
         0 => s.ui.say("Open Blouncher", "Відкрити Blouncher", "Открыть Blouncher")
         1 => s.ui.say("Clipboard history", "Історія буфера", "История буфера")
         2 => s.ui.say("Dictation", "Диктування", "Диктовка")
+        3 => s.ui.say("Selected text", "Виділений текст", "Выделенный текст")
+        4 => s.ui.say("Text history", "Історія текстів", "История текстов")
         _ => if slot < SLOT_TARGETS + s.count { translation_title(s.targets[slot - SLOT_TARGETS].tongue, s.ui) } else { "" }
     }
 }
 
 /// The pages of the window.
 @derive(Copy, Eq)
-enum Page { General, Dictation, Translation, Clipboard, Access }
+enum Page { General, Dictation, Texts, Clipboard, Accounts, Access }
 
-const PAGES: [Page; 5] = [.General, .Dictation, .Translation, .Clipboard, .Access]
+const PAGES: [Page; 6] = [.General, .Dictation, .Texts, .Clipboard, .Accounts, .Access]
 
 fn Page.id(p: Page) -> str {
-    match p { .General => "general", .Dictation => "dictation", .Translation => "translation", .Clipboard => "clipboard", .Access => "access" }
+    match p { .General => "general", .Dictation => "dictation", .Texts => "texts", .Clipboard => "clipboard", .Accounts => "accounts", .Access => "access" }
 }
 
 fn Page.title(p: Page, l: Lang) -> str {
     match p {
         .General => l.say("General", "Загальні", "Основные")
         .Dictation => l.say("Dictation", "Диктування", "Диктовка")
-        .Translation => l.say("Translation", "Переклад", "Перевод")
+        .Texts => l.say("Selected Text", "Виділений текст", "Выделенный текст")
         .Clipboard => l.say("Clipboard", "Буфер обміну", "Буфер обмена")
+        .Accounts => l.say("AI Accounts", "Акаунти ШІ", "Аккаунты ИИ")
         .Access => l.say("Permissions", "Дозволи", "Доступы")
     }
 }
 
 fn Page.symbol(p: Page) -> str {
-    match p { .General => "gearshape.fill", .Dictation => "mic.fill", .Translation => "character.bubble.fill", .Clipboard => "doc.on.clipboard", .Access => "hand.raised.fill" }
+    match p { .General => "gearshape.fill", .Dictation => "mic.fill", .Texts => "character.cursor.ibeam", .Clipboard => "doc.on.clipboard", .Accounts => "sparkles", .Access => "hand.raised.fill" }
 }
 
 /// What the page is found by among the apps, besides its titles.
 fn Page.words(p: Page) -> Vec<str> {
     match p {
-        .General => ["language", "shortcut", "hotkey", "launch at login", "startup", "мова", "сполучення", "автозапуск", "язык", "сочетание", "горячие клавиши"]
-        .Dictation => ["soniox", "tinyasr", "speech", "api key", "volume", "мовлення", "звук", "речь", "распознавание", "громкость"]
-        .Translation => ["claude", "anthropic", "api key", "languages", "мови", "языки", "подписка"]
+        .General => ["language", "shortcut", "hotkey", "launch at login", "startup", "menu bar", "icon", "іконка", "иконка", "мова", "сполучення", "автозапуск", "язык", "сочетание", "горячие клавиши"]
+        .Dictation => ["soniox", "tinyasr", "speech", "volume", "translation", "languages", "model", "мовлення", "звук", "переклад", "мови", "речь", "распознавание", "громкость", "перевод", "языки", "модель"]
+        .Texts => ["translation", "prompt", "model", "переклад", "модель", "перевод", "запрос"]
+        .Accounts => ["claude", "anthropic", "chatgpt", "openai", "codex", "api key", "subscription", "підписка", "подписка", "ключ"]
         .Clipboard => ["history", "days", "термін", "срок"]
         .Access => ["permissions", "accessibility", "microphone", "lid", "мікрофон", "микрофон", "разрешения", "крышка"]
     }
@@ -240,12 +251,21 @@ fn Page.words(p: Page) -> Vec<str> {
 
 /// What macOS and the services say. Looked up while the window is open.
 @derive(Copy, Eq)
-struct Known { mic: u64 = 1, access: u64 = 1, lid: u64 = 3, login: u64 = 0, tool: u64 = 1, soniox: u64 = 0, claude: u64 = 0, taken: u64 = 0 }
+struct Known { mic: u64 = 1, access: u64 = 1, lid: u64 = 3, login: u64 = 0, tool: u64 = 1, soniox: u64 = 0, claude: u64 = 0, codex: u64 = 1, taken: u64 = 0 }
 
-fn Known.look() -> Known needs { Host } {
+fn Known.look() -> Known needs { Host, Ask } {
     Known {
         mic: Host.fact(FACT_MIC), access: Host.fact(FACT_ACCESS), lid: Host.fact(FACT_LID), login: Host.fact(FACT_LOGIN), tool: Host.fact(FACT_TOOL)
-        soniox: Host.key(raw("soniox").view_of()), claude: Host.key(raw("anthropic").view_of()), taken: Host.hold_keys()
+        soniox: Host.key(raw("soniox").view_of()), claude: Host.key(raw("anthropic").view_of()), codex: Ask.codex(), taken: Host.hold_keys()
+    }
+}
+
+/// Whether a model can be reached, as far as that is known.
+fn Known.reaches(k: Known, w: Way) -> bool {
+    match w {
+        .ClaudeCode => k.tool != 0
+        .ClaudeKey => k.claude != KEY_NONE && k.claude != KEY_BAD
+        .Codex => k.codex != CODEX_NONE && k.codex != CODEX_OUT
     }
 }
 
@@ -254,7 +274,7 @@ fn Known.wants(k: Known, p: Page, s: Settings) -> bool {
     match p {
         .Access => k.access != MAY || k.mic != MAY
         .Dictation => s.cloud && (k.soniox == KEY_NONE || k.soniox == KEY_BAD)
-        .Translation => s.count > 0 && (if s.by_key { k.claude == KEY_NONE || k.claude == KEY_BAD } else { k.tool == 0 })
+        .Accounts => !k.reaches(s.way(s.model)) || !k.reaches(s.way(s.writer))
         _ => false
     }
 }
@@ -271,6 +291,10 @@ enum Service { Soniox, Claude }
 
 fn Service.id(x: Service) -> str { if x == .Claude { "anthropic" } else { "soniox" } }
 
+/// What the open menu is for: a setting, or something of the panel.
+@derive(Copy, Eq)
+enum Picking { Target, Model, Writer, Into, App, Tongue, Text, ClearTexts }
+
 struct Prefs {
     open: bool = false
     page: Page = .General
@@ -280,6 +304,8 @@ struct Prefs {
     note_at: u64 = 0
     note: str = ""
     known: Known = Known {}
+    /// The ChatGPT plan, like "plus".
+    plan: str = ""
     /// The hotkeys as they are drawn, by slot: "⌥ Space", or "" without one.
     names: Vec<str> = []
     /// The key on the clipboard that would fit the open page, masked.
@@ -291,14 +317,25 @@ struct Prefs {
     version: str = ""
 }
 
+/// The settings file as the window shows it.
+struct FileView { path: str, home: str, trouble: str }
+
+/// What to tell an AI agent, to be followed by what the user wants.
+fn brief(path: str, program: str) -> str {
+    "The launcher Blouncher on this Mac keeps its settings in $path. Read that file first: it describes every setting and what it can be. Change it as I ask below and keep the rest. Then run `\"$program\" --check` and fix what it reports. The app takes the file as soon as it is saved, no restart is needed. API keys are not in the file and don't belong there.
+
+What I want: "
+}
+
 fn key_name(c: Chord) -> str needs { Host, Clip } { if c.is_set() { reply(Host.name(c.code.to_u64(), c.mods.to_u64())) } else { "" } }
 
 /// Asks again what macOS says and how the keys are called.
-fn Prefs.refresh(mut p: Prefs, s: Settings) needs { Host, Clip } {
+fn Prefs.refresh(mut p: Prefs, s: Settings) needs { Host, Clip, Ask } {
     if p.recording is .None { p.known = Known.look() }
+    p.plan = reply(Ask.plan())
     p.names = []
     for i in 0..(SLOT_TARGETS + s.count) { p.names.push(key_name(s.chord(i))) }
-    let service: Option<Service> = if p.page == .Dictation && s.cloud { .Some(.Soniox) } else if p.page == .Translation && s.by_key { .Some(.Claude) } else { .None }
+    let service: Option<Service> = if p.page == .Dictation && s.cloud { .Some(.Soniox) } else if p.page == .Accounts && s.by_key { .Some(.Claude) } else { .None }
     p.offer = if service is .Some(x) { masked(reply(Host.offer(raw(x.id()).view_of()))) } else { "" }
 }
 

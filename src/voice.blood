@@ -13,9 +13,6 @@ extern service Talk {
     fn has_model(folder: [u8]) -> u64 = "voice_has_model";
     fn fetch_model(folder: [u8]) = "voice_fetch_model";
     fn stop_fetch() = "voice_stop_fetch";
-    fn prepare(by_key: u64, rules: [u8], folder: [u8]) = "claude_prepare";
-    fn ask(message: [u8]) = "claude_ask";
-    fn drop_answer() = "claude_cancel";
     fn show(look: u64, text: [u8], sure: u64) = "capsule_show";
     fn hide() = "capsule_hide";
     fn place() -> u64 = "clip_place";
@@ -104,7 +101,7 @@ fn joined(text: str, before: str) -> str {
     if is_tight(before) { " $out" } else { out }
 }
 
-/// What Claude is told once for every translation. The answer goes between tags named after the language:
+/// What the model is told once for every translation. The answer goes between tags named after the language:
 /// without them every fourth one came in the language of the speech. The same if told what the speech is in.
 fn rules(to: u64) -> str {
     let into = TONGUES[to - 1].english.clone()
@@ -124,20 +121,8 @@ fn Voice.message(v: Voice, text: str) -> str {
     "<place>\nApp: ${v.app}\nWindow: ${v.window}\n</place>\n<text_before_cursor>\n${v.before}\n</text_before_cursor>\n<dictation>\n$text\n</dictation>\nTranslate the dictation into $into and reply in this form:\n<$into>the message in $into</$into>"
 }
 
-/// The message in what Claude has answered so far. The last one counts: it may notice a mistake and write again.
-fn translated(said: str, to: u64) -> str {
-    let into = TONGUES[to - 1].english.clone()
-    let open = "<$into>"
-    let close = "</$into>"
-    let all = std.text.trim(said).clone()
-    if std.text.starts_with(open, all) { return "" }
-    let text = all.clone()
-    for part in std.text.split(all, open) { text = part.clone() }
-    if std.text.contains(text, close) { text = std.text.split(text, close)[0].clone() }
-    // The end of the answer may still be on its way.
-    else { for n in 1..close.len() { if std.text.ends_with(text, close[..n]) { text = text[..text.len() - n].clone(); break } } }
-    std.text.trim(text).clone()
-}
+/// The message in what the model has answered so far.
+fn translated(said: str, to: u64) -> str { within(said, TONGUES[to - 1].english) }
 
 /// Why nothing was typed, and where that changes.
 fn copied_note(l: Lang) -> str {
@@ -153,21 +138,21 @@ fn settled(heard: str, guess: str) -> u64 {
 }
 
 /// Ends everything and leaves `note` on the screen for a while, or nothing.
-fn Voice.stop(mut v: Voice, note: str) needs { Talk } {
+fn Voice.stop(mut v: Voice, note: str) needs { Talk, Ask } {
     v.phase = .Off
     v.heard = ""
     v.guess = ""
     v.said = ""
     v.before = ""
     Talk.cancel()
-    Talk.drop_answer()
+    Ask.cancel(FOR_VOICE)
     Talk.stop_fetch()
     Talk.hold(0, 0)
     if note.len() > 0 { tell(LOOK_NOTE, note) } else { Talk.hide() }
 }
 
 /// Starts to listen. `to` is 0 to dictate or the language to translate into.
-fn Voice.begin(mut v: Voice, to: u64, settings: Settings, folder: str) needs { Talk, Clip } {
+fn Voice.begin(mut v: Voice, to: u64, settings: Settings, folder: str) needs { Talk, Ask, Clip } {
     if v.phase != .Off && v.phase != .Placing { return }
     let l = settings.ui
     v.ui = l
@@ -192,7 +177,7 @@ fn Voice.begin(mut v: Voice, to: u64, settings: Settings, folder: str) needs { T
     Talk.hold(1, 1)
     tell(LOOK_LISTEN, "")
     Talk.listen(if settings.cloud { 1 } else { 0 }, raw(model).view_of(), raw(expected(settings)).view_of())
-    if to > 0 { Talk.prepare(if settings.by_key { 1 } else { 0 }, raw(rules(to)).view_of(), raw("$folder/claude").view_of()) }
+    if to > 0 { get_ready(FOR_VOICE, settings.model, settings, rules(to), folder) }
 }
 
 /// No more is said. What was said is still being heard.
@@ -205,7 +190,7 @@ fn Voice.finish(mut v: Voice) needs { Talk } {
 }
 
 /// What a key, a menu item and a command do: start, or end what is being said.
-fn Voice.press(mut v: Voice, to: u64, settings: Settings, folder: str) needs { Talk, Clip } {
+fn Voice.press(mut v: Voice, to: u64, settings: Settings, folder: str) needs { Talk, Ask, Clip } {
     if v.phase == .Opening || v.phase == .Hearing { v.finish() } else { v.begin(to, settings, folder) }
 }
 
@@ -216,17 +201,17 @@ priv fn Voice.place(mut v: Voice, text: str) needs { Talk } {
 }
 
 /// Takes what is heard in full: types it or has it translated.
-priv fn Voice.over(mut v: Voice) needs { Talk } {
+priv fn Voice.over(mut v: Voice) needs { Talk, Ask } {
     let text = tidy(v.heard)
     if text.len() == 0 { v.stop(v.ui.say("Didn't hear anything", "Нічого не розчув", "Ничего не расслышал")); return }
     if v.to == 0 { v.place(joined(text, v.before)); return }
     v.phase = .Asking
     tell(LOOK_WORK, text)
-    Talk.ask(raw(v.message(text)).view_of())
+    Ask.send(FOR_VOICE, raw(v.message(text)).view_of())
 }
 
 /// What was said must not be lost with the connection.
-priv fn Voice.fail(mut v: Voice, why: str) needs { Talk } {
+priv fn Voice.fail(mut v: Voice, why: str) needs { Talk, Ask } {
     let text = tidy("${v.heard}${v.guess}")
     if text.len() == 0 { v.stop(why); return }
     Talk.copy(raw(text).view_of())
@@ -234,7 +219,7 @@ priv fn Voice.fail(mut v: Voice, why: str) needs { Talk } {
 }
 
 /// Takes the events that came. Returns whether dictation has just begun.
-fn Voice.take(mut v: Voice, settings: Settings, folder: str) -> bool needs { Talk, Clip } {
+fn Voice.take(mut v: Voice, settings: Settings, folder: str) -> bool needs { Talk, Ask, Clip } {
     let began = false
     while true {
         let event = Talk.next()
@@ -275,7 +260,7 @@ fn Voice.take(mut v: Voice, settings: Settings, folder: str) -> bool needs { Tal
         else if event == VOICE_SAID_ALL {
             if v.phase != .Asking { continue }
             let text = translated(v.said, v.to)
-            if text.len() == 0 { v.fail(v.ui.say("Claude returned nothing", "Claude повернув порожню відповідь", "Claude вернул пустой ответ")); continue }
+            if text.len() == 0 { v.fail(v.ui.say("The answer came back empty", "Повернулася порожня відповідь", "Вернулся пустой ответ")); continue }
             v.place(if is_tight(v.before) { " $text" } else { text })
         }
         else if event == VOICE_PLACED { if v.phase == .Placing { v.stop("") } }

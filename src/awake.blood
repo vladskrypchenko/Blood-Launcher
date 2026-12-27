@@ -15,6 +15,18 @@ pub fn Awake.start(minutes: u64, lid: bool, now: i64) -> Awake {
     .On { until: if minutes == 0 { 0 } else { now + minutes.to_i64() * 60 }, lid }
 }
 
+/// Kept in awake.txt while it lasts, so that a restart or an update doesn't end it.
+fn Awake.encode(a: Awake) -> str { match a { .Off => "", .On { until, lid } => "$until ${if lid { "lid" } else { "open" }}\n" } }
+
+/// What is left of it at `now`.
+fn Awake.decode(text: str, now: i64) -> Awake {
+    let parts = std.text.split(std.text.trim(text), " ")
+    if parts.len() != 2 { return .Off }
+    let until = std.num.parse_i64(parts[0]) ?? -1
+    if until < 0 || (until > 0 && until <= now) { return .Off }
+    .On { until, lid: parts[1] == "lid" }
+}
+
 /// `battery` is the charge while discharging, or 100 on power.
 pub fn Awake.has_to_end(a: Awake, now: i64, battery: u64) -> bool {
     match a {

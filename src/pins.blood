@@ -1,0 +1,51 @@
+/// The items kept on top of the palette, in the order they were pinned. ⌘1 to ⌘9 run them.
+namespace blouncher
+
+const MOST_PINS: u64 = 9
+
+/// Kept in config.toml. An app that is gone keeps its place, so a moment without it, as during an update, loses nothing.
+struct Pins { list: Vec<str> = [] }
+
+fn Pins.at(p: Pins, key: str) -> Option<u64> {
+    for i in 0..p.list.len() { if p.list[i] == key { return .Some(i) } }
+    .None
+}
+
+/// Pins the item or lets it go. Returns false when there is no room.
+fn Pins.toggle(mut p: Pins, key: str) -> bool {
+    if p.at(key) is .Some(at) {
+        let rest: Vec<str> = []
+        for i in 0..p.list.len() { if i != at { rest.push(p.list[i].clone()) } }
+        p.list = rest
+        return true
+    }
+    if p.list.len() >= MOST_PINS { return false }
+    p.list.push(key.clone())
+    true
+}
+
+/// Moves a pinned item one place up or down. Returns whether it moved.
+fn Pins.shift(mut p: Pins, key: str, up: bool) -> bool {
+    let .Some(at) = p.at(key) else { return false }
+    if (up && at == 0) || (!up && at + 1 == p.list.len()) { return false }
+    let to = if up { at - 1 } else { at + 1 }
+    let other = p.list[to].clone()
+    p.list[to] = key.clone()
+    p.list[at] = other
+    true
+}
+
+/// The places of the pinned items in `items`, in their order.
+fn Pins.places(p: Pins, items: Vec<Item>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for key in p.list { for i in 0..items.len() { if items[i].key == key { out.push(i); break } } }
+    out
+}
+
+/// What the palette lists: with no query the pinned items and then those used most, else what fits the query.
+fn listed(query: str, items: Vec<Item>, usage: Usage, pins: Pins, awake: bool, now: i64, limit: u64) -> Vec<u64> {
+    if std.text.trim(query).len() > 0 { return search(query, items, usage, awake, now, limit) }
+    let out = pins.places(items)
+    for at in search(query, items, usage, awake, now, limit + MOST_PINS) { if out.len() < limit && !out.contains(at) { out.push(at) } }
+    out
+}

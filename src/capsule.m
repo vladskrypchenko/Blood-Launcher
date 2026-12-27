@@ -53,6 +53,7 @@ static void build(void) {
     g_capsule.hasShadow = NO;
     g_capsule.ignoresMouseEvents = YES;
     g_capsule.hidesOnDeactivate = NO;
+    g_capsule.alphaValue = 0;
     g_capsule.animationBehavior = NSWindowAnimationBehaviorNone;
     g_capsule.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorIgnoresCycle;
     g_capsule.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
@@ -170,8 +171,25 @@ static void set_working(bool on) {
     }
 }
 
+/// The pill grows out of the bottom edge of its place, or sinks back into it.
+static bool g_leaving;
+static void swell(CGFloat from, CGFloat to, CFTimeInterval seconds, CGFloat bounce) {
+    if (is_calm()) return;
+    CASpringAnimation *grow = [[CASpringAnimation alloc] initWithPerceptualDuration:seconds bounce:bounce];
+    grow.keyPath = @"transform.scale";
+    grow.fromValue = @(from);
+    grow.toValue = @(to);
+    grow.duration = grow.settlingDuration;
+    // Held small until the panel is gone, or it would jump back for a frame.
+    grow.fillMode = kCAFillModeForwards;
+    grow.removedOnCompletion = to == 1;
+    [g_pill addAnimation:grow forKey:@"swell"];
+}
+
 static void hide(void) {
     uint64_t turn = ++g_turn;
+    g_leaving = true;
+    swell(1, 0.9, 0.2, 0);
     [NSAnimationContext runAnimationGroup:^(NSAnimationContext *how) { how.duration = 0.15; g_capsule.animator.alphaValue = 0; }
                         completionHandler:^{ if (turn == g_turn) { [g_capsule orderOut:nil]; set_working(false); } }];
 }
@@ -218,6 +236,9 @@ void capsule_show(uint64_t look, const uint8_t *bytes, size_t len, uint64_t sure
         });
         // A hint fits, so nothing of it melts.
         if (look == LOOK_HINT) in(0, ^{ id solid = (id)NSColor.blackColor.CGColor; g_melt.colors = @[solid, solid, solid, solid]; });
+        if (!was) swell(0.86, 1, 0.3, 0.25);
+        else if (g_leaving) swell(0.95, 1, 0.2, 0);
+        g_leaving = false;
         [g_capsule orderFrontRegardless];
         [NSAnimationContext runAnimationGroup:^(NSAnimationContext *how) { how.duration = was ? 0 : 0.12; g_capsule.animator.alphaValue = 1; }];
         if (note) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(NOTE_S * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (turn == g_turn) hide(); });

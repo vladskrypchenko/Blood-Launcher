@@ -70,8 +70,8 @@ def settings():
     H = 640
     b = sky(1280, H, 70, 6, lambda x, y: (x > 400) | (y > 330))
     b += ball(120, 560, 120, 21, 1280, H, color=RED)
-    b += head("settings", ["add the languages you", "write in. give each one", "its own shortcut."]) + keys(["⌘", ","], L, 252)
-    b += window("translation", R, 34, 796, 575)
+    b += head("settings", ["every shortcut is yours.", "or let your AI agent", "set it all up."]) + keys(["⌘", ","], L, 252)
+    b += window("settings", R, 34, 796, 575)
     svg("settings.build.svg", 1280, H, b, "Settings")
 
 
@@ -148,12 +148,12 @@ def numbers():
     H = 300
     b = sky(1280, H, 40, 13, lambda x, y: (y < 60) | (y > 250))
     at = L
-    for big, unit, a, c in [("10.5", "ms", "from the shortcut", "to the panel"), ("2.6", "MB", "to download.", "speech adds 35"), ("52", "MB", "of memory with", "the panel open"), ("0.1", "%", "of a CPU core", "while it waits")]:
+    for big, unit, a, c in [("10.5", "ms", "from the shortcut", "to the panel"), ("2.8", "MB", "to download.", "speech adds 35"), ("52", "MB", "of memory with", "the panel open"), ("0.1", "%", "of a CPU core", "while it waits")]:
         b += text(big, at, 158, 92, RED, "anton", 1, more=' filter="url(#ink)"')
         b += text(unit, at + width(big, 92, "anton", 1) + 10, 158, 30, WHITE, "openmono-cond")
         b += text(a, at, 204, 18, SOFT) + text(c, at, 230, 18, SOFT)
         at += 300
-    svg("numbers.svg", 1280, H, b, "10.5 ms from the shortcut to the panel. 2.6 MB to download. 52 MB of memory with the panel open. 0.1% of a CPU core while it waits.")
+    svg("numbers.svg", 1280, H, b, "10.5 ms from the shortcut to the panel. 2.8 MB to download. 52 MB of memory with the panel open. 0.1% of a CPU core while it waits.")
 
 
 def social():

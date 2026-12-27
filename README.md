@@ -5,7 +5,7 @@
 **Launch apps, paste from history, speak a message in another language, keep the Mac awake.**<br>
 One small app in the menu bar, written in [Blood](https://blood-lang.org).
 
-[Install](#install) · [Features](#launch) · [Written in Blood](#written-in-blood) · [Guide](docs/guide.md) · [Build it](docs/building.md)
+**[blouncher.vlad.wf](https://blouncher.vlad.wf)** · [Install](#install) · [Features](#launch) · [Written in Blood](#written-in-blood) · [Guide](docs/guide.md) · [Build it](docs/building.md)
 
 </div>
 
@@ -20,13 +20,13 @@ brew trust --cask vladskrypchenko/blouncher/blouncher
 brew install --cask vladskrypchenko/blouncher/blouncher
 ```
 
-Homebrew asks for the second line before it installs anything from outside its own catalog. The app needs a Mac with Apple silicon and macOS 26 or later. To update, run `brew upgrade --cask blouncher`.
+Homebrew asks for the second line before it installs anything from outside its own catalog. The app needs a Mac with Apple silicon and macOS 26 or later. When a newer version is out, an **Update** button appears beside the search field and does the rest. From 0.2.0, which has no button yet, run `brew update && brew upgrade --cask blouncher` once.
 
 Apple hasn't notarized the app, so macOS blocks the first launch. Allow it in **System Settings → Privacy & Security → Open Anyway**. The menu, the settings and every message are in 🇺🇸 English, 🇺🇦 Українська and ru.
 
-<img src="docs/assets/numbers.svg" alt="10.5 ms from the shortcut to the panel. 2.6 MB to download, and 35 MB more for speech. 52 MB of memory with the panel open. 0.1% of a CPU core while it waits." width="100%">
+<img src="docs/assets/numbers.svg" alt="10.5 ms from the shortcut to the panel. 2.8 MB to download, and 35 MB more for speech. 52 MB of memory with the panel open. 0.1% of a CPU core while it waits." width="100%">
 
-<sub>Measured on an M4 with version 0.2.0. The first number is the median of 25 openings, from macOS reporting the shortcut to the panel on the screen. The last one is an average over five idle minutes.</sub>
+<sub>The size is that of version 0.3.0, the rest was measured on an M4 with 0.2.0. The first number is the median of 25 openings, from macOS reporting the shortcut to the panel on the screen. The last one is an average over five idle minutes.</sub>
 
 ## Launch
 
@@ -34,6 +34,7 @@ Apple hasn't notarized the app, so macOS blocks the first launch. Allow it in **
 
 - <kbd>⌥</kbd> <kbd>Space</kbd> opens it over any app, full screen ones included.
 - It remembers what you opened for each query and puts it first next time. Old habits fade.
+- Pin up to nine apps with <kbd>⌘</kbd> <kbd>.</kbd>. They stay on top, and <kbd>⌘</kbd> <kbd>1</kbd> to <kbd>⌘</kbd> <kbd>9</kbd> open them.
 - Everything the app does is a command here too: dictation, translation, staying awake, each page of the settings.
 
 ## Clipboard
@@ -53,20 +54,27 @@ Apple hasn't notarized the app, so macOS blocks the first launch. Allow it in **
 - It translates into 39 languages. Pick up to ten and give each its own shortcut.
 - The result is a message, not a transcript. Fillers go, corrections are applied, and the tone fits the app you write in.
 - Speech is recognized on your Mac by [TinyASR](https://github.com/dkaraush/tinyasr), or by [Soniox](https://soniox.com) if you add a key.
-- Claude Haiku 5.5 translates, through the Claude subscription you have in Claude Code or with an API key.
+- Claude or ChatGPT translates, through the subscription you have in Claude Code or Codex, or with a Claude API key. You choose the model.
+
+## Rewrite
+
+- Select text in any app and press <kbd>⌥</kbd> <kbd>T</kbd>. A panel opens beside it with the translation.
+- Or say what you want: "make a Telegram post out of this", "shorter", "reply that I can't". <kbd>↵</kbd> puts the answer in place of the selection.
+- Every answer is kept in a history of its own, with its source. <kbd>⌥</kbd> <kbd>⇧</kbd> <kbd>T</kbd> opens it.
 
 ## Stay awake
 
 <img src="docs/assets/awake.svg" alt="A closed laptop at night. The lid is shut, the work goes on." width="100%">
 
-- For 30 minutes, 1 or 2 hours, or until you turn it off.
+- For 30 minutes, 1 or 2 hours, or until you turn it off. A restart or an update of the app doesn't end it.
 - **With the lid closed too**, with no external display and no charger. A small helper turns sleep off, and only for that time.
 - The helper watches on its own. It gives sleep back at 10% battery, when the Mac gets hot, and when Blouncher quits or crashes. After a power cut it does so at the next start.
 
 ## Settings
 
-<img src="docs/assets/settings.png" alt="The translation page of the settings: four languages, each with a shortcut, and a button to add one more." width="100%">
+<img src="docs/assets/settings.png" alt="The settings window: the language of the app, its shortcut, a prompt for an AI agent, and updates." width="100%">
 
+- **Or let an AI agent do it.** Everything is in one file, `~/.config/blouncher/config.toml`, with each setting explained in place. **Copy prompt** in the settings tells Claude Code, Codex or any other agent where it is. Saved changes work at once, and a mistake is refused with its line number. [More in the guide](docs/guide.md#the-settings-file).
 - Every shortcut can be changed, and one that is already taken is refused.
 - API keys go to the Keychain. Copy a key on its website, come back, and it is picked up, checked and erased from the clipboard history.
 - The permissions page shows what macOS will ask, step by step.
@@ -75,7 +83,7 @@ Apple hasn't notarized the app, so macOS blocks the first launch. Allow it in **
 
 [Blood](https://github.com/anomalyco/blood) is a new systems language: memory-safe, compiled to native code, without a garbage collector. Blouncher is a bet that it can already carry a real Mac app.
 
-**What is in Blood:** search and ranking, the clipboard history and its queries, the dictation state machine, settings, and every view, drawn by Blood's own [`ui`](https://github.com/anomalyco/blood/tree/HEAD/pkg/ui) package. **What is in C and Objective-C:** the calls to macOS, such as the menu bar, the microphone, global shortcuts and the Keychain. It is about 3,300 lines of each. There is no Electron and no web view.
+**What is in Blood:** search and ranking, the clipboard history and its queries, the dictation state machine, settings, and every view, drawn by Blood's own [`ui`](https://github.com/anomalyco/blood/tree/HEAD/pkg/ui) package. **What is in C and Objective-C:** the calls to macOS, such as the menu bar, the microphone, global shortcuts and the Keychain. It is about 4,800 lines of the first and 3,800 of the second. There is no Electron and no web view.
 
 Rules are plain functions, so they read like rules:
 
@@ -113,12 +121,15 @@ What we learned on the way, rough spots included, is in [the notes on Blood 0.0.
 
 | | Where it goes |
 |---|---|
-| Clipboard history, what you open, settings | Stay in `~/Library/Application Support/Blouncher`. The history is not encrypted. |
+| Clipboard and text history, what you open | Stay in `~/Library/Application Support/Blouncher`. The histories are not encrypted. |
+| Settings | Stay in `~/.config/blouncher/config.toml`. Keys are in the Keychain. |
 | Speech with TinyASR | Never leaves the Mac. |
 | Speech with Soniox | The sound goes to Soniox while you record. |
-| Translation | What you said, the name of the app and of its window, and the text before the cursor go to Claude. |
+| Translation | What you said, the name of the app and of its window, and the text before the cursor go to the model you chose, Claude or ChatGPT. |
+| Selected text | Only when you press the shortcut: the text, your request and the name of the app go to the model you chose. |
+| Looking for updates | A few times a day at most, the app asks GitHub for the number of the latest version. It sends nothing about you. You can turn it off. |
 
-There is no account, no analytics and no update check.
+There is no account and no analytics.
 
 ## Build it
 

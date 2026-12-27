@@ -13,7 +13,8 @@ trap 'rm -rf $root' EXIT
 pids=()
 for part in 1 2 3 4; do
   mkdir $root/$part
-  build/clip-check $root/$part $part 2>&1 | grep -v sandbox_extension_consume &
+  # Not a plain pipe: zsh forgets how the first command of one in the background ended.
+  build/clip-check $root/$part $part > >(grep -v sandbox_extension_consume) 2>&1 &
   pids+=$!
 done
 failed=0

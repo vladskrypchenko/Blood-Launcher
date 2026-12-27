@@ -1,0 +1,38 @@
+/// A newer version: whether there is one, and how far its installation is.
+namespace blouncher
+
+extern service Upd {
+    fn look() = "update_look";
+    fn state() -> u64 = "update_state";
+    fn percent() -> u64 = "update_percent";
+    fn version() -> u64 = "update_version";
+    fn why() -> u64 = "update_why";
+    fn start() -> u64 = "update_start";
+}
+
+// Matched in update.m.
+const UPDATE_NONE: u64 = 0
+const UPDATE_FOUND: u64 = 1
+const UPDATE_LOADING: u64 = 2
+const UPDATE_PLACING: u64 = 3
+const UPDATE_READY: u64 = 4
+const UPDATE_FAILED: u64 = 5
+
+struct News { state: u64 = UPDATE_NONE, percent: u64 = 0, version: str = "", why: str = "" }
+
+fn News.look() -> News needs { Upd, Clip } {
+    News { state: Upd.state(), percent: Upd.percent(), version: reply(Upd.version()), why: reply(Upd.why()) }
+}
+
+/// Whether pressing the button does something now.
+fn News.waits(n: News) -> bool { n.state == UPDATE_FOUND || n.state == UPDATE_FAILED }
+
+/// What the button says.
+fn News.label(n: News, l: Lang) -> str {
+    match n.state {
+        UPDATE_LOADING => "${n.percent}%"
+        UPDATE_PLACING | UPDATE_READY => l.say("Restarting…", "Перезапуск…", "Перезапуск…")
+        UPDATE_FAILED => l.say("Try again", "Ще раз", "Ещё раз")
+        _ => l.say("Update", "Оновити", "Обновить")
+    }
+}

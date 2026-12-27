@@ -18,11 +18,21 @@ enum PrefMsg {
     Days(u64)
     Chimes
     Quiets
+    Icon
+    Updates
+    Update
+    /// Shows the settings file in Finder.
+    ShowFile
+    /// Copies what an AI agent has to know to change it.
+    Brief
+    AtOnce
     Login
+    /// Shows a menu to choose from: languages or models.
+    Choose(Picking)
+    /// Signs in to ChatGPT.
+    SignIn
     /// Waits for a new hotkey for this slot, or no longer.
     Record(u64)
-    /// Shows the languages that can be added.
-    Add
     Remove(u64)
     /// Keeps the key that is on the clipboard.
     Keep(Service)
@@ -64,24 +74,27 @@ priv fn icon_button(mut v: ui.View<Msg>, key: str, symbol: str, msg: PrefMsg) {
 }
 
 /// The options side by side, the chosen one lit.
-priv fn segments(mut v: ui.View<Msg>, options: Vec<str>, chosen: u64, msgs: Vec<PrefMsg>) {
+priv fn segments(mut v: ui.View<Msg>, tag: str, options: Vec<str>, chosen: u64, msgs: Vec<PrefMsg>) {
     let tray = v.style(ui.Style { bg: .Some(rgb(0x1f1f22)), radius: 9.0, corners: .Squircle, pad: ui.Insets.all(2.0) })
     let plain = ui.Style { radius: 7.0, corners: .Squircle, pad: ui.Insets.xy(12.0, 0.0) }
     let off = v.style(ui.Style { hover_bg: .Some(rgb(0x2c2c30)), ..plain })
-    let on = v.style(ui.Style { bg: .Some(rgb(0x505056)), ..plain })
+    let on = v.style(plain)
     let dim = inked(mut v, 13.0, ui.FACE_REGULAR, INK_2)
-    let lit = inked(mut v, 13.0, ui.FACE_REGULAR, INK)
+    let bright = inked(mut v, 13.0, ui.FACE_REGULAR, INK)
     v.row("options", ui.Box { w: .Hug, h: .Fixed(30.0), align: .Center, style: tray }) { mut v =>
         for i in 0..options.len() {
-            v.row_ix(i, ui.Box { w: .Hug, h: .Fill, align: .Center, style: if i == chosen { on } else { off } }) { mut v => v.text("name", options[i], if i == chosen { lit } else { dim }) }
+            v.stack_ix(i, ui.Box { w: .Hug, h: .Fill }) { mut v =>
+                if i == chosen { lit(mut v, tag, white(0.067), 7.0, true) }
+                v.row("row", ui.Box { w: .Hug, h: .Fill, align: .Center, style: if i == chosen { on } else { off } }) { mut v => v.text("name", options[i], if i == chosen { bright } else { dim }) }
+            }
             v.on_click(.Pref(msgs[i]))
         }
     }
 }
 
 priv fn toggle(mut v: ui.View<Msg>, on: bool, msg: PrefMsg) {
-    let track = v.style(ui.Style { bg: .Some(rgb(if on { GREEN } else { 0x4a4a50 })), radius: 12.0, pad: ui.Insets.all(2.0) })
-    let knob = v.style(ui.Style { bg: .Some(rgb(0xffffff)), radius: 10.0 })
+    let track = v.style(ui.Style { bg: .Some(rgb(if on { GREEN } else { 0x4a4a50 })), radius: 12.0, pad: ui.Insets.all(2.0), transition: .Curve(ui.motion.SNAP.enter) })
+    let knob = v.style(ui.Style { bg: .Some(rgb(0xffffff)), radius: 10.0, transition: .Curve(ui.motion.POP.enter) })
     v.row("switch", ui.Box { w: .Fixed(42.0), h: .Fixed(24.0), align: .Center, justify: if on { .End } else { .Start }, style: track }) { mut v =>
         v.rect("knob", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), style: knob })
     }
@@ -152,6 +165,24 @@ priv fn card(mut v: ui.View<Msg>, key: str, head: str, body: |mut ui.View<Msg>| 
     }
 }
 
+/// What is chosen, and the menu to choose another.
+priv fn choice(mut v: ui.View<Msg>, name: str, what: Picking) {
+    let look = v.style(ui.Style { bg: .Some(rgb(0x3e3e43)), hover_bg: .Some(rgb(0x4a4a50)), radius: 8.0, corners: .Squircle, pad: ui.Insets { left: 12.0, right: 8.0 } })
+    let ink = inked(mut v, 13.0, ui.FACE_REGULAR, INK)
+    v.row("choice", ui.Box { w: .Hug, h: .Fixed(28.0), gap: 6.0, align: .Center, style: look }) { mut v =>
+        v.text("name", name, ink)
+        v.system_symbol("arrow", "chevron.up.chevron.down", 14.0, 9.0, 0u8, .Color { color: rgb(INK_2) })
+    }
+    v.on_click(.Pref(.Choose(what)))
+}
+
+/// A row to choose the model for something. It says when that model can't be reached.
+priv fn draw_model(mut v: ui.View<Msg>, p: Prefs, s: Settings, title: str, hint: str, what: Picking) {
+    let m = if what == .Writer { s.writer } else { s.model }
+    let lost = !p.known.reaches(s.way(m))
+    setting(mut v, "model", title, if lost { s.ui.say("It can't be reached yet. See AI Accounts", "Поки недоступна. Див. «Акаунти ШІ»", "Пока недоступна. См. «Аккаунты ИИ»") } else { hint.clone() }, lost) { mut v => choice(mut v, m.name(), what) }
+}
+
 priv fn on_off(b: bool) -> u64 { if b { 1 } else { 0 } }
 
 /// The three languages of the app and of speech.
@@ -177,15 +208,35 @@ priv fn draw_key(mut v: ui.View<Msg>, p: Prefs, x: Service, l: Lang) {
     }
 }
 
-priv fn draw_general(mut v: ui.View<Msg>, p: Prefs, s: Settings) {
+priv fn draw_general(mut v: ui.View<Msg>, p: Prefs, s: Settings, f: FileView, n: News) {
     let l = s.ui
     card(mut v, "app", "") { mut v =>
-        setting(mut v, "ui", l.say("Language", "Мова", "Язык"), "", false) { mut v => segments(mut v, own_names(), l.code(), [.Ui(.En), .Ui(.Uk), .Ui(.Ru)]) }
+        setting(mut v, "ui", l.say("Language", "Мова", "Язык"), "", false) { mut v => segments(mut v, "ui", own_names(), l.code(), [.Ui(.En), .Ui(.Uk), .Ui(.Ru)]) }
         split_line(mut v, "a")
         hotkey(mut v, "open", s.slot_title(0), l.say("Apps and commands", "Програми та команди", "Программы и команды"), p, 0, l)
         split_line(mut v, "b")
+        setting(mut v, "icon", l.say("Show in the menu bar", "Показувати в рядку меню", "Показывать в строке меню"), l.say("The drop beside the search field opens the same menu", "Крапля біля поля пошуку відкриває те саме меню", "Капля у поля поиска открывает то же меню"), false) { mut v => toggle(mut v, s.icon, .Icon) }
+        split_line(mut v, "c")
         let waits = p.known.login == MAY_WAITS
         setting(mut v, "login", l.say("Start at login", "Запускати під час входу", "Запускать при входе"), if waits { l.say("macOS waits for your permission in Login Items", "macOS чекає дозволу у розділі «Автозапуск»", "macOS ждёт разрешения в «Объектах входа»") } else { "" }, waits) { mut v => toggle(mut v, p.known.login == MAY, .Login) }
+    }
+    card(mut v, "file", "") { mut v =>
+        let copied = p.note_at == NOTE_FILE && p.note.len() > 0
+        let where = if std.text.starts_with(f.path, "${f.home}/") { "~${f.path[f.home.len()..]}" } else { f.path.clone() }
+        let hint = if copied { p.note.clone() } else if f.trouble.len() > 0 { f.trouble.clone() } else { where }
+        setting(mut v, "file", l.say("Set up with AI", "Налаштувати через ШІ", "Настроить через ИИ"), hint, f.trouble.len() > 0 && !copied) { mut v =>
+            button(mut v, "show", l.say("Show file", "Показати файл", "Показать файл"), false, .ShowFile)
+            button(mut v, "brief", l.say("Copy prompt", "Скопіювати запит", "Скопировать запрос"), true, .Brief)
+        }
+    }
+    card(mut v, "updates", "") { mut v =>
+        let version = p.version.clone()
+        let next = n.version.clone()
+        let hint = if n.state == UPDATE_FAILED { n.why.clone() } else if n.state != UPDATE_NONE { l.say("$next is out, this is $version", "Вийшла $next, зараз $version", "Вышла $next, сейчас $version") } else { l.say("This is $version. Only GitHub is asked", "Зараз $version. Запит іде лише до GitHub", "Сейчас $version. Запрос идёт только в GitHub") }
+        setting(mut v, "updates", l.say("Check for updates", "Перевіряти оновлення", "Проверять обновления"), hint, n.state == UPDATE_FAILED) { mut v =>
+            if n.waits() { button(mut v, "update", n.label(l), true, .Update) }
+            toggle(mut v, s.updates, .Updates)
+        }
     }
 }
 
@@ -195,14 +246,15 @@ priv fn draw_dictation(mut v: ui.View<Msg>, p: Prefs, s: Settings) {
         hotkey(mut v, "key2", s.slot_title(SLOT_VOICE), l.say("Press, speak, press again. Or hold while you speak", "Натисни, говори, натисни ще раз. Або тримай, поки говориш", "Нажми, говори, нажми ещё раз. Или держи, пока говоришь"), p, SLOT_VOICE, l)
         split_line(mut v, "a")
         setting(mut v, "lang", l.say("I speak", "Я говорю", "Я говорю"), if s.cloud { l.say("Soniox knows all three and expects this one most", "Soniox знає всі три, цю чекає найчастіше", "Soniox знает все три, этот ждёт чаще") } else { "" }, false) { mut v =>
-            segments(mut v, own_names(), s.speech, [.Speech(0), .Speech(1), .Speech(2)])
+            segments(mut v, "speech", own_names(), s.speech, [.Speech(0), .Speech(1), .Speech(2)])
         }
         split_line(mut v, "b")
         setting(mut v, "engine", l.say("Speech recognition", "Розпізнавання мовлення", "Распознавание речи"), if s.cloud { l.say("Sound goes to Soniox while you record", "Під час запису звук іде в Soniox", "Пока идёт запись, звук уходит в Soniox") } else { l.say("Sound never leaves this Mac", "Звук не залишає цей Mac", "Звук не покидает этот Mac") }, false) { mut v =>
-            segments(mut v, [l.say("On this Mac", "На цьому Mac", "На этом Mac"), "Soniox"], on_off(s.cloud), [.Cloud(false), .Cloud(true)])
+            segments(mut v, "engine", [l.say("On this Mac", "На цьому Mac", "На этом Mac"), "Soniox"], on_off(s.cloud), [.Cloud(false), .Cloud(true)])
         }
         if s.cloud { split_line(mut v, "c"); draw_key(mut v, p, .Soniox, l) }
     }
+    draw_translation(mut v, p, s)
     card(mut v, "sound", "") { mut v =>
         setting(mut v, "chimes", l.say("Sound when recording starts and ends", "Звук початку й кінця запису", "Звук начала и конца записи"), "", false) { mut v => toggle(mut v, s.chimes, .Chimes) }
         split_line(mut v, "a")
@@ -212,7 +264,7 @@ priv fn draw_dictation(mut v: ui.View<Msg>, p: Prefs, s: Settings) {
 
 priv fn draw_translation(mut v: ui.View<Msg>, p: Prefs, s: Settings) {
     let l = s.ui
-    card(mut v, "targets", l.say("Speak as you like: a finished text comes out in the language of the shortcut", "Говори, як зручно: вставиться готовий текст мовою сполучення", "Говори как удобно: вставится готовый текст на языке сочетания")) { mut v =>
+    card(mut v, "targets", l.say("Translation: speak as you like, get a finished text in that language", "Переклад: говори, як зручно, вставиться готовий текст тією мовою", "Перевод: говори как удобно, вставится готовый текст на том языке")) { mut v =>
         for i in 0..s.count {
             // The key is the language, so a removed row takes nothing from the next one.
             hotkey(mut v, "to.${TONGUES[s.targets[i].tongue].code}", TONGUES[s.targets[i].tongue].name, "", p, SLOT_TARGETS + i, l)
@@ -225,18 +277,61 @@ priv fn draw_translation(mut v: ui.View<Msg>, p: Prefs, s: Settings) {
                 v.system_symbol("plus", "plus", 18.0, 13.0, 0u8, .Color { color: rgb(INK) })
                 v.text("text", l.say("Add language", "Додати мову", "Добавить язык"), ink)
             }
-            v.on_click(.Pref(.Add))
+            v.on_click(.Pref(.Choose(.Target)))
+            split_line(mut v, "b")
         }
+        draw_model(mut v, p, s, l.say("Translation model", "Модель для перекладу", "Модель для перевода"), l.say("For speech and for selected text", "Для мовлення й виділеного тексту", "Для речи и выделенного текста"), .Model)
     }
-    card(mut v, "payer", "") { mut v =>
+}
+
+priv fn draw_texts(mut v: ui.View<Msg>, p: Prefs, s: Settings) {
+    let l = s.ui
+    card(mut v, "keys", l.say("Select text in any app and press the shortcut", "Виділи текст у будь-якій програмі й натисни сполучення", "Выдели текст в любом приложении и нажми сочетание")) { mut v =>
+        hotkey(mut v, "text", s.slot_title(SLOT_TEXT), l.say("Translate it, or say in a few words what to do with it", "Переклади або напиши кількома словами, що з ним зробити", "Переведи или напиши в двух словах, что с ним сделать"), p, SLOT_TEXT, l)
+        split_line(mut v, "a")
+        hotkey(mut v, "texts", s.slot_title(SLOT_TEXTS), if s.days == 0 { l.say("Kept for good, like the clipboard history", "Зберігається завжди, як історія буфера", "Хранится всегда, как история буфера") } else { l.say("Kept as long as the clipboard history", "Зберігається стільки ж, скільки історія буфера", "Хранится столько же, сколько история буфера") }, p, SLOT_TEXTS, l)
+    }
+    card(mut v, "at once", "") { mut v =>
+        setting(mut v, "once", l.say("Translate at once", "Перекладати одразу", "Переводить сразу"), l.say("Without waiting for a request", "Не чекаючи запиту", "Не дожидаясь запроса"), false) { mut v => toggle(mut v, s.at_once, .AtOnce) }
+        split_line(mut v, "a")
+        setting(mut v, "into", l.say("Translate into", "Перекладати на", "Переводить на"), l.say("Text already in it goes into the next language of Dictation", "Текст цією мовою піде на наступну мову з «Диктування»", "Текст на нём пойдёт на следующий язык из «Диктовки»"), false) { mut v => choice(mut v, TONGUES[s.into].name, .Into) }
+    }
+    card(mut v, "models", "") { mut v =>
+        draw_model(mut v, p, s, l.say("Model for requests", "Модель для запитів", "Модель для запросов"), l.say("Translations use the one from Dictation", "Для перекладу діє модель із «Диктування»", "Для перевода действует модель из «Диктовки»"), .Writer)
+    }
+}
+
+priv fn draw_accounts(mut v: ui.View<Msg>, p: Prefs, s: Settings) {
+    let l = s.ui
+    card(mut v, "claude", "Claude") { mut v =>
         let lost = !s.by_key && p.known.tool == 0
-        setting(mut v, "who", l.say("Translate with Claude", "Перекладає Claude", "Переводит Claude"), if s.by_key { l.say("A translation costs a small part of a cent", "Переклад коштує малу частку цента", "Перевод стоит малую долю цента") }
+        setting(mut v, "who", l.say("Pay with", "Оплата", "Оплата"), if s.by_key { l.say("A translation costs a small part of a cent", "Переклад коштує малу частку цента", "Перевод стоит малую долю цента") }
             else if lost { l.say("Claude Code was not found. Install it and sign in, or use a key", "Не знайшов Claude Code. Встанови його й увійди або обери ключ", "Не нашёл Claude Code. Установи его и войди, или выбери ключ") }
             else { l.say("Through Claude Code, nothing extra to pay", "Через Claude Code, окремо платити не треба", "Через Claude Code, отдельно платить не нужно") }, lost) { mut v =>
-            segments(mut v, [l.say("Subscription", "Підписка", "Подписка"), l.say("API key", "Ключ API", "Ключ API")], on_off(s.by_key), [.ByKey(false), .ByKey(true)])
+            segments(mut v, "way", [l.say("Subscription", "Підписка", "Подписка"), l.say("API key", "Ключ API", "Ключ API")], on_off(s.by_key), [.ByKey(false), .ByKey(true)])
         }
         if s.by_key { split_line(mut v, "a"); draw_key(mut v, p, .Claude, l) }
     }
+    card(mut v, "chatgpt", "ChatGPT") { mut v =>
+        let state = p.known.codex
+        let hint = if state == CODEX_NONE { l.say("Works through Codex, which was not found. It comes with the ChatGPT app", "Працює через Codex, але його не знайдено. Він є у програмі ChatGPT", "Работает через Codex, но его не нашлось. Он есть в приложении ChatGPT") }
+            else if state == CODEX_LOOKING { l.say("Looking…", "Дивлюся…", "Смотрю…") }
+            else if state == CODEX_OUT { l.say("Codex is here, but not signed in to ChatGPT", "Codex є, але вхід у ChatGPT не виконано", "Codex есть, но вход в ChatGPT не выполнен") }
+            else { l.say("Through Codex, nothing extra to pay", "Через Codex, окремо платити не треба", "Через Codex, отдельно платить не нужно") }
+        setting(mut v, "state", l.say("Subscription", "Підписка", "Подписка"), hint, false) { mut v =>
+            if state == CODEX_NONE { button(mut v, "get", l.say("Get ChatGPT", "Отримати ChatGPT", "Получить ChatGPT"), true, .SignIn) }
+            else if state == CODEX_OUT { button(mut v, "in", l.say("Sign in…", "Увійти…", "Войти…"), true, .SignIn) }
+            else if state == CODEX_GOOD {
+                let ink = inked(mut v, 13.0, ui.FACE_REGULAR, INK_2)
+                v.row("good", ui.Box { w: .Hug, h: .Fixed(28.0), gap: 6.0, align: .Center }) { mut v =>
+                    v.system_symbol("good", "checkmark.circle.fill", 18.0, 14.0, 0u8, .Color { color: rgb(GREEN) })
+                    v.text("text", if p.plan.len() > 0 { "${std.text.upper(p.plan[..1])}${p.plan[1..]}" } else { l.say("Signed in", "Вхід виконано", "Вход выполнен") }, ink)
+                }
+            }
+        }
+    }
+    let dim = inked(mut v, 12.0, ui.FACE_REGULAR, INK_2)
+    v.row("where", ui.Box { pad: ui.Insets.xy(16.0, 0.0) }) { mut v => v.text_box("text", l.say("Which model does what is chosen under Dictation and Selected Text.", "Яка модель що робить, вибирається в «Диктуванні» та «Виділеному тексті».", "Какая модель что делает, выбирается в «Диктовке» и «Выделенном тексте»."), .Fill, .Hug, dim) }
 }
 
 priv fn draw_clipboard(mut v: ui.View<Msg>, p: Prefs, s: Settings) {
@@ -248,7 +343,7 @@ priv fn draw_clipboard(mut v: ui.View<Msg>, p: Prefs, s: Settings) {
         split_line(mut v, "a")
         let old = p.old > 0
         setting(mut v, "days", l.say("Keep for", "Зберігати", "Хранить"), if old { l.say("Older entries go when you close this window: ${p.old}", "Коли закриєш вікно, зникнуть старі записи: ${p.old}", "Когда закроешь окно, удалятся старые записи: ${p.old}") } else { l.say("Pinned entries stay for good", "Закріплені зберігаються завжди", "Закреплённые хранятся всегда") }, old) { mut v =>
-            segments(mut v, [l.say("Week", "Тиждень", "Неделю"), l.say("Month", "Місяць", "Месяц"), l.say("3 months", "3 місяці", "3 месяца"), l.say("Always", "Завжди", "Всегда")], chosen, [.Days(DAYS[0]), .Days(DAYS[1]), .Days(DAYS[2]), .Days(DAYS[3])])
+            segments(mut v, "days", [l.say("Week", "Тиждень", "Неделю"), l.say("Month", "Місяць", "Месяц"), l.say("3 months", "3 місяці", "3 месяца"), l.say("Always", "Завжди", "Всегда")], chosen, [.Days(DAYS[0]), .Days(DAYS[1]), .Days(DAYS[2]), .Days(DAYS[3])])
         }
     }
 }
@@ -291,8 +386,8 @@ priv fn draw_access(mut v: ui.View<Msg>, p: Prefs, s: Settings) {
     let k = p.known
     card(mut v, "all", "") { mut v =>
         let about = if k.access == MAY_SOME { l.say("In other apps the text is copied, and you press ⌘V yourself", "В інших програмах текст копіюється, а ⌘V натискаєш сам", "В других программах текст копируется, а ⌘V нажимаешь сам") }
-            else { l.say("Blouncher presses ⌘V for you. For dictation it also reads the text before the cursor and the window's title. Without this it only copies, and you press ⌘V yourself", "Blouncher натискає ⌘V за тебе. Для диктування ще читає текст перед курсором і заголовок вікна. Без цього він лише копіює, а ⌘V натискаєш сам", "Blouncher нажимает ⌘V за тебя. Для диктовки ещё читает текст перед курсором и заголовок окна. Без этого он только копирует, а ⌘V нажимаешь сам") }
-        let title = l.say("Paste text into other apps", "Вставляти текст в інші програми", "Вставлять текст в другие программы")
+            else { l.say("Blouncher presses ⌘V for you and takes the selected text when you ask. For dictation it reads the text before the cursor and the window's title. Without this it only copies, and you press ⌘V yourself", "Blouncher натискає ⌘V за тебе й бере виділений текст, коли просиш. Для диктування читає текст перед курсором і заголовок вікна. Без цього він лише копіює, а ⌘V натискаєш сам", "Blouncher нажимает ⌘V за тебя и берёт выделенный текст, когда просишь. Для диктовки читает текст перед курсором и заголовок окна. Без этого он только копирует, а ⌘V нажимаешь сам") }
+        let title = l.say("Work with text in other apps", "Працювати з текстом в інших програмах", "Работать с текстом в других программах")
         if k.access == MAY || k.access == MAY_SOME {
             setting(mut v, "access", title, about, false) { mut v => draw_permission(mut v, k.access, FACT_ACCESS, l) }
         } else {
@@ -326,13 +421,14 @@ priv fn draw_access(mut v: ui.View<Msg>, p: Prefs, s: Settings) {
     }
 }
 
-fn draw_prefs(p: Prefs, s: Settings, mut v: ui.View<Msg>) {
+fn draw_prefs(p: Prefs, s: Settings, f: FileView, n: News, mut v: ui.View<Msg>) {
     let l = s.ui
     let ground = v.style(ui.Style { bg: .Some(rgb(0x212124)) })
     let side = v.style(ui.Style { bg: .Some(rgb(0x19191b)) })
     let plain = ui.Style { radius: 8.0, corners: .Squircle, pad: ui.Insets { left: 8.0, right: 10.0 } }
     let row = v.style(ui.Style { hover_bg: .Some(rgb(0x252528)), ..plain })
-    let active = v.style(ui.Style { bg: .Some(rgb(0x3a3a3e)), ..plain })
+    let active = v.style(plain)
+    let turn = v.style(ui.Style { fade_enter: true, enter_dy: 6.0, transition: .Curve(ui.motion.SWIFT.enter) })
     let label = inked(mut v, 14.0, ui.FACE_REGULAR, INK)
     let dim = inked(mut v, 12.0, ui.FACE_REGULAR, INK_3)
     let title = inked(mut v, 20.0, ui.FACE_SEMIBOLD, INK)
@@ -341,27 +437,39 @@ fn draw_prefs(p: Prefs, s: Settings, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Pref(.Close))
     v.key(.Down, ui.Mods {}, .Pref(.Step(1)))
     v.key(.Up, ui.Mods {}, .Pref(.Step(-1)))
+    let inset = ui.Insets { left: 10.0, top: 52.0, right: 10.0, bottom: 14.0 }
+    let chosen = v.style(ui.Style { bg: .Some(rgb(0x3a3a3e)), radius: 8.0, corners: .Squircle, transition: .Curve(ui.motion.LEAD.enter) })
     v.row("prefs", ui.Box { w: .Fill, h: .Fill, style: ground }) { mut v =>
-        v.col("side", ui.Box { w: .Fixed(SIDE_W), h: .Fill, gap: 2.0, pad: ui.Insets { left: 10.0, top: 52.0, right: 10.0, bottom: 14.0 }, style: side }) { mut v =>
-            for i in 0..PAGES.len() {
-                let page = PAGES[i]
-                v.row_ix(i, ui.Box { h: .Fixed(34.0), gap: 8.0, align: .Center, style: if page == p.page { active } else { row } }) { mut v =>
-                    v.system_symbol("icon", page.symbol(), 22.0, 13.0, 0u8, .Color { color: rgb(if page == p.page { INK } else { INK_2 }) })
-                    v.text_box("name", page.title(l), .Fill, .Fixed(20.0), label)
-                    if p.known.wants(page, s) { v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: dot }) }
-                }
-                v.on_click(.Pref(.Open(page)))
+        v.stack("side", ui.Box { w: .Fixed(SIDE_W), h: .Fill, style: side }) { mut v =>
+            // Under the names, or it would hide those it passes.
+            v.col("under", ui.Box { h: .Fill, pad: inset }) { mut v =>
+                for i in 0..PAGES.len() { if PAGES[i] == p.page { v.spacer("above", .Fill, .Fixed(i.to_f32() * 36.0)) } }
+                v.rect("lit", ui.Box { h: .Fixed(34.0), style: chosen })
             }
-            v.spacer("space", .Fixed(1.0), .Fill)
-            v.row("version", ui.Box { pad: ui.Insets { left: 8.0 } }) { mut v => v.text("text", "Blouncher ${p.version}", dim) }
+            v.col("pages", ui.Box { h: .Fill, gap: 2.0, pad: inset }) { mut v =>
+                for i in 0..PAGES.len() {
+                    let page = PAGES[i]
+                    v.stack_ix(i, ui.Box { h: .Fixed(34.0) }) { mut v =>
+                        v.row("row", ui.Box { h: .Fill, gap: 8.0, align: .Center, style: if page == p.page { active } else { row } }) { mut v =>
+                            v.system_symbol("icon", page.symbol(), 22.0, 13.0, 0u8, .Color { color: rgb(if page == p.page { INK } else { INK_2 }) })
+                            v.text_box("name", page.title(l), .Fill, .Fixed(20.0), label)
+                            if p.known.wants(page, s) { v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: dot }) }
+                        }
+                    }
+                    v.on_click(.Pref(.Open(page)))
+                }
+                v.spacer("space", .Fixed(1.0), .Fill)
+                v.row("version", ui.Box { pad: ui.Insets { left: 8.0 } }) { mut v => v.text("text", "Blouncher ${p.version}", dim) }
+            }
         }
         v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.row("title", ui.Box { h: .Fixed(52.0), align: .Center, pad: ui.Insets { left: 24.0 } }) { mut v => v.text("text", p.page.title(l), title) }
-            v.scroll("body.${p.page.id()}", ui.Box { w: .Fill, h: .Fill, gap: 18.0, pad: ui.Insets { left: 24.0, top: 4.0, right: 24.0, bottom: 24.0 } }) { mut v =>
+            v.scroll("body.${p.page.id()}", ui.Box { w: .Fill, h: .Fill, style: turn, gap: 18.0, pad: ui.Insets { left: 24.0, top: 4.0, right: 24.0, bottom: 24.0 } }) { mut v =>
                 match p.page {
-                    .General => draw_general(mut v, p, s)
+                    .General => draw_general(mut v, p, s, f, n)
                     .Dictation => draw_dictation(mut v, p, s)
-                    .Translation => draw_translation(mut v, p, s)
+                    .Texts => draw_texts(mut v, p, s)
+                    .Accounts => draw_accounts(mut v, p, s)
                     .Clipboard => draw_clipboard(mut v, p, s)
                     .Access => draw_access(mut v, p, s)
                 }

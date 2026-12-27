@@ -56,16 +56,19 @@ priv fn change(db: u64, sql: str, n: i64) needs { Db } {
     Db.end(q)
 }
 
-/// Opens the history at `path`. When that fails it lasts only until the app quits.
-pub fn History.open(path: str) -> History needs { Db } {
+/// Opens a database with `schema`, in memory when the file can't be used.
+priv fn open_base(path: str, schema: str) -> u64 needs { Db } {
     let db = Db.open(raw(path).view_of())
-    if db == 0 || Db.run(db, raw(SCHEMA).view_of()) != 1 {
+    if db == 0 || Db.run(db, raw(schema).view_of()) != 1 {
         if db != 0 { Db.close(db) }
         db = Db.open(raw(":memory:").view_of())
-        let _ = Db.run(db, raw(SCHEMA).view_of())
+        let _ = Db.run(db, raw(schema).view_of())
     }
-    History { db }
+    db
 }
+
+/// Opens the history at `path`. When that fails it lasts only until the app quits.
+pub fn History.open(path: str) -> History needs { Db } { History { db: open_base(path, SCHEMA) } }
 
 pub fn History.close(h: History) needs { Db } { Db.close(h.db) }
 
@@ -203,11 +206,11 @@ pub fn History.older(h: History, time: i64) -> i64 needs { Db } {
 @derive(Copy)
 pub struct Days { today: i64, yesterday: i64, week: i64, month: i64 }
 
-pub fn Days.section(d: Days, e: Entry, l: Lang) -> str {
-    if e.pinned { l.say("Pinned", "Закріплені", "Закреплённые") }
-    else if e.at >= d.today { l.say("Today", "Сьогодні", "Сегодня") }
-    else if e.at >= d.yesterday { l.say("Yesterday", "Учора", "Вчера") }
-    else if e.at >= d.week { l.say("This week", "Цього тижня", "На этой неделе") }
-    else if e.at >= d.month { l.say("This month", "Цього місяця", "В этом месяце") }
+pub fn Days.section(d: Days, at: i64, pinned: bool, l: Lang) -> str {
+    if pinned { l.say("Pinned", "Закріплені", "Закреплённые") }
+    else if at >= d.today { l.say("Today", "Сьогодні", "Сегодня") }
+    else if at >= d.yesterday { l.say("Yesterday", "Учора", "Вчера") }
+    else if at >= d.week { l.say("This week", "Цього тижня", "На этой неделе") }
+    else if at >= d.month { l.say("This month", "Цього місяця", "В этом месяце") }
     else { l.say("Earlier", "Раніше", "Раньше") }
 }

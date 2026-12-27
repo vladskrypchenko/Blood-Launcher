@@ -14,10 +14,12 @@
 
 // Codes, matched in main.blood. MENU_AWAKE + minutes keeps the Mac awake, 0 minutes until turned off.
 // MENU_LID + minutes does so with the lid closed too.
-enum { MENU_OPEN = 1, MENU_SLEEP = 2, MENU_QUIT = 3, MENU_SETTINGS = 4, MENU_CLIPS = 5, MENU_SETUP = 6, MENU_DICTATE = 20, MENU_AWAKE = 1000, MENU_LID = 100000 };
+enum { MENU_OPEN = 1, MENU_SLEEP = 2, MENU_QUIT = 3, MENU_SETTINGS = 4, MENU_CLIPS = 5, MENU_SETUP = 6, MENU_TEXT = 7, MENU_TEXTS = 8, MENU_DICTATE = 20, MENU_AWAKE = 1000, MENU_LID = 100000 };
 
 static int g_pipe[2] = { -1, -1 };
 static NSStatusItem *g_item;
+/// The menu of the item, which the panel shows too.
+static NSMenu *g_menu;
 static id g_target;
 static bool g_awake;
 static int64_t g_until;
@@ -65,20 +67,25 @@ static NSString *awake_title(void) {
     item.target = self;
     item.tag = code;
 }
+/// The same, with the hotkey of `slot` beside it, or with a word that another app holds it.
+- (void)add:(NSString *)title code:(NSInteger)code to:(NSMenu *)menu slot:(uint64_t)slot taken:(uint64_t)taken {
+    bool busy = taken >> slot & 1;
+    [self add:busy ? [title stringByAppendingString:say(@" (shortcut is taken)", @" (сполучення зайняте)", @" (сочетание занято)")] : title code:code to:menu];
+    if (!busy) keys_show(menu.itemArray.lastObject, slot);
+}
 - (void)menuNeedsUpdate:(NSMenu *)menu {
     [menu removeAllItems];
-    [self add:say(@"Open", @"Відкрити", @"Открыть") code:MENU_OPEN to:menu];
-    keys_show(menu.itemArray.lastObject, 0);
-    [self add:say(@"Clipboard History", @"Історія буфера", @"История буфера") code:MENU_CLIPS to:menu];
-    keys_show(menu.itemArray.lastObject, 1);
-    [menu addItem:NSMenuItem.separatorItem];
     uint64_t taken = keys_hold();
-    NSString *title = say(@"Dictate", @"Диктування", @"Диктовка");
-    for (uint64_t slot = 2; title; title = keys_target(++slot)) {
-        bool busy = taken >> slot & 1;
-        [self add:busy ? [title stringByAppendingString:say(@" (shortcut is taken)", @" (сполучення зайняте)", @" (сочетание занято)")] : title code:MENU_DICTATE + (NSInteger)slot - 2 to:menu];
-        if (!busy) keys_show(menu.itemArray.lastObject, slot);
-    }
+    [self add:say(@"Open", @"Відкрити", @"Открыть") code:MENU_OPEN to:menu slot:0 taken:taken];
+    [self add:say(@"Clipboard History", @"Історія буфера", @"История буфера") code:MENU_CLIPS to:menu slot:1 taken:taken];
+    [menu addItem:NSMenuItem.separatorItem];
+    NSMenu *voice = [NSMenu new];
+    [self add:say(@"Dictate", @"Диктувати", @"Диктовать") code:MENU_DICTATE to:voice slot:2 taken:taken];
+    if (keys_target(5)) [voice addItem:NSMenuItem.separatorItem];
+    for (uint64_t slot = 5; keys_target(slot); slot++) [self add:keys_target(slot) code:MENU_DICTATE + (NSInteger)slot - 4 to:voice slot:slot taken:taken];
+    [menu addItemWithTitle:say(@"Dictation", @"Диктування", @"Диктовка") action:nil keyEquivalent:@""].submenu = voice;
+    [self add:say(@"Selected Text", @"Виділений текст", @"Выделенный текст") code:MENU_TEXT to:menu slot:3 taken:taken];
+    [self add:say(@"Text History", @"Історія текстів", @"История текстов") code:MENU_TEXTS to:menu slot:4 taken:taken];
     [menu addItem:NSMenuItem.separatorItem];
     [menu addItemWithTitle:awake_title() action:nil keyEquivalent:@""];
     if (g_lid == LID_HELD) [menu addItemWithTitle:say(@"You can close the lid", @"Кришку можна закрити", @"Крышку можно закрыть") action:nil keyEquivalent:@""];
@@ -110,8 +117,15 @@ static NSApplicationTerminateReply quit_now(id self, SEL _cmd, NSApplication *ap
     return NSTerminateNow;
 }
 
+/// What the icon tells: 0 nothing, 1 the Mac is kept awake, 2 with the lid closed too. CODE_LOOK comes when it changes.
+static uint64_t g_look;
+uint64_t mac_look(void) { return g_look; }
+
 static void draw_status(void) {
-    NSString *symbol = g_lid == LID_HELD ? @"laptopcomputer" : g_awake ? @"cup.and.saucer.fill" : @"drop.fill";
+    uint64_t look = g_lid == LID_HELD ? 2 : g_awake ? 1 : 0;
+    if (look != g_look) { g_look = look; choose_code(CODE_LOOK); }
+    // The same three are in the panel, matched in main.blood.
+    NSString *symbol = @[@"drop.fill", @"cup.and.saucer.fill", @"laptopcomputer"][look];
     NSImage *image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:@"Blouncher"];
     image.template = YES;
     g_item.button.image = image;
@@ -147,6 +161,53 @@ static CALayer *metal_layer(CALayer *layer) {
     return nil;
 }
 
+/// Whether macOS is asked to move less.
+uint64_t mac_calm(void) { return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion; }
+
+/// Goes through the animator even when at once, as that is what stops a fade still running.
+static void fade(CGFloat to, NSTimeInterval seconds) {
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *how) { how.duration = seconds; g_panel.animator.alphaValue = to; }];
+}
+
+/// The panel grows into place as it fades in. It has the keyboard from the start, so nothing typed waits for this.
+static void arrive(void) {
+    fade(1, 0.12);
+    if (mac_calm()) return;
+    CALayer *layer = g_panel.contentView.layer;
+    CGSize size = layer.bounds.size;
+    CGPoint middle = CGPointMake(size.width * (0.5 - layer.anchorPoint.x), size.height * (0.5 - layer.anchorPoint.y));
+    CATransform3D small = CATransform3DMakeTranslation(middle.x, middle.y, 0);
+    small = CATransform3DScale(small, 0.965, 0.965, 1);
+    small = CATransform3DTranslate(small, -middle.x, -middle.y, 0);
+    CASpringAnimation *grow = [[CASpringAnimation alloc] initWithPerceptualDuration:0.24 bounce:0.18];
+    grow.keyPath = @"transform";
+    grow.fromValue = [NSValue valueWithCATransform3D:small];
+    grow.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+    grow.duration = grow.settlingDuration;
+    [layer addAnimation:grow forKey:@"arrive"];
+}
+
+// How letters look. The ui package draws them without the smoothing of macOS, so they come out thin and jagged,
+// most of all on a display that isn't Retina. It has no setting for it, but this name is looked up here before CoreGraphics.
+void CGContextSetAllowsFontSmoothing(CGContextRef context, bool allows) {
+    (void)allows;
+    CGContextSetShouldSmoothFonts(context, true);
+}
+
+static CGFloat (*g_scale)(NSWindow *, SEL);
+
+/// The two windows of the ui package are drawn at Retina size everywhere; macOS brings them down to the display's own.
+static CGFloat fine_scale(NSWindow *self, SEL _cmd) {
+    CGFloat scale = g_scale(self, _cmd);
+    bool ours = [self isMemberOfClass:NSWindow.class] || [self isMemberOfClass:objc_getClass("UiPanel")];
+    return ours ? MAX(scale, 2) : scale;
+}
+
+// Before main, as the ui package asks a window for its scale while making it.
+__attribute__((constructor)) static void draw_fine(void) {
+    g_scale = (CGFloat (*)(NSWindow *, SEL))method_setImplementation(class_getInstanceMethod(NSWindow.class, @selector(backingScaleFactor)), (IMP)fine_scale);
+}
+
 static void prepare_panel(NSPanel *panel) {
     g_panel = panel;
     // The ui package keeps AppKit's 250 ms fade when a panel hides, and has no setting for it.
@@ -157,15 +218,16 @@ static void prepare_panel(NSPanel *panel) {
     if (layer) object_setClass(layer, PanelLayer.class);
     // The glass turns grey as soon as another window has the keyboard, a moment before Blood hides the panel.
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
-    [center addObserverForName:NSWindowDidResignKeyNotification object:panel queue:nil usingBlock:^(NSNotification *n) { (void)n; g_panel.alphaValue = 0; }];
-    [center addObserverForName:NSWindowDidBecomeKeyNotification object:panel queue:nil usingBlock:^(NSNotification *n) { (void)n; g_panel.alphaValue = g_shown; }];
+    [center addObserverForName:NSWindowDidResignKeyNotification object:panel queue:nil usingBlock:^(NSNotification *n) { (void)n; fade(0, 0); }];
+    [center addObserverForName:NSWindowDidBecomeKeyNotification object:panel queue:nil usingBlock:^(NSNotification *n) { (void)n; if (g_shown && g_panel.alphaValue == 0) fade(1, 0); }];
     panel.alphaValue = 0;
 }
 
 /// Lets the panel be seen or not, apart from being on screen. A panel just opened still has its last picture.
 void mac_set_shown(uint64_t shown) {
     g_shown = shown;
-    g_panel.alphaValue = shown;
+    if (shown) arrive();
+    else fade(0, 0);
 }
 
 /// Adds the menu bar item. Returns the descriptor that becomes readable on a menu choice, or -1.
@@ -182,9 +244,9 @@ int32_t mac_start(void) {
         keys_start();
         g_target = [MenuTarget new];
         g_item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
-        NSMenu *menu = [NSMenu new];
-        menu.delegate = g_target;
-        g_item.menu = menu;
+        g_menu = [NSMenu new];
+        g_menu.delegate = g_target;
+        g_item.menu = g_menu;
         draw_status();
         for (NSWindow *window in NSApp.windows) {
             if ([window isKindOfClass:NSPanel.class]) prepare_panel((NSPanel *)window);
@@ -192,6 +254,67 @@ int32_t mac_start(void) {
         // Opening the app while it runs shows the panel.
         [NSAppleEventManager.sharedAppleEventManager setEventHandler:g_target andSelector:@selector(reopen:reply:) forEventClass:kCoreEventClass andEventID:kAEReopenApplication];
         return g_pipe[0];
+    }
+}
+
+/// Shows or hides the item in the menu bar.
+void mac_set_icon(uint64_t shown) { g_item.visible = shown != 0; }
+
+// Where a menu opens, matched in main.blood.
+enum { AT_POINTER = 0, AT_DROP = 1, AT_FOOTER = 2 };
+
+/// Opens `menu` at a place of the panel, once Blood has finished its turn: the menu runs a loop of its own until it closes.
+static void open_menu(NSMenu *menu, uint64_t place) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSPoint at = NSEvent.mouseLocation;
+        if (place != AT_POINTER && g_panel.visible) {
+            NSRect frame = g_panel.frame;
+            [menu update];
+            // Right edges in line, under the drop or over the footer.
+            at = NSMakePoint(NSMaxX(frame) - 12 - menu.size.width, place == AT_DROP ? NSMaxY(frame) - 50 : NSMinY(frame) + 42 + menu.size.height);
+        }
+        [menu popUpMenuPositioningItem:nil atLocation:at inView:nil];
+    });
+}
+
+/// The menu of the menu bar, under the drop in the panel.
+void mac_menu(void) { @autoreleasepool { open_menu(g_menu, AT_DROP); } }
+
+@interface Picker : NSObject
+@end
+@implementation Picker
+- (void)pick:(NSMenuItem *)item { choose_code(CODE_PICK + (uint32_t)item.tag); }
+@end
+
+/// Shows a menu of `lines`. CODE_PICK and the number of the line come when one is chosen, counting only those that can be.
+/// "#Title" is a heading and "-" a line between. "✓" at the start checks a line. After a tab comes its shortcut, like "⌘↵".
+void mac_pick(const uint8_t *bytes, size_t len, uint64_t place) {
+    @autoreleasepool {
+        static Picker *picker;
+        if (!picker) picker = [Picker new];
+        NSMenu *menu = [NSMenu new];
+        NSInteger count = 0;
+        for (NSString *line in [text(bytes, len) componentsSeparatedByString:@"\n"]) {
+            if (!line.length) continue;
+            if ([line isEqual:@"-"]) { [menu addItem:NSMenuItem.separatorItem]; continue; }
+            if ([line hasPrefix:@"#"]) { [menu addItem:[NSMenuItem sectionHeaderWithTitle:[line substringFromIndex:1]]]; continue; }
+            NSArray<NSString *> *parts = [line componentsSeparatedByString:@"\t"];
+            bool on = [parts[0] hasPrefix:@"✓"];
+            NSMenuItem *item = [menu addItemWithTitle:on ? [parts[0] substringFromIndex:1] : parts[0] action:@selector(pick:) keyEquivalent:@""];
+            item.target = picker;
+            item.tag = count++;
+            item.state = on;
+            NSEventModifierFlags held = 0;
+            NSString *keys = parts.count > 1 ? parts[1] : @"";
+            for (; keys.length > 1; keys = [keys substringFromIndex:1]) {
+                unichar sign = [keys characterAtIndex:0];
+                held |= sign == u'⌘' ? NSEventModifierFlagCommand : sign == u'⇧' ? NSEventModifierFlagShift : sign == u'⌥' ? NSEventModifierFlagOption : NSEventModifierFlagControl;
+            }
+            NSDictionary *named = @{ @"↵": @"\r", @"↑": @"\uF700", @"↓": @"\uF701", @"⌫": @"\b" };
+            item.keyEquivalent = named[keys] ?: keys.lowercaseString;
+            item.keyEquivalentModifierMask = held;
+        }
+        open_menu(menu, place);
     }
 }
 

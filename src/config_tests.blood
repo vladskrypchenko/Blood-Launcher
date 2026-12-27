@@ -1,0 +1,74 @@
+namespace blouncher
+
+priv fn problem(text: str) -> str { let c = Config.read(text); if c.problems.len() == 1 { c.problems[0].clone() } else { "${c.problems.len()} problems" } }
+
+test "the file says all there is, and comes back the same" {
+    let moved = Settings { cloud: true, days: 0, ui: .Uk, login: true, updates: false }
+    moved.keys[1] = Chord { code: 8, mods: 2304 }
+    moved.keys[2] = Chord {}
+    moved.keys[3] = Chord { code: 42, mods: 4096 }
+    moved.keys[4] = Chord { code: 93, mods: 6912 }
+    let more = Settings { ui: .Ru }
+    assert more.add(8)
+    more.targets[2].key = Chord { code: 2, mods: 2048 }
+    more.remove(0)
+    let none = Settings {}
+    none.remove(1)
+    none.remove(0)
+    let pins = Pins { list: ["/Applications/My \"Best\" App.app", "clips", "voice.de", "lid.0"] }
+    for s in [Settings {}, moved, more, none, Settings { speech: 1, by_key: true, chimes: false }, Settings { quiets: false, days: 7 }, Settings { icon: false, at_once: false, into: 8, model: model_of("gpt-6.1-terra") ?? Model {}, writer: quick_model() }] {
+        let c = Config.read(Config.write(s, pins))
+        assert c.problems.len() == 0 && c.settings == s && c.pins.list == pins.list
+        assert Config.read(Config.write(s, Pins {})).pins.list.len() == 0
+    }
+    let empty = Config.read("")
+    assert empty.settings == Settings {} && empty.problems.len() == 0
+}
+
+test "a file written by hand" {
+    let c = Config.read("language='uk' # mine\r\npins = [ \"clips\" , # first\n 'quit',\n]\n\n[ shortcuts ]\napps = \"Cmd + Space\"\nclipboard = \"⌥⌘\"\ndictation = \"\"\n[translation.languages]\nde = \"ctrl+f5\"\n\"en\" = \"\"")
+    assert c.settings.ui == .Uk && c.pins.list == ["clips", "quit"]
+    assert c.settings.keys[0] == Chord { code: 49, mods: 256 } && c.settings.keys[1] == CHORDS[1] && !c.settings.keys[2].is_set()
+    assert c.settings.count == 2 && c.settings.targets[0] == Target { tongue: 8, key: Chord { code: 96, mods: 4096 } } && c.settings.targets[1] == Target { tongue: 0 }
+    assert c.problems.len() == 1 && std.text.starts_with(c.problems[0], "line 8: shortcuts.clipboard: ")
+}
+
+test "mistakes are told with their line, and change nothing" {
+    assert problem("\n\nlanguage = \"de\"") == "line 3: language: one of \"en\", \"uk\", \"ru\" is wanted"
+    assert problem("languag = \"en\"") == "line 1: languag: there is no such setting"
+    assert problem("language = en") == "line 1: \"en\" needs quotes"
+    assert problem("language = \"en") == "line 1: a quote is not closed"
+    assert problem("language = \"en\" \"uk\"") == "line 1: something is left over at the end of the line"
+    assert problem("language") == "line 1: a setting looks like name = value"
+    assert problem("language =") == "line 1: a value is missing"
+    assert problem("[clipboard]\nkeep_days = 5") == "line 2: clipboard.keep_days: 7, 30, 90 or 0 for good is wanted"
+    assert problem("menu_bar_icon = \"yes\"") == "line 1: menu_bar_icon: true or false is wanted"
+    assert problem("menu_bar_icon = true\nmenu_bar_icon = false") == "line 2: \"menu_bar_icon\" is there already, on line 1"
+    assert problem("[shortcuts]\napps = \"shift+a\"") == "line 2: shortcuts.apps: a shortcut needs cmd, opt or ctrl"
+    assert problem("[shortcuts]\napps = \"opt+ф\"") == "line 2: shortcuts.apps: there is no key \"ф\""
+    assert problem("[shortcuts]\napps = \"cmd+j\"\nclipboard = \"cmd+j\"") == "line 3: cmd+j is used on line 2 already"
+    assert problem("[translation.languages]\nkk = \"\"") == "line 2: translation.languages.kk: Blouncher doesn't translate into \"kk\""
+    assert problem("pins = [\"Safari\"]") == "line 1: pins: \"Safari\" is neither the full path of an app nor a command"
+    assert problem("pins = [\"clips\"") == "line 1: a list is not closed with ]"
+    assert problem("[translation]\nmodel = \"Haiku 5.5\"") == "line 2: translation.model: the id of a model is wanted, like \"claude-haiku-5-5\""
+    assert Config.read("language = \"de\"\nmenu_bar_icon = 1\n[dictation\nengine = 5").settings == Settings {}
+}
+
+test "a chosen shortcut takes its keys from whatever had them by default" {
+    let c = Config.read("[shortcuts]\ntext_history = \"opt+space\"")
+    assert c.problems.len() == 0 && !c.settings.keys[0].is_set() && c.settings.keys[4] == CHORDS[0]
+}
+
+test "every key has one name" {
+    for i in 0..KEYS.len() {
+        let c = chord_of("opt+${KEYS[i].0}")
+        assert c.1 == "" && c.0 == Chord { code: KEYS[i].1, mods: OPT }
+        assert chord_of(c.0.text()).0 == c.0
+    }
+}
+
+test "staying awake outlives a restart, but not its time" {
+    for a in [Awake.start(0, true, 1000), Awake.start(30, false, 1000)] { assert Awake.decode(a.encode(), 1001) == a }
+    assert Awake.Off.encode() == "" && Awake.decode("", 5) == .Off
+    assert Awake.decode("1000 open\n", 1000) == .Off && Awake.decode("soon lid", 5) == .Off && Awake.decode("-5 lid", 5) == .Off
+}

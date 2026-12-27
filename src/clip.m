@@ -3,6 +3,7 @@
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <ImageIO/ImageIO.h>
+#import <NaturalLanguage/NaturalLanguage.h>
 #import <QuickLookThumbnailing/QuickLookThumbnailing.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <Vision/Vision.h>
@@ -26,6 +27,8 @@ static NSMutableArray<NSArray *> *g_copies;
 static NSArray *g_copy;
 static NSData *g_reply;
 static pid_t g_target;
+/// While our own ⌘C is on its way, what comes to the clipboard isn't the user's copy.
+static bool g_grabbing;
 
 NSString *clip_text(void) { return [g_board stringForType:NSPasteboardTypeString]; }
 
@@ -142,7 +145,7 @@ static void record_image(NSData *data, bool is_png, NSString *app) {
 
 /// Records what was copied since the last look, unless it is marked as secret or passing.
 static void look(void) {
-    if (!g_board || g_board.changeCount == g_count) return;
+    if (!g_board || g_grabbing || g_board.changeCount == g_count) return;
     g_count = g_board.changeCount;
     NSArray *skipped = @[OWN, @"org.nspasteboard.ConcealedType", @"org.nspasteboard.TransientType", @"com.apple.is-sensitive"];
     if ([g_board availableTypeFromArray:skipped]) return;
@@ -250,12 +253,13 @@ uint64_t clip_may_paste(void) {
     @autoreleasepool { return may_control([NSRunningApplication runningApplicationWithProcessIdentifier:g_target].bundleIdentifier); }
 }
 
-static void press_paste(pid_t pid) {
+/// Presses ⌘ and the key at `code` in the app `pid`, or in the one in front when 0.
+static void press(CGKeyCode code, pid_t pid) {
     CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStateCombinedSessionState);
-    // Keys the user still holds must not turn ⌘V into something else.
+    // Keys the user still holds must not turn it into something else.
     CGEventSourceSetLocalEventsFilterDuringSuppressionState(source, kCGEventFilterMaskPermitLocalMouseEvents | kCGEventFilterMaskPermitSystemDefinedEvents, kCGEventSuppressionStateSuppressionInterval);
     for (int down = 1; down >= 0; down--) {
-        CGEventRef key = CGEventCreateKeyboardEvent(source, 9, down);
+        CGEventRef key = CGEventCreateKeyboardEvent(source, code, down);
         CGEventSetFlags(key, kCGEventFlagMaskCommand);
         if (pid) CGEventPostToPid(pid, key);
         else CGEventPost(kCGSessionEventTap, key);
@@ -268,12 +272,12 @@ static void press_paste(pid_t pid) {
 void clip_paste(uint64_t stay) {
     pid_t pid = g_target;
     if (stay) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ if (pid) press_paste(pid); });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ if (pid) press(9, pid); });
         return;
     }
     NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
     if (app && !app.active) [app activateWithOptions:0];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 80 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ press_paste(0); });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 80 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ press(9, 0); });
 }
 
 // MARK: Typing for the user
@@ -362,6 +366,122 @@ uint64_t clip_place(void) {
 
 uint64_t clip_place_text(uint64_t at) { return reply(g_place[at]); }
 
+// MARK: Taking the selected text
+
+/// What is selected, where it is on the screen, counted from the top left as Quartz does, and why there is nothing: "rights" or "secret".
+static NSString *g_grabbed, *g_grab_note;
+static CGRect g_grab_at;
+
+static NSArray<NSPasteboardItem *> *kept_items(void) {
+    NSMutableArray<NSPasteboardItem *> *all = [NSMutableArray new];
+    for (NSPasteboardItem *item in g_board.pasteboardItems) {
+        NSPasteboardItem *kept = [NSPasteboardItem new];
+        for (NSPasteboardType type in item.types) {
+            NSData *data = [item dataForType:type];
+            if (data) [kept setData:data forType:type];
+        }
+        if (kept.types.count) [all addObject:kept];
+    }
+    return all;
+}
+
+static void grabbed(NSString *found) {
+    // Longer than this it would take the model too long, and the end would be lost anyway.
+    if (found.length > MAX_TEXT) found = [found substringWithRange:[found rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, MAX_TEXT)]];
+    g_grabbed = found && !is_blank(found) ? found : @"";
+    choose_code(CODE_GRABBED);
+}
+
+static CGRect selected_area(AXUIElementRef field) {
+    CFTypeRef range = NULL, area = NULL;
+    CGRect out = CGRectNull;
+    if (AXUIElementCopyAttributeValue(field, kAXSelectedTextRangeAttribute, &range) != kAXErrorSuccess) return out;
+    if (AXUIElementCopyParameterizedAttributeValue(field, kAXBoundsForRangeParameterizedAttribute, range, &area) == kAXErrorSuccess && CFGetTypeID(area) == AXValueGetTypeID()) {
+        if (!AXValueGetValue(area, kAXValueTypeCGRect, &out) || out.size.width < 1 || out.size.height < 1) out = CGRectNull;
+    }
+    if (area) CFRelease(area);
+    CFRelease(range);
+    return out;
+}
+
+/// Waits for the app to answer our ⌘C, then puts back what was on the clipboard.
+static void await_copy(NSInteger before, NSArray<NSPasteboardItem *> *kept, int tries) {
+    if (g_board.changeCount == before) {
+        if (tries) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ await_copy(before, kept, tries - 1); }); return; }
+        g_grabbing = false;
+        grabbed(nil);
+        return;
+    }
+    NSString *found = [g_board stringForType:NSPasteboardTypeString] ?: rich_text(g_board);
+    [g_board clearContents];
+    if (kept.count) [g_board writeObjects:kept];
+    g_count = g_board.changeCount;
+    g_grabbing = false;
+    grabbed(found);
+}
+
+/// Takes the text selected in the app in front: asks the app, and when it doesn't tell, presses ⌘C there and puts the clipboard back.
+/// CODE_GRABBED comes when it is known. clip_grabbed then gives the text 0 and why there is none 1.
+void clip_grab(void) {
+    @autoreleasepool {
+        if (g_grabbing) return;
+        // Tests have a clipboard of their own, and the app in front is none of their business.
+        bool real = g_board == NSPasteboard.generalPasteboard;
+        g_grab_note = !real ? @"" : clip_place() ? @"secret" : clip_may_paste() ? @"" : @"rights";
+        g_grab_at = CGRectNull;
+        if (g_grab_note.length) { grabbed(nil); return; }
+        AXUIElementRef field = real ? focused(g_target) : NULL;
+        if (field) {
+            NSString *told = ax_text(field, kAXSelectedTextAttribute);
+            g_grab_at = selected_area(field);
+            CFRelease(field);
+            if (told && !is_blank(told)) { grabbed(told); return; }
+        }
+        g_grabbing = true;
+        // The panel may have been open a moment ago. The keyboard has to be back with the app.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(NSApp.keyWindow ? 80 : 0) * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            g_grabbing = false;
+            look();
+            g_grabbing = true;
+            NSArray *kept = kept_items();
+            NSInteger before = g_board.changeCount;
+            if (real) press(8, 0);
+            await_copy(before, kept, 25);
+        });
+    }
+}
+
+uint64_t clip_grabbed(uint64_t at) { return reply(at ? g_grab_note : g_grabbed); }
+
+/// Where a width x height panel goes beside the selected text: under it, or over it when there is no room. Returns 0 when nobody told where that is.
+uint64_t clip_beside(float width, float height, float *x, float *y) {
+    @autoreleasepool {
+        if (CGRectIsNull(g_grab_at)) return 0;
+        // Quartz counts from the top of the first screen, AppKit from its bottom.
+        CGFloat floor = NSMaxY(NSScreen.screens[0].frame), top = floor - CGRectGetMinY(g_grab_at), bottom = floor - CGRectGetMaxY(g_grab_at);
+        NSPoint middle = NSMakePoint(CGRectGetMidX(g_grab_at), (top + bottom) / 2);
+        for (NSScreen *each in NSScreen.screens) {
+            if (!NSPointInRect(middle, each.frame)) continue;
+            NSRect room = NSInsetRect(each.visibleFrame, 8, 8);
+            CGFloat under = bottom - 10 - height, over = top + 10;
+            *x = (float)round(MIN(MAX(NSMinX(room), CGRectGetMinX(g_grab_at)), NSMaxX(room) - width));
+            *y = (float)round(under >= NSMinY(room) ? under : over + height <= NSMaxY(room) ? over : NSMinY(room));
+            return 1;
+        }
+        return 0;
+    }
+}
+
+/// The language the text is most likely in, by its code: "en", "uk", or nothing when it is hard to say.
+uint64_t clip_language(const uint8_t *bytes, size_t len) {
+    @autoreleasepool {
+        NSString *found = [NLLanguageRecognizer dominantLanguageForString:text(bytes, len) ?: @""];
+        if ([found isEqual:NLLanguageUndetermined]) found = nil;
+        if ([found isEqual:@"nb"]) found = @"no";
+        return reply([found componentsSeparatedByString:@"-"].firstObject);
+    }
+}
+
 /// Copies text as the user would, so it gets into the history too.
 static void copy_text(NSString *content) {
     look();
@@ -386,16 +506,7 @@ void clip_type(const uint8_t *bytes, size_t len) {
         }
         Lent *lent = [Lent new];
         lent.text = content;
-        NSMutableArray<NSPasteboardItem *> *before = [NSMutableArray new];
-        for (NSPasteboardItem *item in g_board.pasteboardItems) {
-            NSPasteboardItem *kept = [NSPasteboardItem new];
-            for (NSPasteboardType type in item.types) {
-                NSData *data = [item dataForType:type];
-                if (data) [kept setData:data forType:type];
-            }
-            if (kept.types.count) [before addObject:kept];
-        }
-        lent.before = before;
+        lent.before = kept_items();
         NSPasteboardItem *item = [NSPasteboardItem new];
         [item setDataProvider:lent forTypes:@[NSPasteboardTypeString]];
         [item setData:NSData.data forType:OWN];
@@ -404,7 +515,7 @@ void clip_type(const uint8_t *bytes, size_t len) {
         [g_board clearContents];
         [g_board writeObjects:@[item]];
         g_count = lent.count = g_board.changeCount;
-        if (g_board == NSPasteboard.generalPasteboard) press_paste(0);
+        if (g_board == NSPasteboard.generalPasteboard) press(9, 0);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
             if (g_lent != lent) return;
             g_lent = nil;

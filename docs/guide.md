@@ -12,7 +12,7 @@ On macOS 27.3 or later:
 4. Press **OK** in every line of the warning, then **Allow System & App Protection Override**.
 5. Confirm with Touch ID or your password.
 
-This is a broad permission: it allows an app to control others. Blouncher presses <kbd>⌘</kbd> <kbd>V</kbd>, and for dictation it reads the text before the cursor and the title of the window. **Choose Apps** is the safer choice.
+This is a broad permission: it allows an app to control others. Blouncher presses <kbd>⌘</kbd> <kbd>V</kbd>, and it takes the selected text when you press its shortcut. For dictation it reads the text before the cursor and the title of the window. **Choose Apps** is the safer choice.
 
 Before macOS 27.3 the pane is called **Accessibility**, and one switch is enough.
 
@@ -22,6 +22,8 @@ Before macOS 27.3 the pane is called **Accessibility**, and one switch is enough
 |---|---|
 | <kbd>⌥</kbd> <kbd>Space</kbd> | Apps and commands |
 | <kbd>⌥</kbd> <kbd>V</kbd> | Clipboard history |
+| <kbd>⌥</kbd> <kbd>T</kbd> | Do something with the selected text |
+| <kbd>⌥</kbd> <kbd>⇧</kbd> <kbd>T</kbd> | Text history |
 | <kbd>⌥</kbd> <kbd>/</kbd> | Dictation |
 | <kbd>⌥</kbd> <kbd>.</kbd> | Speak, get English |
 | <kbd>⌥</kbd> <kbd>,</kbd> | Speak, get Ukrainian |
@@ -31,9 +33,63 @@ To change one, click it in the settings and press the new keys. <kbd>⌫</kbd> l
 
 Shortcuts with <kbd>⌘</kbd> work in any keyboard layout.
 
+## The settings file
+
+Everything in the settings window is also in `~/.config/blouncher/config.toml`, for you or an AI agent to edit. Each setting is explained there, with what it can be.
+
+To let an agent do it, press **Settings → General → Copy prompt**, paste that to Claude Code, Codex or another agent that can edit files on this Mac, and add what you want: "open with cmd+space, pin Safari and Telegram, translate into German with opt+g".
+
+- Changes work as soon as the file is saved. A small note on the screen says so.
+- With a mistake in the file, the app keeps the settings it had and names the line.
+- This checks the file without touching the app. It ends with 1 when something is wrong:
+
+  ```sh
+  /Applications/Blouncher.app/Contents/MacOS/Blouncher --check
+  ```
+
+- A setting left out is as it comes with the app.
+- A change in the window writes the file anew, without your own comments. If the file had a mistake then, it is kept beside as `config.toml.broken`.
+- The file may be a link into your dotfiles.
+- A shorter `keep_days` deletes older entries at once. In the window they go when you close it.
+- API keys and permissions of macOS are not in the file. They are given in the window.
+
+## Updates
+
+The app asks GitHub for the number of the latest version when it starts and when you open the panel, once in six hours at most. A newer one shows an **Update** button beside the search field, <kbd>⌘</kbd> <kbd>U</kbd> on the keyboard. It downloads the version, checks its SHA-256 and that the same team signed it, puts it in place and opens it again. If anything is wrong, the old version stays.
+
+A build of your own that isn't signed with a certificate opens the download page instead. **Settings → General** turns the checking off.
+
 ## Search
 
 Each launch is remembered together with what you typed. For the same letters, or the first of them, that app comes first next time, and unused ones fade. The last 500 queries are kept.
+
+## Pinned apps
+
+- <kbd>⌘</kbd> <kbd>.</kbd> pins the selected app or command, and lets it go again. Up to nine stay on top, above what you open most.
+- <kbd>⌘</kbd> <kbd>1</kbd> to <kbd>⌘</kbd> <kbd>9</kbd> open them, whatever is typed in the field.
+- <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>↑</kbd> and <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>↓</kbd> change their order. <kbd>⌘</kbd> <kbd>K</kbd> or a right click shows all actions.
+
+## Menu bar
+
+The icon can be hidden in **Settings → General**. The icon beside the search field is the same one, and opens the same menu.
+
+## Selected text
+
+- Select text in any app and press <kbd>⌥</kbd> <kbd>T</kbd>. A panel opens beside it and translates the text at once. If it already is in that language, it goes into the next one from your dictation languages.
+- Or write what to do with it: "make a Telegram post out of this", "shorter", "what does it want from me?". The next request is about the last answer.
+- <kbd>↵</kbd> pastes the answer over the selection, <kbd>⌘</kbd> <kbd>↵</kbd> copies it. <kbd>⌘</kbd> <kbd>1</kbd> to <kbd>⌘</kbd> <kbd>3</kbd> translate, and **⋯** has the other languages. <kbd>↑</kbd> brings back older requests.
+- Without a selection the request stands on its own.
+- If you leave while a request is running, it goes on, and the answer waits in the text history.
+- Text of password fields is never taken. When an app doesn't tell what is selected, Blouncher presses <kbd>⌘</kbd> <kbd>C</kbd> there and puts your clipboard back.
+- **Text history** keeps every answer with its source, as long as the clipboard history does. <kbd>↵</kbd> pastes, <kbd>⌘</kbd> <kbd>O</kbd> goes on with one.
+
+## Models
+
+Choose them in **Settings → Dictation** for translations and in **Settings → Selected Text** for requests. A fast one suits translations: Claude Haiku 5.5 unless you change it. Requests go to Claude Sonnet 5.6.
+
+- **Claude** works through Claude Code with your subscription, or with an API key.
+- **ChatGPT** works through Codex with your subscription. It is a part of the ChatGPT app, or can be installed apart. The list shows the models of your account.
+- Your instructions, plugins and tools in Claude Code and Codex are left out, and nothing is saved there.
 
 ## Clipboard history
 
@@ -50,13 +106,14 @@ Each launch is remembered together with what you typed. For the same letters, or
 - Dim words in the pill are a guess that may still change.
 - **TinyASR** sends nothing anywhere. Its model, 35 MB, is downloaded once and checked. It takes about 150 MB of memory and quits after an idle minute.
 - **Soniox** needs a key and gets the sound while you record.
-- **Translation** needs Claude Code, installed and signed in, or a Claude API key. Pick up to ten of 39 languages. Kazakh is not among them: Haiku answered in Russian or Ukrainian about every other time.
+- **Translation** needs [a model](#models). Pick up to ten of 39 languages. Kazakh is not among them: Haiku answered in Russian or Ukrainian about every other time.
 - Dictation doesn't start in password fields.
 
 ## Staying awake
 
 macOS ignores the usual ways to prevent sleep once the lid is closed. What works is `pmset disablesleep`, and only root can change it. So there is a helper, and macOS asks once whether to allow it, in **System Settings → General → Login Items**.
 
+- Quitting, restarting or updating Blouncher doesn't forget it: opened again, it goes on for as long as you chose. Between the two the Mac may sleep.
 - The helper can only turn that setting on and off, and it listens only to a Blouncher signed by the same team.
 - A session ends with its connection. If either side quits or crashes, sleep is back.
 - It checks the time, the battery (10%) and the heat itself, even when the app hangs.
@@ -64,3 +121,7 @@ macOS ignores the usual ways to prevent sleep once the lid is closed. What works
 - When a session ends with the lid closed, the Mac goes to sleep at once.
 - The built-in display is always off while the lid is closed. The Mac itself keeps working.
 - This needs a build signed with an Apple Development certificate. A free one will do. Everything else works without it.
+
+## Motion
+
+Windows and lists move a little as they change. With **Reduce motion** on in the settings of macOS they only fade.

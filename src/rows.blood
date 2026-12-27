@@ -1,0 +1,50 @@
+/// A list under headings, of which only what is in view gets drawn. The clipboard and the texts share it.
+namespace blouncher
+
+const ROW_H: f32 = 36.0
+const HEAD_H: f32 = 28.0
+const BODY_H: f32 = 381.0
+
+/// A section title, or the entry at `entry`.
+struct Row { head: str = "", entry: u64 = 0 }
+
+struct Rows { list: Vec<Row> = [], scroll: ui.VList }
+
+fn no_rows() -> Rows { Rows { scroll: ui.VList.from(0, 0, [], [], BODY_H, ROW_H * 3.0) } }
+
+/// Rows for entries whose sections these are, a heading before each new one.
+fn rows_of(sections: Vec<str>) -> Rows {
+    let list: Vec<Row> = []
+    let heights: Vec<i64> = []
+    let heads: Vec<bool> = []
+    let section = ""
+    for i in 0..sections.len() {
+        if sections[i] != section {
+            section = sections[i].clone()
+            list.push(Row { head: section.clone() })
+            heights.push(ui.engine.units(HEAD_H))
+            heads.push(true)
+        }
+        list.push(Row { entry: i })
+        heights.push(ui.engine.units(ROW_H))
+        heads.push(false)
+    }
+    let count = heights.len()
+    Rows { list, scroll: ui.VList.from(count, 0, heights, heads, BODY_H, ROW_H * 3.0) }
+}
+
+/// Scrolls so that the entry `selected` is seen, in the middle when `center`.
+fn Rows.follow(mut r: Rows, selected: u64, center: bool) {
+    let top: f32 = 0.0
+    let above: f32 = 0.0
+    for i in 0..r.list.len() {
+        let head = r.list[i].head.len() > 0
+        if !head && r.list[i].entry == selected { above = if i > 0 && r.list[i - 1].head.len() > 0 { HEAD_H } else { 0.0 }; break }
+        top = top + if head { HEAD_H } else { ROW_H }
+    }
+    let now = ui.engine.points(r.scroll.offset())
+    let first = top - above
+    let last = top + ROW_H - BODY_H + 8.0
+    let to = if center && (first < now || last > now) { top - (BODY_H - ROW_H) / 2.0 } else if first < now { first } else if last > now { last } else { return }
+    let _ = r.scroll.scroll_to(ui.engine.units(std.f32.max(to, 0.0)))
+}

@@ -5,9 +5,9 @@ cd "$(dirname "$0")/.."
 objects=$PWD/build/$2.parts
 rm -rf $objects && mkdir -p $objects
 trap 'rm -rf $objects' EXIT
-frameworks=(AppKit IOKit ServiceManagement ApplicationServices ImageIO QuartzCore QuickLookThumbnailing UniformTypeIdentifiers Vision AVFAudio AudioToolbox CoreAudio Carbon Security)
+frameworks=(AppKit IOKit ServiceManagement ApplicationServices ImageIO NaturalLanguage QuartzCore QuickLookThumbnailing UniformTypeIdentifiers Vision AVFAudio AudioToolbox CoreAudio Carbon Security)
 pids=()
-for file in scripts/$1.m src/{voice,speech,claude,capsule,keys,setup,clip,mac}.m src/power.c; do
+for file in scripts/$1.m src/{voice,speech,ask,capsule,keys,setup,update,clip,mac}.m src/power.c; do
   flags=(-O1 -Wall -Wextra -Werror -mmacosx-version-min=26.0)
   [[ $file == *.m ]] && flags+=(-fobjc-arc)
   clang $flags -c $file -o $objects/${${file:t}//./-}.o & pids+=$!

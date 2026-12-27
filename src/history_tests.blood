@@ -8,7 +8,7 @@ priv fn titles(list: Vec<Entry>) -> str {
 
 priv fn near(a: f32, b: f32) -> bool { a - b < 0.01 && b - a < 0.01 }
 
-priv fn at(d: Days, time: i64, pinned: bool) -> str { d.section(Entry { id: 1, kind: .Text, title: "", app: "", at: time, pinned }, .En) }
+priv fn at(d: Days, time: i64, pinned: bool) -> str { d.section(time, pinned, .En) }
 
 test "kinds of copied text" {
     for s in ["#fff", "#FF5733", "#ff573380", " rgb(255, 87, 51) ", "rgba(1 2 3 / 50%)", "hsl(11, 100%, 60%)", "oklch(70% 0.1 200)"] { assert kind_of(s) == .Color }

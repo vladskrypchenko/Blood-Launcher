@@ -1,0 +1,353 @@
+/// The settings as a file that people and AI agents can edit: ~/.config/blouncher/config.toml.
+/// It takes a small part of TOML: sections, strings, whole numbers, true and false, lists of strings.
+namespace blouncher
+
+@derive(Eq)
+enum Value { Text(str), Number(i64), Flag(bool), List(Vec<str>) }
+
+/// `section.name = value`, and the line it is on.
+struct Given { line: u64, section: str, name: str, value: Value }
+
+/// What the file says. A line with a problem changes nothing.
+struct Config { settings: Settings = Settings {}, pins: Pins = Pins {}, problems: Vec<str> = [] }
+
+const CMD: u32 = 256
+const SHIFT: u32 = 512
+const OPT: u32 = 2048
+const CTRL: u32 = 4096
+
+/// Keys by their place on a US keyboard, as macOS numbers them.
+const KEYS: [(str, u32); 88] = [
+    ("a", 0), ("s", 1), ("d", 2), ("f", 3), ("h", 4), ("g", 5), ("z", 6), ("x", 7), ("c", 8), ("v", 9), ("b", 11), ("q", 12), ("w", 13), ("e", 14), ("r", 15), ("y", 16), ("t", 17)
+    ("1", 18), ("2", 19), ("3", 20), ("4", 21), ("6", 22), ("5", 23), ("=", 24), ("9", 25), ("7", 26), ("-", 27), ("8", 28), ("0", 29), ("]", 30), ("o", 31), ("u", 32), ("[", 33), ("i", 34), ("p", 35)
+    ("return", 36), ("l", 37), ("j", 38), ("'", 39), ("k", 40), (";", 41), ("\\", 42), (",", 43), ("/", 44), ("n", 45), ("m", 46), (".", 47), ("tab", 48), ("space", 49), ("`", 50), ("delete", 51), ("escape", 53)
+    ("f17", 64), ("f18", 79), ("f19", 80), ("f20", 90), ("f5", 96), ("f6", 97), ("f7", 98), ("f3", 99), ("f8", 100), ("f9", 101), ("f11", 103), ("f13", 105), ("f16", 106), ("f14", 107), ("f10", 109), ("f12", 111), ("f15", 113)
+    ("home", 115), ("pageup", 116), ("forwarddelete", 117), ("f4", 118), ("end", 119), ("f2", 120), ("pagedown", 121), ("f1", 122), ("left", 123), ("right", 124), ("down", 125), ("up", 126)
+    // Other names people write.
+    ("enter", 36), ("backspace", 51), ("esc", 53), ("slash", 44), ("period", 47), ("comma", 43)
+    ("minus", 27)
+]
+
+/// "opt+shift+t", or "" without a key.
+fn Chord.text(c: Chord) -> str {
+    if !c.is_set() { return "" }
+    let out = ""
+    if c.mods & CTRL != 0 { out.push("ctrl+") }
+    if c.mods & OPT != 0 { out.push("opt+") }
+    if c.mods & SHIFT != 0 { out.push("shift+") }
+    if c.mods & CMD != 0 { out.push("cmd+") }
+    for key in KEYS { if key.1 == c.code { return "$out${key.0}" } }
+    "${out}code-${c.code}"
+}
+
+/// The chord written as `text`, or what is wrong with it.
+fn chord_of(text: str) -> (Chord, str) {
+    let c = Chord {}
+    let whole = std.text.lower(std.text.trim(text))
+    if whole.len() == 0 { return (c, "") }
+    let parts = std.text.split(whole, "+")
+    for i in 0..(parts.len() - 1) {
+        let part = std.text.trim(parts[i]).clone()
+        if part == "cmd" || part == "command" || part == "⌘" { c.mods = c.mods | CMD }
+        else if part == "opt" || part == "option" || part == "alt" || part == "⌥" { c.mods = c.mods | OPT }
+        else if part == "shift" || part == "⇧" { c.mods = c.mods | SHIFT }
+        else if part == "ctrl" || part == "control" || part == "⌃" { c.mods = c.mods | CTRL }
+        else { return (Chord {}, "\"$part\" is not one of cmd, opt, shift, ctrl") }
+    }
+    let name = std.text.trim(parts[parts.len() - 1]).clone()
+    let found = false
+    for key in KEYS { if key.0 == name { c.code = key.1; found = true } }
+    if !found && std.text.starts_with(name, "code-") {
+        let code = std.num.parse_u64(name[5..]) ?? 128
+        if code < 128 { c.code = code.to_u32(); found = true }
+    }
+    if !found { return (Chord {}, "there is no key \"$name\"") }
+    // It would take a letter away from every app.
+    if c.mods & (CMD | OPT | CTRL) == 0 { return (Chord {}, "a shortcut needs cmd, opt or ctrl") }
+    (c, "")
+}
+
+// MARK: Reading
+
+priv struct Reader { text: Vec<u8>, at: u64 = 0, line: u64 = 1 }
+
+priv fn Reader.peek(r: Reader) -> u8 { if r.at < r.text.len() { r.text[r.at] } else { 0u8 } }
+
+priv fn Reader.step(mut r: Reader) { if r.peek() == '\n' { r.line = r.line + 1 }; r.at = r.at + 1 }
+
+/// Skips blanks, and with `lines` also line ends and comments.
+priv fn Reader.skip(mut r: Reader, lines: bool) {
+    while r.at < r.text.len() {
+        let c = r.peek()
+        if c == ' ' || c == '\t' || c == '\r' || (lines && c == '\n') { r.step() }
+        else if lines && c == '#' { while r.at < r.text.len() && r.peek() != '\n' { r.step() } }
+        else { return }
+    }
+}
+
+/// A name without quotes, a number or a word.
+priv fn Reader.word(mut r: Reader) -> str {
+    let from = r.at
+    while r.at < r.text.len() {
+        let c = r.peek()
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.' || c == '+') { break }
+        r.step()
+    }
+    std.text.from_utf8_lossy(r.text[from..r.at])
+}
+
+/// A string in quotes, or nothing when it doesn't end on its line. In single quotes a backslash means itself.
+priv fn Reader.quoted(mut r: Reader) -> Option<str> {
+    let quote = r.peek()
+    let out: Vec<u8> = []
+    r.step()
+    while r.at < r.text.len() && r.peek() != '\n' {
+        let c = r.peek()
+        r.step()
+        if c == quote { return .Some(std.text.from_utf8_lossy(out.view_of())) }
+        if c == '\\' && quote == '"' {
+            let next = r.peek()
+            if next == '\n' || r.at >= r.text.len() { return .None }
+            r.step()
+            out.push(if next == 'n' { '\n' } else if next == 't' { '\t' } else { next })
+        } else { out.push(c) }
+    }
+    .None
+}
+
+/// A value, or what is wrong with it.
+priv fn Reader.value(mut r: Reader) -> (Option<Value>, str) {
+    let c = r.peek()
+    if c == '"' || c == '\'' { return if r.quoted() is .Some(text) { (.Some(.Text(text)), "") } else { (.None, "a quote is not closed") } }
+    if c == '[' {
+        let list: Vec<str> = []
+        r.step()
+        loop {
+            r.skip(true)
+            let next = r.peek()
+            if next == ']' { r.step(); return (.Some(.List(list)), "") }
+            if next != '"' && next != '\'' { return (.None, if r.at >= r.text.len() { "a list is not closed with ]" } else { "a list holds only strings in quotes" }) }
+            let .Some(text) = r.quoted() else { return (.None, "a quote is not closed") }
+            list.push(text)
+            r.skip(true)
+            if r.peek() == ',' { r.step() } else if r.peek() != ']' && r.at < r.text.len() { return (.None, "a comma is missing in the list") }
+        }
+    }
+    let word = r.word()
+    if word == "true" { return (.Some(.Flag(true)), "") }
+    if word == "false" { return (.Some(.Flag(false)), "") }
+    let digits = word.len() > 0
+    for i in 0..word.len() { if (word.byte(i) < '0' || word.byte(i) > '9') && !(i == 0 && word.len() > 1 && word.byte(0) == '-') { digits = false } }
+    if digits { return (.Some(.Number(std.num.parse_i64(word) ?? -1)), "") }
+    (.None, if word.len() == 0 { "a value is missing" } else { "\"$word\" needs quotes" })
+}
+
+/// The entries and the sections of the file, and what couldn't be read.
+priv fn givens(text: str) -> (Vec<Given>, Vec<str>, Vec<str>) {
+    let r = Reader { text: std.bytes.of_str(text) }
+    let out: Vec<Given> = []
+    let sections: Vec<str> = []
+    let problems: Vec<str> = []
+    let section = ""
+    loop {
+        r.skip(true)
+        if r.at >= r.text.len() { break }
+        let line = r.line
+        let wrong = ""
+        if r.peek() == '[' {
+            r.step()
+            r.skip(false)
+            section = r.word()
+            r.skip(false)
+            if r.peek() == ']' { r.step(); sections.push(section.clone()) } else { wrong = "a section looks like [dictation]" }
+        } else {
+            let name = if r.peek() == '"' { r.quoted() ?? "" } else { r.word() }
+            r.skip(false)
+            if name.len() == 0 || r.peek() != '=' { wrong = "a setting looks like name = value" }
+            else {
+                r.step()
+                r.skip(false)
+                let got = r.value()
+                wrong = got.1.clone()
+                if got.0 is .Some(value) {
+                    for e in out { if e.section == section && e.name == name { wrong = "\"$name\" is there already, on line ${e.line}" } }
+                    if wrong.len() == 0 { out.push(Given { line, section: section.clone(), name, value }) }
+                }
+            }
+        }
+        r.skip(false)
+        if wrong.len() == 0 && r.at < r.text.len() && r.peek() != '\n' && r.peek() != '#' { wrong = "something is left over at the end of the line" }
+        if wrong.len() > 0 { problems.push("line $line: $wrong") }
+        while r.line == line && r.at < r.text.len() && r.peek() != '\n' { r.step() }
+    }
+    (out, sections, problems)
+}
+
+priv fn take_flag(e: Given, mut to: bool) -> str { if e.value is .Flag(on) { to = on; "" } else { "true or false is wanted" } }
+
+/// One of `names`, by its place.
+priv fn take_one(e: Given, names: Vec<str>) -> (u64, str) {
+    if e.value is .Text(text) { for i in 0..names.len() { if names[i] == text { return (i, "") } } }
+    let all = ""
+    for name in names { if all.len() > 0 { all.push(", ") }; all.push("\"$name\"") }
+    (0, "one of $all is wanted")
+}
+
+priv fn take_model(e: Given, mut to: Model) -> str {
+    if e.value is .Text(id) && model_of(id) is .Some(m) { to = m; "" } else { "the id of a model is wanted, like \"${CLAUDES[0].0}\"" }
+}
+
+/// Puts a hotkey into `slot`, unless something else has it.
+priv fn take_chord_of(e: Given, slot: u64, mut s: Settings) -> str {
+    let .Text(text) = e.value.clone() else { return "a shortcut in quotes is wanted, like \"opt+space\"" }
+    let got = chord_of(text)
+    if got.1.len() > 0 { return got.1.clone() }
+    s.set_chord(slot, got.0)
+    ""
+}
+
+/// The names of the hotkeys in the file, by slot.
+const SLOT_NAMES: [str; 5] = ["apps", "clipboard", "dictation", "selected_text", "text_history"]
+
+priv fn codes(count: u64) -> Vec<str> { let out: Vec<str> = []; for i in 0..count { out.push(TONGUES[i].code.clone()) }; out }
+
+priv fn can_pin(key: str, s: Settings) -> bool {
+    if std.text.starts_with(key, "/") && std.text.ends_with(key, ".app") { return true }
+    // A language may be taken out of the settings while its command is still pinned.
+    if std.text.starts_with(key, "voice.") { return tongue_of(key[6..]) is .Some(_) }
+    for item in commands(true, s) { if item.key == key { return true } }
+    false
+}
+
+/// Reads the file. What it leaves out is as it comes with the app.
+fn Config.read(text: str) -> Config {
+    let got = givens(text)
+    let c = Config { problems: got.2 }
+    let s = Settings {}
+    // The languages in the file are all there are, so the ones that come with the app must not stay.
+    if got.1.contains("translation.languages") { while s.count > 0 { s.remove(0) } }
+    let pins: Vec<str> = []
+    let pins_at: u64 = 0
+    // The line each hotkey was set on, by slot.
+    let set_at: Vec<u64> = Vec.filled(SLOTS, 0u64)
+    for e in got.0 {
+        let key = if e.section.len() == 0 { e.name.clone() } else { "${e.section}.${e.name}" }
+        let wrong = ""
+        if e.section == "shortcuts" {
+            wrong = "there is no such shortcut. There are ${SLOT_NAMES[0]}, ${SLOT_NAMES[1]}, ${SLOT_NAMES[2]}, ${SLOT_NAMES[3]} and ${SLOT_NAMES[4]}"
+            for i in 0..SLOT_NAMES.len() { if SLOT_NAMES[i] == e.name { wrong = take_chord_of(e, i, mut s); set_at[i] = e.line } }
+        } else if e.section == "translation.languages" {
+            if tongue_of(e.name) is .Some(tongue) {
+                if s.add(tongue) { wrong = take_chord_of(e, SLOT_TARGETS + s.count - 1, mut s); set_at[SLOT_TARGETS + s.count - 1] = e.line } else { wrong = "there can be only $MOST_TARGETS languages" }
+            } else { wrong = "Blouncher doesn't translate into \"${e.name}\"" }
+        } else if key == "language" { let at = take_one(e, codes(SPOKEN)); wrong = at.1.clone(); s.ui = LANGS[at.0] }
+        else if key == "menu_bar_icon" { wrong = take_flag(e, mut s.icon) }
+        else if key == "start_at_login" { wrong = take_flag(e, mut s.login) }
+        else if key == "check_for_updates" { wrong = take_flag(e, mut s.updates) }
+        else if key == "pins" { if e.value is .List(list) { pins = list.clone(); pins_at = e.line } else { wrong = "a list is wanted, like [\"/Applications/Safari.app\"]" } }
+        else if key == "dictation.speech" { let at = take_one(e, codes(SPOKEN)); wrong = at.1.clone(); s.speech = at.0 }
+        else if key == "dictation.engine" { let at = take_one(e, ["mac", "soniox"]); wrong = at.1.clone(); s.cloud = at.0 == 1 }
+        else if key == "dictation.sounds" { wrong = take_flag(e, mut s.chimes) }
+        else if key == "dictation.quiet_others" { wrong = take_flag(e, mut s.quiets) }
+        else if key == "translation.model" { wrong = take_model(e, mut s.model) }
+        else if key == "selected_text.translate_at_once" { wrong = take_flag(e, mut s.at_once) }
+        else if key == "selected_text.translate_into" { let at = take_one(e, codes(TONGUES.len())); wrong = at.1.clone(); s.into = at.0 }
+        else if key == "selected_text.model" { wrong = take_model(e, mut s.writer) }
+        else if key == "clipboard.keep_days" {
+            wrong = "7, 30, 90 or 0 for good is wanted"
+            if e.value is .Number(n) { for d in DAYS { if d.to_i64() == n { s.days = d; wrong = "" } } }
+        }
+        else if key == "accounts.claude" { let at = take_one(e, ["subscription", "api_key"]); wrong = at.1.clone(); s.by_key = at.0 == 1 }
+        else { wrong = "there is no such setting" }
+        if wrong.len() > 0 { c.problems.push("line ${e.line}: $key: $wrong") }
+    }
+    for i in 0..SLOTS {
+        for other in 0..i {
+            if s.chord(i).is_set() && s.chord(i) == s.chord(other) {
+                // The one that isn't in the file has only its usual keys, and gives them up.
+                if set_at[i] == 0 { s.set_chord(i, Chord {}) } else if set_at[other] == 0 { s.set_chord(other, Chord {}) }
+                else { c.problems.push("line ${set_at[i]}: ${s.chord(i).text()} is used on line ${set_at[other]} already"); s.set_chord(i, Chord {}) }
+            }
+        }
+    }
+    for pin in pins {
+        if !can_pin(pin, s) { c.problems.push("line $pins_at: pins: \"$pin\" is neither the full path of an app nor a command") }
+        else if c.pins.at(pin) is .None && !c.pins.toggle(pin) { c.problems.push("line $pins_at: pins: there can be only $MOST_PINS") }
+    }
+    c.settings = s
+    c
+}
+
+// MARK: Writing
+
+priv fn quoted(text: str) -> str { "\"${std.text.replace(std.text.replace(text, "\\", "\\\\"), "\"", "\\\"")}\"" }
+
+/// The whole file, with every setting and what it can be. An AI agent needs nothing else to change it.
+fn Config.write(s: Settings, pins: Pins) -> str {
+    let out = "# Settings of Blouncher, https://github.com/vladskrypchenko/blouncher
+# Edit and save: the app takes the file at once. With a mistake in it, the app keeps what it had and says which line.
+# To check it, run: /Applications/Blouncher.app/Contents/MacOS/Blouncher --check
+# A setting left out is as it comes with the app. A change in the settings window writes this file anew,
+# so comments of your own don't last. API keys are not here, they are in the Keychain.
+
+# The language of the app: \"en\", \"uk\" or \"ru\".
+language = ${quoted(TONGUES[s.ui.code()].code)}
+
+menu_bar_icon = ${s.icon}
+start_at_login = ${s.login}
+
+# Asks GitHub for the number of the latest version, a few times a day at most.
+check_for_updates = ${s.updates}
+
+# On top of the list, opened with cmd+1 to cmd+9. The full path of an app, or a command:
+# clips, voice, voice.en (any language below), text, texts, awake.30, awake.60, awake.120, awake.0 (until turned off),
+# lid.60, lid.120, lid.0 (awake with the lid closed), awake.off, prefs, quit.
+pins = ["
+    for i in 0..pins.list.len() { out.push("${if i == 0 { "\n" } else { "" }}    ${quoted(pins.list[i])},\n") }
+    out.push("]
+
+# cmd, opt, shift and ctrl with a key: a letter, a digit, a sign, space, return, tab, delete, escape, left, right, up, down,
+# home, end, pageup, pagedown, f1 to f20. The key is its place on a US keyboard. At least one of cmd, opt, ctrl. \"\" for none.
+[shortcuts]
+")
+    for i in 0..SLOT_NAMES.len() { out.push("${SLOT_NAMES[i]} = ${quoted(s.keys[i].text())}\n") }
+    out.push("
+[dictation]
+# What you speak: \"en\", \"uk\" or \"ru\".
+speech = ${quoted(TONGUES[s.speech].code)}
+# \"mac\" recognizes speech on this Mac, \"soniox\" in the cloud with a key from the settings window.
+engine = \"${if s.cloud { "soniox" } else { "mac" }}\"
+# A sound when recording starts and ends.
+sounds = ${s.chimes}
+# Turns other sound down while recording.
+quiet_others = ${s.quiets}
+
+[translation]
+# For speech and for selected text. \"claude-haiku-5-5\", \"claude-sonnet-5-6\", \"claude-opus-5-6\",
+# or a ChatGPT model by its id in Codex, like \"gpt-6.1-terra\".
+model = ${quoted(s.model.id())}
+
+# What to translate speech into, up to $MOST_TARGETS, each with its shortcut or \"\". Codes:
+#")
+    for i in 0..TONGUES.len() { if i == 26 { out.push("\n#") }; out.push(" ${TONGUES[i].code}") }
+    out.push("\n[translation.languages]\n")
+    for i in 0..s.count { out.push("${TONGUES[s.targets[i].tongue].code} = ${quoted(s.targets[i].key.text())}\n") }
+    out.push("
+[selected_text]
+# Translates as soon as the text is taken, or waits for a request.
+translate_at_once = ${s.at_once}
+# Any of the codes above.
+translate_into = ${quoted(TONGUES[s.into].code)}
+# For requests like \"shorter\". The same models as above.
+model = ${quoted(s.writer.id())}
+
+[clipboard]
+# How long both histories are kept: 7, 30, 90, or 0 for good. A shorter time deletes what is older at once.
+keep_days = ${s.days}
+
+[accounts]
+# Claude through \"subscription\", which is Claude Code, or \"api_key\", with a key from the settings window.
+claude = \"${if s.by_key { "api_key" } else { "subscription" }}\"
+")
+    out
+}

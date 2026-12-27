@@ -1,0 +1,89 @@
+namespace blouncher
+
+priv fn wanted() -> Settings { let s = Settings {}; s.targets[2] = Target { tongue: 8 }; s.count = 3; s }
+
+test "selected text goes into the chosen language, or the next one when it is in that already" {
+    let s = wanted()
+    assert at_once_into("ru", s) == .Some(0) && at_once_into("", s) == .Some(0)
+    assert at_once_into("en", s) == .Some(1)
+    s.into = 1
+    assert at_once_into("uk", s) == .Some(0) && at_once_into("en", s) == .Some(1)
+    s.count = 0
+    assert at_once_into("uk", s) == .None
+    s.at_once = false
+    assert at_once_into("en", s) == .None
+}
+
+test "three languages at most have buttons, the chosen one first" {
+    let s = wanted()
+    let all = chips(s)
+    assert all.len() == 3 && all[0] == 0 && all[1] == 1 && all[2] == 8
+    s.into = 11
+    all = chips(s)
+    assert all.len() == 3 && all[0] == 11 && all[1] == 0 && all[2] == 1
+}
+
+test "what the model is sent" {
+    let w = Work { app: "Mail", source: "Hello", base: "Hello", into: .Some(1) }
+    assert w.message() == "<text>\nHello\n</text>\nTranslate the text into Ukrainian and reply in this form:\n<Ukrainian>the translation in Ukrainian</Ukrainian>"
+    w.into = .None
+    w.asked = "shorter"
+    assert std.text.starts_with(w.message(), "<app>Mail</app>\n<text>\nHello\n</text>\n<request>\nshorter\n</request>") && !std.text.contains(w.message(), "earlier")
+    w.earlier = "a post"
+    w.earlier_answer = "Post"
+    assert std.text.contains(w.message(), "<earlier_request>\na post\n</earlier_request>\n<earlier_result>\nPost\n</earlier_result>\n<request>")
+    let bare = Work { asked: "a joke" }
+    assert std.text.starts_with(bare.message(), "<request>\na joke")
+}
+
+test "a translation after a request is of what the request made" {
+    let w = Work { source: "long", base: "long", asked: "shorter", answer: "short", stage: .Done }
+    w.remember()
+    assert w.base == "short" && w.earlier == "shorter" && w.earlier_answer == "short"
+    w.into = .Some(0)
+    w.asked = ""
+    w.answer = "in English"
+    w.remember()
+    assert w.base == "short" && w.earlier == "Translate into English" && w.earlier_answer == "in English"
+    w.stage = .Failed
+    w.answer = "torn"
+    w.remember()
+    assert w.earlier_answer == "in English"
+}
+
+test "older requests come back into the field" {
+    let w = Work { recent: ["last", "first"] }
+    w.recall(true)
+    assert w.prompt == "last"
+    w.recall(true)
+    w.recall(true)
+    assert w.prompt == "first"
+    w.recall(false)
+    w.recall(false)
+    w.recall(false)
+    assert w.prompt == "" && w.recalled == 0
+}
+
+test "the history of texts" {
+    provide { Db } {
+        let h = TextLog.open(":memory:")
+        defer h.close()
+        h.add(Text { at: 100, app: "Mail", source: "\n Привет,\nмир", tongue: "en", answer: "Hello", model: "claude-haiku-5-5" })
+        h.add(Text { at: 200, app: "Mail", source: "Long", asked: "Сделай пост", answer: "Post", model: "gpt-6-luna" })
+        h.add(Text { at: 300, asked: "Сделай пост", answer: "Another 100%" })
+        let all = h.list("")
+        assert all.len() == 3 && all[0].source == "Another 100%" && all[1].asked == "Сделай пост" && all[2].source == "Привет, мир" && all[2].tongue == "en"
+        assert h.list("ПРИВЕТ").len() == 1 && h.list("пост").len() == 2 && h.list("hello").len() == 1 && h.list("100%").len() == 1 && h.list("'x").len() == 0
+        let one = h.get(all[2].id)
+        assert one.source == "\n Привет,\nмир" && one.answer == "Hello" && one.app == "Mail" && one.at == 100
+        let asked = h.requests()
+        assert asked.len() == 1 && asked[0] == "Сделай пост"
+        assert h.older(200) == 1
+        h.forget(200)
+        assert h.list("").len() == 2
+        h.remove(all[1].id)
+        assert h.list("").len() == 1
+        h.clear()
+        assert h.list("").len() == 0
+    }
+}

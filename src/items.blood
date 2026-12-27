@@ -10,10 +10,16 @@ pub enum Action {
     Sleep
     /// Opens the clipboard history.
     Clips
+    /// Does something with the text selected in the app in front.
+    Text
+    /// Opens the history of that.
+    Texts
     /// Listens and types what is said, or its translation when not 0: an index into TONGUES and 1 more.
     Dictate(u64)
     /// Opens the settings, at one of their pages or as they were.
     Prefs(Option<Page>)
+    /// Installs the newer version.
+    Update
     Quit
 }
 
@@ -75,10 +81,19 @@ fn commands(lid: bool, s: Settings) -> Vec<Item> {
         words.push(name[name.len() - 1].clone())
         command(mut list, l, "voice.${TONGUES[tongue].code}", translation_title(tongue, .En), translation_title(tongue, .Uk), translation_title(tongue, .Ru), .Dictate(tongue + 1), "character.bubble.fill", words)
     }
+    command(mut list, l, "text", "Selected text", "Виділений текст", "Выделенный текст", .Text, "character.cursor.ibeam", ["translate selected", "prompt", "ai", "переклад виділеного", "перевод выделенного", "промт", "ии"])
+    command(mut list, l, "texts", "Text history", "Історія текстів", "История текстов", .Texts, "text.bubble.fill", ["ai history", "історія перекладів", "история переводов", "история запросов"])
     command(mut list, l, "prefs", "Settings", "Параметри", "Настройки", .Prefs(.None), "gearshape.fill", ["preferences", "налаштування"])
     for page in PAGES { command(mut list, l, "prefs.${page.id()}", page.title(.En), page.title(.Uk), page.title(.Ru), .Prefs(.Some(page)), page.symbol(), page.words()) }
     command(mut list, l, "quit", "Quit Blouncher", "Завершити Blouncher", "Завершить Blouncher", .Quit, "power", [])
     list
+}
+
+/// The command that is there only while a newer version waits.
+fn update_item(version: str, l: Lang) -> Item {
+    let one: Vec<Item> = []
+    command(mut one, l, "update", "Update to $version", "Оновити до $version", "Обновить до $version", .Update, "arrow.down.circle.fill", ["update blouncher", "upgrade", "new version", "оновлення", "обновление", "новая версия"])
+    one.pop() ?? Item { key: "", name: "", terms: [] }
 }
 
 pub fn scan(home: str) -> Vec<Item> needs { std.sys.Fs } {

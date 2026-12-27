@@ -1,0 +1,44 @@
+namespace blouncher
+
+priv fn thing(name: str) -> Item { Item { key: name.clone(), name: name.clone(), terms: [folded(name)] } }
+
+priv fn shown(query: str, items: Vec<Item>, u: Usage, p: Pins, limit: u64) -> str {
+    let out = ""
+    for at in listed(query, items, u, p, false, 0, limit) { out.push("${items[at].name}|") }
+    out
+}
+
+test "pinned items stay above those used most, in their own order" {
+    let items: Vec<Item> = [thing("Arc"), thing("Books"), thing("Chess"), thing("Dictionary")]
+    let u = Usage {}
+    for _ in 0..50u64 { u.record("Arc", "", 0) }
+    let p = Pins {}
+    assert shown("", items, u, p, 9) == "Arc|Books|Chess|Dictionary|"
+    assert p.toggle("Dictionary") && p.toggle("Books")
+    assert shown("", items, u, p, 9) == "Dictionary|Books|Arc|Chess|"
+    assert shown("", items, u, p, 3) == "Dictionary|Books|Arc|"
+    assert p.toggle("Arc") && shown("", items, u, p, 3) == "Dictionary|Books|Arc|"
+}
+
+test "a query is answered as if nothing were pinned" {
+    let items: Vec<Item> = [thing("Calculator"), thing("Calendar")]
+    let p = Pins {}
+    assert p.toggle("Calendar") && shown("calc", items, Usage {}, p, 9) == "Calculator|"
+}
+
+test "pinning, unpinning and moving" {
+    let p = Pins {}
+    for key in ["a", "b", "c"] { assert p.toggle(key) }
+    assert p.shift("c", true) && p.list == ["a", "c", "b"]
+    assert !p.shift("a", true) && !p.shift("b", false) && !p.shift("x", true)
+    assert p.shift("a", false) && p.list == ["c", "a", "b"]
+    assert p.toggle("a") && p.list == ["c", "b"]
+    for i in 0..7u64 { assert p.toggle("n$i") }
+    assert !p.toggle("one more") && p.list.len() == MOST_PINS
+}
+
+test "an app that is gone keeps its place" {
+    let p = Pins { list: ["/Applications/Gone.app", "clips", "Arc"] }
+    let items: Vec<Item> = [thing("Arc"), thing("clips")]
+    assert shown("", items, Usage {}, p, 9) == "clips|Arc|"
+}

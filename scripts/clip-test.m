@@ -11,7 +11,8 @@ uint64_t clip_picture(uint32_t *w, uint32_t *h);
 void clip_read_words(const uint8_t *bytes, size_t len);
 uint64_t clip_words(void);
 uint64_t clip_file_facts(const uint8_t *bytes, size_t len);
-uint64_t clip_date(int64_t at);
+uint64_t clip_date(int64_t at), clip_grabbed(uint64_t at), clip_language(const uint8_t *bytes, size_t len);
+void clip_grab(void);
 
 static int g_bad, g_all;
 static NSPasteboard *board;
@@ -145,6 +146,22 @@ int main(int argc, char **argv) {
         check(@"text in image", wait_for(^bool { return [taken(clip_words()).lowercaseString isEqual:@"hello clipboard"]; }));
         check(@"facts", [taken(clip_file_facts((const uint8_t *)shot.UTF8String, strlen(shot.UTF8String))) containsString:@"Dimensions\t420 × 80\n"]);
         check(@"date", [taken(clip_date(time(NULL))) hasPrefix:@"Today"]);
+        // The app in front answers our ⌘C a moment later. Here this does it.
+        [board clearContents];
+        [board writeObjects:@[({ NSPasteboardItem *item = [NSPasteboardItem new]; [item setString:@"mine" forType:string]; [item setString:@"<i>mine</i>" forType:NSPasteboardTypeHTML]; item; })]];
+        wait_for(^bool { return clip_next() == 0; });
+        clip_grab();
+        pass_time(0.1);
+        [board clearContents];
+        [board setString:@"выделено" forType:string];
+        check(@"selected text", wait_for(^bool { return [taken(clip_grabbed(0)) isEqual:@"выделено"]; }));
+        check(@"the clipboard is put back", [[board stringForType:string] isEqual:@"mine"] && [[board stringForType:NSPasteboardTypeHTML] isEqual:@"<i>mine</i>"]);
+        pass_time(0.7);
+        check(@"selected text is not recorded", clip_next() < 0);
+        clip_grab();
+        check(@"nothing selected", wait_for(^bool { return !taken(clip_grabbed(0)).length; }) && [[board stringForType:string] isEqual:@"mine"]);
+        NSString *(^language)(NSString *) = ^(NSString *s) { return taken(clip_language((const uint8_t *)s.UTF8String, strlen(s.UTF8String))); };
+        check(@"languages", [language(@"Please send me the report before noon.") isEqual:@"en"] && [language(@"Доброго дня! Зустрічаємося о десятій.") isEqual:@"uk"] && [language(@"Завтра не успею доделать отчёт.") isEqual:@"ru"] && [language(@"42") isEqual:@""]);
 
         }
         [board releaseGlobally];

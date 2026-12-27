@@ -3,9 +3,9 @@
 #import <objc/runtime.h>
 #include "mac.h"
 
-/// The slots of prefs.blood: the apps, the clipboard history, dictation, then the languages to translate into.
+/// The slots of prefs.blood: the apps, the clipboard history, dictation, the selected text, its history, then the languages to translate into.
 /// Two more are held while recording speech.
-enum { SLOTS = 13, SLOT_VOICE = 2, SLOT_TARGETS = 3, KEY_ENTER = 100, KEY_ESCAPE = 101, KEY_SIGN = 'blnc' };
+enum { SLOTS = 15, SLOT_VOICE = 2, SLOT_TARGETS = 5, KEY_ENTER = 100, KEY_ESCAPE = 101, KEY_SIGN = 'blnc' };
 /// A key held longer than this ends the recording of speech when it is let go.
 static const double HOLD_S = 0.4;
 
@@ -21,8 +21,10 @@ static OSStatus on_key(EventHandlerCallRef next, EventRef event, void *context) 
     if (key.signature != KEY_SIGN) return eventNotHandledErr;
     bool down = GetEventKind(event) == kEventHotKeyPressed;
     if (key.id == KEY_ENTER || key.id == KEY_ESCAPE) { if (down) voice_tell(key.id == KEY_ENTER ? VOICE_ENTER : VOICE_ESCAPE, nil, nil); return noErr; }
-    if (key.id < SLOT_VOICE) { if (down) choose_code(key.id == 0 ? CODE_APPS : CODE_CLIPS); return noErr; }
-    NSString *which = @(key.id - SLOT_VOICE).stringValue;
+    static const uint32_t CODES[SLOT_TARGETS] = { CODE_APPS, CODE_CLIPS, 0, CODE_TEXT, CODE_TEXTS };
+    if (key.id < SLOT_TARGETS && key.id != SLOT_VOICE) { if (down) choose_code(CODES[key.id]); return noErr; }
+    // 0 is to dictate, and the languages follow.
+    NSString *which = @(key.id == SLOT_VOICE ? 0 : key.id - SLOT_TARGETS + 1).stringValue;
     if (down) { g_down_at = GetEventTime(event); voice_tell(VOICE_KEY, which, nil); }
     else if (GetEventTime(event) - g_down_at > HOLD_S) voice_tell(VOICE_KEY_UP, which, nil);
     return noErr;

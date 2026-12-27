@@ -3,6 +3,7 @@
 #import <ServiceManagement/ServiceManagement.h>
 #include "mac.h"
 #include <dlfcn.h>
+#include <fcntl.h>
 #include "power.h"
 
 // Matched in prefs.blood. MAY_SOME is for some apps only.
@@ -117,29 +118,6 @@ void setup_front(void) {
     look(50);
 }
 
-@interface Picker : NSObject
-@end
-@implementation Picker
-- (void)pick:(NSMenuItem *)item { choose_code(CODE_PICK + (uint32_t)item.tag); }
-@end
-
-/// Shows a menu of `names`, a line each, at the pointer. CODE_PICK and the number of the line come when one is chosen.
-void setup_pick(const uint8_t *bytes, size_t len) {
-    @autoreleasepool {
-        static Picker *picker;
-        if (!picker) picker = [Picker new];
-        NSMenu *menu = [NSMenu new];
-        for (NSString *name in [text(bytes, len) componentsSeparatedByString:@"\n"]) {
-            if (!name.length) continue;
-            NSMenuItem *item = [menu addItemWithTitle:name action:@selector(pick:) keyEquivalent:@""];
-            item.target = picker;
-            item.tag = menu.numberOfItems - 1;
-        }
-        // The menu runs a loop of its own until it closes, and Blood is in the middle of a turn.
-        dispatch_async(dispatch_get_main_queue(), ^{ [menu popUpMenuPositioningItem:nil atLocation:NSEvent.mouseLocation inView:nil]; });
-    }
-}
-
 /// Asks the user for a permission the way macOS wants it, or takes them to where it is given or taken back.
 void setup_ask(uint64_t fact) {
     @autoreleasepool {
@@ -168,6 +146,47 @@ uint64_t setup_login(uint64_t on) {
         return service_state(app);
     }
 }
+
+// MARK: The settings file
+
+static NSString *g_file;
+static dispatch_source_t g_watch[2];
+static uint64_t g_changes;
+
+static void watch_file(void);
+
+/// Tells of a change once it is over: an editor may empty the file, fill it and rename it.
+static void file_changed(void) {
+    uint64_t mine = ++g_changes;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        if (mine != g_changes) return;
+        // There may be a new file under the name.
+        watch_file();
+        choose_code(CODE_CONFIG);
+    });
+}
+
+/// Watches the file, which can be written in place, and its folder, where another can take its name.
+static void watch_file(void) {
+    for (int i = 0; i < 2; i++) {
+        if (g_watch[i]) dispatch_source_cancel(g_watch[i]);
+        g_watch[i] = nil;
+        int file = open((i ? g_file.stringByDeletingLastPathComponent : g_file).fileSystemRepresentation, O_EVTONLY | O_CLOEXEC);
+        if (file < 0) continue;
+        g_watch[i] = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, (uintptr_t)file, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_EXTEND | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME, dispatch_get_main_queue());
+        dispatch_source_set_event_handler(g_watch[i], ^{ file_changed(); });
+        dispatch_source_set_cancel_handler(g_watch[i], ^{ close(file); });
+        dispatch_activate(g_watch[i]);
+    }
+}
+
+/// CODE_CONFIG tells from now on that the file at this path may have changed.
+void setup_watch(const uint8_t *bytes, size_t len) {
+    @autoreleasepool { g_file = text(bytes, len); watch_file(); }
+}
+
+/// The path of the program itself, to be run with --check.
+uint64_t setup_program(void) { @autoreleasepool { return reply(NSBundle.mainBundle.executablePath); } }
 
 uint64_t setup_version(void) { @autoreleasepool { return reply(NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] ?: @""); } }
 

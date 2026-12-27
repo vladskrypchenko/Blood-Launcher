@@ -1,0 +1,134 @@
+/// The history of what was done with selected text, in a file of its own, and its screen.
+namespace blouncher
+
+const TEXTS_SCHEMA: str = "
+CREATE TABLE IF NOT EXISTS texts(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, app TEXT NOT NULL, source TEXT NOT NULL,
+  asked TEXT NOT NULL, tongue TEXT NOT NULL, answer TEXT NOT NULL, model TEXT NOT NULL);
+"
+
+/// One request and its answer. A translation has the code of its language in `tongue` and nothing in `asked`.
+struct Text { id: i64 = 0, at: i64 = 0, app: str = "", source: str = "", asked: str = "", tongue: str = "", answer: str = "", model: str = "" }
+
+struct TextLog { priv db: u64 }
+
+/// Opens the history at `path`. When that fails it lasts only until the app quits.
+fn TextLog.open(path: str) -> TextLog needs { Db } { TextLog { db: open_base(path, TEXTS_SCHEMA) } }
+
+fn TextLog.close(h: TextLog) needs { Db } { Db.close(h.db) }
+
+fn TextLog.add(h: TextLog, t: Text) needs { Db } {
+    let q = prepare(h.db, "INSERT INTO texts(at, app, source, asked, tongue, answer, model) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    Db.set_number(q, 1, t.at)
+    let columns: Vec<str> = [t.app.clone(), t.source.clone(), t.asked.clone(), t.tongue.clone(), t.answer.clone(), t.model.clone()]
+    for i in 0..columns.len() { Db.set_text(q, i + 2, raw(columns[i]).view_of()) }
+    let _ = Db.next(q)
+    Db.end(q)
+}
+
+/// What matches `query`, newest first, with the first line of each text only.
+fn TextLog.list(h: TextLog, query: str) -> Vec<Text> needs { Db } {
+    let part = std.text.trim(query)
+    let filter = if part.len() == 0 { "" } else { "WHERE holds(source, ?1) OR holds(asked, ?1) OR holds(answer, ?1) " }
+    let q = prepare(h.db, "SELECT id, at, asked, tongue, substr(ltrim(CASE source WHEN '' THEN answer ELSE source END, char(9, 10, 13, 32)), 1, 200) FROM texts ${filter}ORDER BY id DESC LIMIT $RECENT")
+    if part.len() > 0 { Db.set_text(q, 1, raw(part).view_of()) }
+    let out: Vec<Text> = []
+    while Db.next(q) == 1 { out.push(Text { id: Db.number(q, 0), at: Db.number(q, 1), asked: one_line(column(q, 2)), tongue: column(q, 3), source: one_line(column(q, 4)) }) }
+    Db.end(q)
+    out
+}
+
+fn TextLog.get(h: TextLog, id: i64) -> Text needs { Db } {
+    let q = prepare(h.db, "SELECT at, app, source, asked, tongue, answer, model FROM texts WHERE id = $id")
+    let t = Text {}
+    if Db.next(q) == 1 { t = Text { id, at: Db.number(q, 0), app: column(q, 1), source: column(q, 2), asked: column(q, 3), tongue: column(q, 4), answer: column(q, 5), model: column(q, 6) } }
+    Db.end(q)
+    t
+}
+
+/// The last different requests, newest first.
+fn TextLog.requests(h: TextLog) -> Vec<str> needs { Db } {
+    let q = prepare(h.db, "SELECT asked FROM texts WHERE asked != '' GROUP BY asked ORDER BY max(id) DESC LIMIT 30")
+    let out: Vec<str> = []
+    while Db.next(q) == 1 { out.push(column(q, 0)) }
+    Db.end(q)
+    out
+}
+
+fn TextLog.remove(h: TextLog, id: i64) needs { Db } { let _ = Db.run(h.db, raw("DELETE FROM texts WHERE id = $id").view_of()) }
+fn TextLog.clear(h: TextLog) needs { Db } { let _ = Db.run(h.db, raw("DELETE FROM texts").view_of()) }
+/// How many `forget` would delete.
+fn TextLog.older(h: TextLog, time: i64) -> i64 needs { Db } {
+    let q = prepare(h.db, "SELECT count(*) FROM texts WHERE at < $time")
+    let n: i64 = if Db.next(q) == 1 { Db.number(q, 0) } else { 0 }
+    Db.end(q)
+    n
+}
+
+/// Deletes what is from before `time`.
+fn TextLog.forget(h: TextLog, time: i64) needs { Db } { let _ = Db.run(h.db, raw("DELETE FROM texts WHERE at < $time").view_of()) }
+
+@derive(Copy, Eq)
+enum TextAct { Paste, Copy, Continue, CopySource, Delete, Clear }
+
+/// The screen: what is listed and which one is shown in full.
+struct Texts {
+    ui: Lang = .En
+    log: TextLog
+    list: Vec<Text> = []
+    rows: Rows
+    selected: u64 = 0
+    shown: Text = Text {}
+    facts: Vec<Fact> = []
+}
+
+fn Texts.refresh(mut t: Texts, query: str, keep: i64) needs { Clip, Db } {
+    t.list = t.log.list(query)
+    let days = Days { today: 0, yesterday: 0, week: 0, month: 0 }
+    Clip.days(mut days.today, mut days.yesterday, mut days.week, mut days.month)
+    let sections: Vec<str> = []
+    for e in t.list { sections.push(days.section(e.at, false, t.ui)) }
+    t.rows = rows_of(sections)
+    let at: u64 = 0
+    for i in 0..t.list.len() { if t.list[i].id == keep { at = i } }
+    t.shown = Text {}
+    t.select(at)
+}
+
+fn Texts.select(mut t: Texts, at: u64) needs { Clip, Db } {
+    t.facts = []
+    if at >= t.list.len() { t.shown = Text {}; return }
+    t.selected = at
+    t.rows.follow(at, false)
+    let x = t.log.get(t.list[at].id)
+    let l = t.ui
+    let facts: Vec<Fact> = []
+    if tongue_of(x.tongue) is .Some(to) { facts.push(Fact { label: l.say("Translated into", "Переклад", "Перевод"), value: TONGUES[to].name.clone() }) }
+    else { facts.push(Fact { label: l.say("Request", "Запит", "Запрос"), value: one_line(x.asked) }) }
+    if x.app.len() > 0 { facts.push(Fact { label: l.say("Source", "Джерело", "Источник"), value: x.app.clone() }) }
+    if model_of(x.model) is .Some(m) { facts.push(Fact { label: l.say("Model", "Модель", "Модель"), value: m.name() }) }
+    facts.push(Fact { label: l.say("When", "Коли", "Когда"), value: reply(Clip.date(x.at)) })
+    t.shown = x
+    t.facts = facts
+}
+
+/// Frees everything only the open screen needs.
+fn Texts.rest(mut t: Texts) {
+    t.list = []
+    t.rows = no_rows()
+    t.shown = Text {}
+    t.facts = []
+    t.selected = 0
+}
+
+const TEXT_ACTS: [TextAct; 6] = [.Paste, .Copy, .Continue, .CopySource, .Delete, .Clear]
+
+/// The menu for mac_pick, in the order of TEXT_ACTS.
+fn text_menu(l: Lang) -> str {
+    "${l.say("Paste", "Вставити", "Вставить")}\t↵
+${l.say("Copy", "Скопіювати", "Скопировать")}\t⌘↵
+${l.say("Continue", "Продовжити", "Продолжить")}\t⌘O
+${l.say("Copy the source text", "Скопіювати початковий текст", "Скопировать исходный текст")}
+-
+${l.say("Delete", "Видалити", "Удалить")}\t⌃X
+${l.say("Delete all…", "Видалити все…", "Удалить всё…")}"
+}

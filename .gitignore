@@ -3,3 +3,4 @@ build/
 .blood/
 __pycache__/
 .DS_Store
+.netlify/

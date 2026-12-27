@@ -3,7 +3,7 @@
 #import <AppKit/AppKit.h>
 
 // Codes sent to Blood through the pipe, matched in main.blood. The menu's own are in mac.m.
-enum { CODE_COPIED = 10, CODE_PICTURE = 11, CODE_WORDS = 12, CODE_EDITED = 13, CODE_VOICE = 14, CODE_APPS = 15, CODE_CLIPS = 16, CODE_CHORD = 17, CODE_SETUP = 18, CODE_PICK = 100 };
+enum { CODE_COPIED = 10, CODE_PICTURE = 11, CODE_WORDS = 12, CODE_EDITED = 13, CODE_VOICE = 14, CODE_APPS = 15, CODE_CLIPS = 16, CODE_CHORD = 17, CODE_SETUP = 18, CODE_ANSWER = 19, CODE_TEXT = 40, CODE_TEXTS = 41, CODE_GRABBED = 42, CODE_LOOK = 43, CODE_CONFIG = 44, CODE_UPDATE = 45, CODE_PICK = 100 };
 
 /// The text in the language of the app: English, Ukrainian or Russian. The same as Lang.say in lang.blood.
 NSString *say(NSString *en, NSString *uk, NSString *ru);
@@ -31,7 +31,7 @@ enum {
     VOICE_OVER = 7,      // everything said has been heard
     VOICE_FAILED = 8,    // why
     VOICE_LOADED = 9,    // percent of the model downloaded, 100 when it is ready
-    VOICE_SAID = 10,     // the next piece of the translation
+    VOICE_SAID = 10,     // the next piece of the answer
     VOICE_SAID_ALL = 11,
     VOICE_PLACED = 12,   // the app in front took the text
     VOICE_LEFT = 13,     // it didn't, so the text stays on the clipboard
@@ -47,8 +47,9 @@ bool has_secret(NSString *name);
 bool keep_secret(NSString *name, NSString *value);
 
 #define CLAUDE_VERSION @"2026-10-21"
-/// Where the Claude command line tool is, or nil.
+/// Where the command line tools of Claude and of ChatGPT are, or nil.
 NSString *claude_tool(void);
+NSString *codex_tool(void);
 
 /// The text on the clipboard, or nil.
 NSString *clip_text(void);

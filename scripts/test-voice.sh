@@ -12,9 +12,9 @@ bun scripts/voice-servers.ts > $root/ports & servers=$!
 trap 'kill $servers 2>/dev/null; rm -rf $root' EXIT
 for i in {1..100}; do [[ -s $root/ports ]] && break; sleep 0.1; done
 pids=()
-for part in local soniox claude typing; do
+for part in local soniox claude chatgpt typing; do
   mkdir $root/$part
-  build/voice-check $part $root/$part $(<$root/ports) 2>$root/$part.log | sed "s/^/$part: /" & pids+=$!
+  build/voice-check $part $root/$part $(<$root/ports) 2>$root/$part.log > >(sed "s/^/$part: /") & pids+=$!
 done
 failed=0
 for pid in $pids; do wait $pid || failed=1; done

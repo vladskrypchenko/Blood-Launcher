@@ -1,0 +1,195 @@
+/// How the popup over selected text and the history of texts look.
+namespace blouncher
+
+const WORK_W: f32 = 620.0
+const WORK_H: f32 = 400.0
+const WORK_FOOT_H: f32 = 44.0
+
+enum WorkMsg {
+    /// Sends what is written, or pastes the answer when nothing is.
+    Enter
+    Copy
+    Into(u64)
+    /// The languages that have no button.
+    More
+    Recall(bool)
+}
+
+enum TextMsg {
+    Move(i64)
+    Pick(u64)
+    Scroll(f32)
+    Act(TextAct)
+    /// Shows what can be done.
+    Menu
+    Escape
+}
+
+/// A button of the panel: some words and the keys that do the same.
+priv fn soft_button(mut v: ui.View<Msg>, key: str, label: str, keys: str, lit: bool, move msg: Msg) {
+    let shape = v.style(ui.Style { radius: 8.0, corners: .Squircle, bg: .Some(white(if lit { 0.05 } else { 0.015 })), hover_bg: .Some(white(0.06)), pad: ui.Insets.xy(10.0, 0.0), fade_enter: true, transition: .Curve(ui.motion.SWIFT.enter) })
+    let name = ink(mut v, 12.0, if lit { 1.0 } else { 0.6 })
+    let dim = ink(mut v, 11.0, 0.25)
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(26.0), gap: 6.0, align: .Center, style: shape }) { mut v =>
+        v.text("label", label, name)
+        if keys.len() > 0 { v.text("keys", keys, dim) }
+    }
+    v.on_click(move msg)
+}
+
+fn work_keys(mut v: ui.View<Msg>, s: Settings) {
+    let cmd = ui.Mods { cmd: true }
+    v.on_key(.Enter, ui.Mods {}, .Work(.Enter))
+    v.on_key(.Enter, cmd, .Work(.Copy))
+    v.on_key(.Up, ui.Mods {}, .Work(.Recall(true)))
+    v.on_key(.Down, ui.Mods {}, .Work(.Recall(false)))
+    v.on_key(.Escape, ui.Mods {}, .Hide)
+    let all = chips(s)
+    for i in 0..all.len() { v.on_key(.Char { ch: 49u32 + i.to_u32() }, cmd, .Work(.Into(all[i]))) }
+}
+
+/// What the field asks for, by what is there to work with.
+fn work_hint(w: Work) -> str {
+    if w.stage == .Done { w.ui.say("Ask for a change, or press ↵ to paste", "Попроси щось змінити або натисни ↵, щоб вставити", "Попроси что-то изменить или нажми ↵, чтобы вставить") }
+    else if w.source.len() == 0 { w.ui.say("No text is selected. What to write?", "Нічого не виділено. Що написати?", "Ничего не выделено. Что написать?") }
+    else { w.ui.say("What to do with this text?", "Що зробити з цим текстом?", "Что сделать с этим текстом?") }
+}
+
+/// Three dots, lit in turn while the model is awaited. `beat` moves the light on.
+priv fn draw_wait(mut v: ui.View<Msg>, beat: u64) {
+    v.row("wait", ui.Box { w: .Hug, h: .Fixed(18.0), gap: 6.0, align: .Center }) { mut v =>
+        for i in 0..3 {
+            let dot = v.style(ui.Style { bg: .Some(white(1.0)), radius: 3.0, opacity: if beat % 3 == i { 0.45 } else { 0.08 }, transition: .Curve(ui.motion.Spring { duration: 0.5, bounce: 0.0 }) })
+            v.col_ix(i, ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: dot }) { mut _v => }
+        }
+    }
+}
+
+fn draw_work(w: Work, s: Settings, beat: u64, mut v: ui.View<Msg>) {
+    let l = w.ui
+    let dim = ink(mut v, 12.0, 0.25)
+    if w.source.len() > 0 {
+        v.row("source", ui.Box { h: .Fixed(34.0), gap: 12.0, align: .Center, pad: ui.Insets { left: 28.0, right: 20.0 } }) { mut v =>
+            v.text_box("quote", one_line(w.source), .Fill, .Fixed(16.0), dim)
+            v.text("size", l.say("${std.text.char_count(w.source)} characters", "${std.text.char_count(w.source)} симв.", "${std.text.char_count(w.source)} симв."), dim)
+        }
+        line(mut v, "line1", .Fill, .Fixed(1.0))
+    }
+    let body = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_REGULAR), color: .Some(white(0.95)), fade_enter: true, enter_dy: 5.0 })
+    let amber = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(rgb(AMBER)) })
+    let calm = ink(mut v, 14.0, 0.25)
+    v.scroll("answer", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets { left: 28.0, top: 14.0, right: 28.0, bottom: 14.0 } }) { mut v =>
+        if w.stage == .Idle {
+            v.text_box("idle", if w.source.len() > 0 { l.say("Write a request above, or pick a language below", "Напиши запит угорі або вибери мову внизу", "Напиши запрос сверху или выбери язык снизу") } else { l.say("Write a request above. ↑ brings back an older one", "Напиши запит угорі. ↑ поверне попередній", "Напиши запрос сверху. ↑ вернёт прошлый") }, .Fill, .Hug, calm)
+            return
+        }
+        v.text_box("asked", "${if w.into is .Some(to) { TONGUES[to].name.clone() } else { one_line(w.asked) }}  ·  ${w.model.name()}", .Fill, .Fixed(16.0), dim)
+        if w.stage == .Failed { v.text_box("why", w.why, .Fill, .Hug, amber) }
+        else if w.answer.len() == 0 { draw_wait(mut v, beat) }
+        else { v.text_box("text", w.answer, .Fill, .Hug, body) }
+    }
+    line(mut v, "line2", .Fill, .Fixed(1.0))
+    v.row("foot", ui.Box { h: .Fixed(WORK_FOOT_H), gap: 6.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        if w.base.len() > 0 {
+            let all = chips(s)
+            for i in 0..all.len() { soft_button(mut v, "into.${TONGUES[all[i]].code}", TONGUES[all[i]].name, "⌘${i + 1}", w.into == .Some(all[i]), .Work(.Into(all[i]))) }
+            soft_button(mut v, "more", "⋯", "", false, .Work(.More))
+        }
+        v.spacer("space", .Fill, .Fixed(1.0))
+        if w.prompt.len() > 0 { soft_button(mut v, "send", l.say("Do it", "Виконати", "Сделать"), "↵", true, .Work(.Enter)) }
+        else if w.stage == .Done { soft_button(mut v, "paste", l.say("Paste", "Вставити", "Вставить"), "↵", true, .Work(.Enter)) }
+        else if w.stage == .Failed { soft_button(mut v, "again", l.say("Try again", "Ще раз", "Ещё раз"), "↵", true, .Work(.Enter)) }
+        if w.stage == .Done { soft_button(mut v, "copy", l.say("Copy", "Скопіювати", "Скопировать"), "⌘↵", false, .Work(.Copy)) }
+    }
+}
+
+fn text_keys(mut v: ui.View<Msg>) {
+    let none = ui.Mods {}
+    let cmd = ui.Mods { cmd: true }
+    v.on_key(.Down, none, .Text(.Move(1)))
+    v.on_key(.Up, none, .Text(.Move(-1)))
+    v.on_key(.PageDown, none, .Text(.Move(9)))
+    v.on_key(.PageUp, none, .Text(.Move(-9)))
+    v.on_key(.Enter, none, .Text(.Act(.Paste)))
+    v.on_key(.Enter, cmd, .Text(.Act(.Copy)))
+    v.on_key(.Escape, none, .Text(.Escape))
+    v.on_key(.Char { ch: 'k' }, cmd, .Text(.Menu))
+    v.on_key(.Char { ch: 'o' }, cmd, .Text(.Act(.Continue)))
+    v.on_key(.Backspace, cmd, .Text(.Act(.Delete)))
+    v.on_key(.Char { ch: 'x' }, ui.Mods { ctrl: true }, .Text(.Act(.Delete)))
+}
+
+priv fn draw_text_list(t: Texts, glides: bool, mut v: ui.View<Msg>) {
+    let head = ink(mut v, 11.0, 0.25)
+    let label = ink(mut v, 13.0, 1.0)
+    let plain = ui.Style { radius: 8.0, corners: .Squircle, pad: ui.Insets { left: 8.0, right: 8.0 } }
+    let row = v.style(plain)
+    let at = t.rows.scroll.shown()
+    v.list("rows", ui.Box.fill(), ui.ListAt { sticky: .None, ..at }) { mut v =>
+        for i in at.first..at.end {
+            if t.rows.list[i].head.len() > 0 {
+                v.row_ix(i, ui.Box { h: .Fixed(HEAD_H), align: .Center, pad: ui.Insets { left: 8.0, top: 6.0 } }) { mut v => v.text("head", t.rows.list[i].head, head) }
+                continue
+            }
+            let n = t.rows.list[i].entry
+            let made = t.list[n].asked.len() > 0
+            v.stack_ix(i, ui.Box { h: .Fixed(ROW_H) }) { mut v =>
+                if n == t.selected { lit(mut v, "text", white(0.03), 8.0, glides) }
+                v.row("row", ui.Box { h: .Fill, gap: 10.0, align: .Center, style: row }) { mut v =>
+                    v.system_symbol("symbol", if made { "sparkles" } else { "character.bubble" }, 26.0, 14.0, 0u8, .Color { color: white(0.45) })
+                    v.text_box("title", if made { t.list[n].asked.clone() } else { t.list[n].source.clone() }, .Fill, .Fixed(18.0), label)
+                }
+            }
+            v.on_input { move event => match event.kind {
+                .Down { button, clicks } => if button is .Left && clicks == 2 { .Send(.Text(.Act(.Paste))) } else { .Send(.Text(.Pick(n))) }
+                .Wheel { dy, .. } => .Send(.Text(.Scroll(dy)))
+                _ => .Pass
+            } }
+        }
+    }
+}
+
+fn draw_texts_screen(t: Texts, query: str, glides: bool, mut v: ui.View<Msg>) {
+    let l = t.ui
+    let dim = ink(mut v, 13.0, 0.25)
+    if t.list.len() == 0 {
+        v.col("empty", ui.Box { h: .Fixed(BODY_H), align: .Center, justify: .Center }) { mut v =>
+            v.text("text", if query.len() > 0 { l.say("Nothing found", "Нічого не знайдено", "Ничего не нашлось") } else { l.say("Empty so far. Select text in any app and press the shortcut", "Поки порожньо. Виділи текст у будь-якій програмі й натисни сполучення", "Пока пусто. Выдели текст в любом приложении и нажми сочетание") }, dim)
+        }
+    } else {
+        let body = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(white(0.95)) })
+        let faint = ink(mut v, 12.0, 0.3)
+        let label = ink(mut v, 12.0, 0.25)
+        let value = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(white(0.9)), text_align: .Some(.Right) })
+        v.row("body", ui.Box { h: .Fixed(BODY_H) }) { mut v =>
+            v.col("list", ui.Box { w: .Fixed(LIST_W), h: .Fill, pad: ui.Insets { left: 8.0, right: 8.0 } }) { mut v => draw_text_list(t, glides, mut v) }
+            v.on_input { move e => match e.kind { .Wheel { dy, .. } => .Send(.Text(.Scroll(dy))), _ => .Pass } }
+            line(mut v, "line", .Fixed(1.0), .Fill)
+            v.col("detail", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.scroll("answer.${t.shown.id}", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0) }) { mut v => v.text_box("text", t.shown.answer, .Fill, .Hug, body) }
+                if t.shown.source.len() > 0 {
+                    line(mut v, "line1", .Fill, .Fixed(1.0))
+                    v.scroll("source.${t.shown.id}", ui.Box { w: .Fill, h: .Fixed(84.0), pad: ui.Insets.xy(16.0, 10.0) }) { mut v => v.text_box("text", t.shown.source, .Fill, .Hug, faint) }
+                }
+                line(mut v, "line2", .Fill, .Fixed(1.0))
+                v.col("facts", ui.Box { pad: ui.Insets.xy(16.0, 8.0) }) { mut v =>
+                    for i in 0..t.facts.len() {
+                        v.row_ix(i, ui.Box { h: .Fixed(FACT_H), gap: 16.0, align: .Center }) { mut v =>
+                            v.text("label", t.facts[i].label, label)
+                            v.text_box("value", t.facts[i].value, .Fill, .Fixed(16.0), value)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    line(mut v, "line2", .Fill, .Fixed(1.0))
+    v.row("footer", ui.Box { h: .Fixed(FOOTER_H), gap: 16.0, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+        v.spacer("space", .Fill, .Fixed(1.0))
+        if t.list.len() > 0 {
+            v.text("paste", "${l.say("Paste", "Вставити", "Вставить")}  ↵", dim)
+            v.row("more", ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v => v.text("text", "${l.say("Actions", "Дії", "Действия")}  ⌘K", dim) }
+            v.on_click(.Text(.Menu))
+        }
+    }
+}
