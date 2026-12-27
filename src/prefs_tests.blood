@@ -6,6 +6,10 @@ test "what version 0.2.0 wrote is still read" {
     s.keys[1] = Chord { code: 8, mods: 2304 }
     s.remove(0)
     assert Settings.old("speech-uk\napp-uk\nsoniox\ndays-0\nkey-1-8-2304\nto-none\nto-uk-43-2048\n") == s
+    // ⌘ alone is enough: ⌘Space.
+    s = Settings {}
+    s.keys[0] = Chord { code: 49, mods: 256 }
+    assert Settings.old("key-0-49-256\n") == s
     // A key without ⌘, ⌥ or ⌃, one that doesn't exist, one hotkey too many, and a language nobody knows.
     assert Settings.old("key-0-49-1\nkey-1-9-512\nkey-2-900-2048\nkey-9-49-2048\nkey-1-x-2048\ndays-5\nto-xx-1-2048\nmodel-\nmodel-GPT 6\ninto-xx") == Settings {}
 }
