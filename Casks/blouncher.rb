@@ -1,12 +1,13 @@
 cask "blouncher" do
-  version "0.2.0"
-  sha256 "a54ce7649ddb7fcb87bad271c922cb2c16db11556a9520af4cea7f1456efd3c0"
+  version "0.3.0"
+  sha256 "1d70783e9f3e739e6f00f42a9dd14feb6c7c4ef65b73a9183b364b1bfc2236dd"
 
   url "https://github.com/vladskrypchenko/blouncher/releases/download/v#{version}/Blouncher-#{version}-arm64.zip"
   name "Blouncher"
   desc "Launcher with clipboard history, dictation, translation and keep-awake"
   homepage "https://github.com/vladskrypchenko/blouncher"
 
+  auto_updates true
   depends_on arch: :arm64
   depends_on macos: :tahoe
 
@@ -14,7 +15,10 @@ cask "blouncher" do
 
   uninstall quit: "dev.blouncher.app"
 
-  zap trash: "~/Library/Application Support/Blouncher"
+  zap trash: [
+    "~/.config/blouncher",
+    "~/Library/Application Support/Blouncher",
+  ]
 
   caveats <<~EOS
     Blouncher is not notarized by Apple, so macOS blocks the first launch.
