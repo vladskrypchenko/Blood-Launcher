@@ -136,6 +136,7 @@ struct State {
     world: World = World {}
     /// Whether the rates in `world` were looked up since the panel was shown.
     knows_rates: bool = false
+    rates: Rates
     usage: Usage = Usage {}
     pins: Pins = Pins {}
     /// What just happened, shown under the list of apps.
@@ -185,9 +186,9 @@ struct State {
     pipe_fd: i32 = -1
 }
 
-fn refresh(mut s: State) needs { Mac, Place, Clip } {
+fn refresh(mut s: State) needs { std.sys.Fs, Mac, Place, Clip } {
     s.world.now = Mac.now()
-    s.answer = answered(s.query, mut s.world, mut s.knows_rates)
+    s.answer = answered(s.query, mut s.world, mut s.knows_rates, mut s.rates)
     s.results = listed(s.query, s.items, s.usage, s.pins, s.awake != .Off, s.world.now, if s.answer is .Some(_) { ROWS - CARD_ROWS } else { ROWS })
     s.selected = 0
     // An app that is called just so is meant more likely.
@@ -197,7 +198,7 @@ fn refresh(mut s: State) needs { Mac, Place, Clip } {
 }
 
 /// The same after something else than the query changed. The choice stays.
-fn refresh_here(mut s: State) needs { Mac, Place, Clip } {
+fn refresh_here(mut s: State) needs { std.sys.Fs, Mac, Place, Clip } {
     let at = s.selected
     let on = s.on_answer
     refresh(mut s)
@@ -240,7 +241,7 @@ fn State.fold(mut s: State) needs { Mac } {
 }
 
 /// Puts the panel on the screen as `screen`, beside the selected text when that is wanted and known.
-fn appear(mut s: State, screen: Screen, beside: bool) needs { Mac, Place, Clip } {
+fn appear(mut s: State, screen: Screen, beside: bool) needs { std.sys.Fs, Mac, Place, Clip } {
     let width = s.size().w
     s.screen = screen
     let size = s.size()
@@ -285,7 +286,7 @@ fn trouble_note(what: str, l: Lang) -> str { l.say("Settings file, $what", "Фа
 fn tell_note(note: str) needs { Talk } { Talk.show(LOOK_NOTE, raw(note).view_of(), note.len()) }
 
 /// Shows the selected text that was asked for, or says why it can't be had.
-fn take_selected(mut s: State, mut cmds: ui.Cmds<Msg>) needs { Mac, Place, Clip, Db, Talk, Ask } {
+fn take_selected(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac, Place, Clip, Db, Talk, Ask } {
     let l = s.settings.ui
     let why = reply(Clip.grabbed(1))
     if why == "secret" { tell_note(l.say("Text of password fields is left alone", "Текст із полів пароля не чіпаю", "Текст из полей пароля не трогаю")); return }
@@ -298,7 +299,7 @@ fn take_selected(mut s: State, mut cmds: ui.Cmds<Msg>) needs { Mac, Place, Clip,
 }
 
 /// Takes the answer about selected text as it comes, and keeps a finished one.
-fn take_answer(mut s: State) needs { Mac, Place, Clip, Db, Talk, Ask } {
+fn take_answer(mut s: State) needs { std.sys.Fs, Mac, Place, Clip, Db, Talk, Ask } {
     let now = Mac.now()
     if s.work.take(s.settings, s.folder, now) is .Some(done) {
         s.texts.log.add(done)
@@ -711,7 +712,7 @@ fn item_key(s: State, row: Option<u64>) -> Option<str> {
     if at < s.results.len() { .Some(s.items[s.results[at]].key.clone()) } else { .None }
 }
 
-fn do_text(mut s: State, act: TextAct, mut cmds: ui.Cmds<Msg>) needs { Mac, Place, Clip, Db, Talk, Ask } {
+fn do_text(mut s: State, act: TextAct, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac, Place, Clip, Db, Talk, Ask } {
     if !s.visible || s.screen != .Texts || s.texts.list.len() == 0 { return }
     let t = s.texts.shown.clone()
     let l = s.settings.ui
@@ -735,7 +736,7 @@ fn do_text(mut s: State, act: TextAct, mut cmds: ui.Cmds<Msg>) needs { Mac, Plac
     }
 }
 
-fn on_text(mut s: State, msg: TextMsg, mut cmds: ui.Cmds<Msg>) needs { Mac, Place, Clip, Db, Talk, Ask } {
+fn on_text(mut s: State, msg: TextMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac, Place, Clip, Db, Talk, Ask } {
     match msg {
         .Move(delta) => if s.texts.list.len() > 0 { s.texts.select(std.num.clamp<i64>(s.texts.selected.to_i64() + delta, 0, s.texts.list.len().to_i64() - 1).to_u64()) }
         .Pick(at) => { s.texts.select(at); cmds.focus(field_id()) }
@@ -746,7 +747,7 @@ fn on_text(mut s: State, msg: TextMsg, mut cmds: ui.Cmds<Msg>) needs { Mac, Plac
     }
 }
 
-fn on_work(mut s: State, msg: WorkMsg) needs { Mac, Place, Clip, Talk, Ask } {
+fn on_work(mut s: State, msg: WorkMsg) needs { std.sys.Fs, Mac, Place, Clip, Talk, Ask } {
     match msg {
         .Enter => {
             if std.text.trim(s.work.prompt).len() > 0 { s.work.ask(s.settings, s.folder) }
@@ -780,7 +781,7 @@ fn on_pipe(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Std
             // The list has a command that ends it.
             if s.visible && s.screen == .Apps { refresh_here(mut s) }
         }
-        else if code == CODE_RATES { s.knows_rates = false; if s.visible && s.screen == .Apps { refresh_here(mut s) } }
+        else if code == CODE_RATES { if !s.rates.take(Mac.now()) { continue }; s.knows_rates = false; if s.visible && s.screen == .Apps { refresh_here(mut s) } }
         else if code == MENU_MINI { switch_mode(mut s) }
         else if code == CODE_CONFIG { take_config(mut s) }
         else if code == CODE_UPDATE { take_news(mut s) }
@@ -898,7 +899,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
 }
 
 /// Takes the answer of the calculator along.
-fn on_answer(mut s: State, paste: bool) needs { Mac, Place, Clip, Talk, Ask } {
+fn on_answer(mut s: State, paste: bool) needs { std.sys.Fs, Mac, Place, Clip, Talk, Ask } {
     let .Some(a) = s.answer.clone() else { return }
     if a.waits { return }
     give(mut s, a.copy, paste)
@@ -1083,7 +1084,7 @@ fn draw(window: Win, s: State, mut v: ui.View<Msg>) {
 }
 
 /// Readies the pictures of what is in view. Returns whether anything has to be drawn again.
-fn load_pictures(mut s: State, mut w: ui.Window) -> bool needs { ui.WindowHost, Mac, Place, Clip, Db } {
+fn load_pictures(mut s: State, mut w: ui.Window) -> bool needs { std.sys.Fs, ui.WindowHost, Mac, Place, Clip, Db } {
     let changed = s.pictures.take(mut w)
     if !s.visible { s.pictures.trim(mut w, false); return changed }
     if s.screen == .Apps {
@@ -1117,7 +1118,6 @@ fn start(mut s: State, mut w: ui.Window) -> bool needs { std.sys.Fs, std.sys.Env
     s.pipe_fd = Mac.start()
     Clip.start(std.bytes.of_str("${s.folder}/images").view_of())
     Talk.start()
-    Place.keep(raw("${s.folder}/rates.json").view_of())
     Host.watch(raw(s.config).view_of())
     set_up(s.settings)
     if s.settings.updates { Upd.look() }
@@ -1140,7 +1140,7 @@ fn check(path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, Mac, Place, Clip, Db, Talk, Host, Ask, Upd } {
+    provide { std.sys.Host, ui.WindowHost, objc.BlockSys, objc.DarwinBlockRuntime, Mac, Place, Net, Clip, Db, Talk, Host, Ask, Upd } {
         let home = std.sys.Env.var("HOME") ?? ""
         let folder = std.sys.Env.var("BLOUNCHER_DATA") ?? "$home/Library/Application Support/Blouncher"
         let config = if std.sys.Env.var("BLOUNCHER_DATA") is .Some(_) { "$folder/config.toml" } else { "$home/.config/blouncher/config.toml" }
@@ -1149,7 +1149,7 @@ pub fn main() -> u8 {
         let usage = Usage.decode(std.sys.Fs.read_text("$folder/usage.tsv") ?? "")
         let clips = Clips { history: History.open("$folder/clipboard.sqlite"), rows: no_rows() }
         let texts = Texts { log: TextLog.open("$folder/texts.sqlite"), rows: no_rows() }
-        let s = State { home, folder, config, usage, clips, texts }
+        let s = State { home, folder, config, usage, clips, texts, rates: Rates.at("$folder/rates.json", std.sys.Env.var("BLOUNCHER_RATES")) }
         load_config(mut s)
         s.clips.days = s.settings.days
         s.clips.ui = s.settings.ui
@@ -1165,7 +1165,7 @@ pub fn main() -> u8 {
         let frames: u64 = 0
         let size = ui.app.Size.new(PANEL_W, PANEL_H)
         let round = false
-        while r.next(mut s, shell, draw, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) }) {
+        while r.next(mut s, shell, draw, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds); s.rates.ask() }) {
             let again = false
             let open = r.with_window(.Panel) { mut w =>
                 if !started {

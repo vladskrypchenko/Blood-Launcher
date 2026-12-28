@@ -2,15 +2,6 @@
 /// A moment is counted in seconds of the clock on the wall, so that days are days even when the clocks change.
 namespace blouncher
 
-extern service Place {
-    fn keep(path: [u8]) = "calc_keep";
-    fn rates() -> u64 = "calc_rates";
-    fn rates_failed() -> u64 = "calc_rates_failed";
-    fn here() -> u64 = "calc_here";
-    fn offset(zone: [u8], at: i64) -> i64 = "calc_offset";
-    fn zone(name: [u8]) -> u64 = "calc_zone";
-}
-
 const HOUR_S: i64 = 3600
 
 /// A day, or a time of a day when `clocked`.
@@ -107,37 +98,17 @@ priv fn moved(m: Moment, by: Lapse, sign: i64) -> Moment {
 
 // MARK: Zones
 
-priv fn offset(zone: str, at: i64) -> i64 needs { Place } { Place.offset(raw(zone).view_of(), at) }
-
 /// What the clock of `zone` shows at a moment.
 priv fn wall(zone: str, at: i64) -> i64 needs { Place } { at + offset(zone, at) }
 
 /// The moment at which the clock of `zone` shows `wall`.
 priv fn instant(zone: str, wall: i64) -> i64 needs { Place } { let near = wall - offset(zone, wall); wall - offset(zone, near) }
 
-/// The zone of a place and its name, as in "время в Токио".
-priv fn zone_of(name: str) -> Option<(str, str)> needs { Place, Clip } {
-    let got = std.text.split(reply(Place.zone(raw(name).view_of())), "\t")
-    if got.len() == 2 { .Some((got[0].clone(), got[1].clone())) } else { .None }
-}
-
-/// What this Mac says about itself.
-fn World.here(now: i64, ui: Lang) -> World needs { Place, Clip } {
-    let is = std.text.split(reply(Place.here()), "\n")
-    if is.len() < 5 { return World { now, ui } }
-    World { now, ui, zone: is[0].clone(), land: is[1].clone(), comma: is[2] == ",", money: is[3].clone(), twelve: is[4] == "12" }
-}
-
-/// Puts in the rates that are known now, and asks for them when they are old.
-fn World.learn_rates(mut w: World) needs { Place, Clip } {
-    w.rates = Map.new()
-    w.day = ""
-    let first = true
-    for line in std.text.lines(reply(Place.rates())) {
-        if first { first = false; let d = std.text.split(line, "-"); if d.len() == 3 { w.day = day_text(days_of(number(d[0]) ?? 1970, number(d[1]) ?? 1, number(d[2]) ?? 1), w, false, false) }; continue }
-        let at = std.text.split(line, " ")
-        if at.len() == 2 { let rate = std.num.parse_f64(at[1]) catch { _ => { continue } }; w.rates.insert(at[0].clone(), rate) }
-    }
+/// Puts in the rates that are known now.
+fn World.learn_rates(mut w: World, r: Rates) {
+    w.rates = r.of.clone()
+    let d = std.text.split(r.day, "-")
+    w.day = if d.len() == 3 { day_text(days_of(number(d[0]) ?? 1970, number(d[1]) ?? 1, number(d[2]) ?? 1), w, false, false) } else { "" }
 }
 
 // MARK: Telling
@@ -503,12 +474,12 @@ priv fn there(q: str, at: i64, zone: (str, str), w: World) -> Answer needs { Pla
 }
 
 /// "time in tokyo", "5pm london in kyiv", "17:00 to new york".
-priv fn clocks(q: str, mut r: Asked) -> Option<Answer> needs { Place, Clip } {
+priv fn clocks(q: str, mut r: Asked) -> Option<Answer> needs { Place } {
     let n = r.all.len()
     let named = r.any(["what time is it in", "what is the time in", "current time in", "time in", "time at", "time", "который час в", "который час во", "сколько времени в", "сколько времени во", "сколько время в", "текущее время в", "время в", "время во", "время на", "время", "котра година в", "котра година у", "скільки часу в", "скільки часу у", "час в", "час у", "час на"])
-    if named && r.at < n && zone_of(r.rest(r.at, n)) is .Some(z) { return .Some(there(q, r.w.now, z, r.w)) }
+    if named && r.at < n && zone_of(r.rest(r.at, n), r.w.ui) is .Some(z) { return .Some(there(q, r.w.now, z, r.w)) }
     r.at = 0
-    if n > 1 && fits(r.all[n - 1], "time время час", false) && zone_of(r.rest(0, n - 1)) is .Some(z) { return .Some(there(q, r.w.now, z, r.w)) }
+    if n > 1 && fits(r.all[n - 1], "time время час", false) && zone_of(r.rest(0, n - 1), r.w.ui) is .Some(z) { return .Some(there(q, r.w.now, z, r.w)) }
     let .Some(m) = r.moment(true, false) else { return .None }
     if !m.clocked || r.done() { return .None }
     // Every way to cut the rest into "<place> in <place>".
@@ -519,17 +490,17 @@ priv fn clocks(q: str, mut r: Asked) -> Option<Answer> needs { Place, Clip } {
     for i in from..n {
         if !fits(r.all[i], "in to at into as в во у на до по к", false) && r.all[i] != "→" && r.all[i] != "=" { continue }
         if i + 1 >= n { break }
-        let .Some(to) = zone_of(r.rest(i + 1, n)) else { continue }
+        let .Some(to) = zone_of(r.rest(i + 1, n), r.w.ui) else { continue }
         let start = if i > from && fits(r.all[from], "in at в во у по", false) { from + 1 } else { from }
         if i == from && !always && fits(r.all[i], "in at в во у", false) { continue }
         if i == from { return .Some(there(q, instant(home, m.at), to, r.w)) }
-        let .Some(of) = zone_of(r.rest(start, i)) else { continue }
+        let .Some(of) = zone_of(r.rest(start, i), r.w.ui) else { continue }
         let at = if always { r.w.now } else { instant(of.0, m.at) }
         return .Some(there(q, at, to, r.w))
     }
     // "5pm london" is asked from here.
     let start = if fits(r.all[from], "in at в во у по", false) { from + 1 } else { from }
-    if start < n && zone_of(r.rest(start, n)) is .Some(of) && !always {
+    if start < n && zone_of(r.rest(start, n), r.w.ui) is .Some(of) && !always {
         let at = instant(of.0, m.at)
         let here = moment_answer(q, Moment { at: wall(home, at), clocked: true }, r.w)
         return .Some(here)
@@ -538,7 +509,7 @@ priv fn clocks(q: str, mut r: Asked) -> Option<Answer> needs { Place, Clip } {
 }
 
 /// The answer to a question about time, when it is one.
-fn time_answer(query: str, w: World) -> Option<Answer> needs { Place, Clip } {
+fn time_answer(query: str, w: World) -> Option<Answer> needs { Place } {
     let q = std.text.trim(query).clone()
     while q.len() > 1 && (std.text.ends_with(q, "=") || std.text.ends_with(q, "?")) { q = std.text.trim(q[..(q.len() - 1)]).clone() }
     if q.len() < 2 || q.len() > 120 { return .None }

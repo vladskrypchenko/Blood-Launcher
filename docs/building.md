@@ -29,7 +29,9 @@ For checks, `BLOUNCHER_DATA=folder` keeps the data apart, `BLOUNCHER_PASTEBOARD=
 | `src/items.blood`, `src/usage.blood` | Apps and commands, search, and what was opened for each query |
 | `src/calc.blood`, `src/units.blood` | The calculator: reading a question, units, money |
 | `src/when.blood` | Its other half: dates, time and time zones |
-| `src/calc_view.blood`, `src/calc.m` | How an answer looks, and what macOS and the internet know: rates, places, the region |
+| `src/calc_view.blood` | How an answer looks |
+| `src/rates.blood` | Exchange rates: fetching them and keeping the last ones |
+| `src/places.blood`, `src/zones.blood` | Where a place is and what time it has there. The names come from `swift scripts/zones.swift` |
 | `src/lang.blood` | Languages. Every text of the app stands where it is used, in all three |
 | `src/pins.blood` | Pinned apps |
 | `src/awake.blood` | When staying awake has to end |
@@ -59,7 +61,7 @@ Change the number in `VERSION` and push to `main`. GitHub Actions builds the app
 
 Without a certificate the signature is made anew each time. The app then can't update itself: it takes only a version signed by the team that signed it. So never publish an unsigned release after a signed one. After every update macOS then asks for the permissions again, and staying awake with the lid closed doesn't work. To sign with your own, add two repository secrets: `SIGN_P12`, the certificate with its key in base64, and `SIGN_PASSWORD`. The name in an Apple Development certificate is visible to everyone who downloads the app, and it is often an email address.
 
-## Notes on Blood 0.0.23
+## Notes on Blood 0.0.25
 
 - There is no backward compatibility before 1.0, so `scripts/bootstrap.sh` pins the compiler together with its SHA-256.
 - A buffer may be freed right after its last use (#717). Keep memory that C holds for longer with `defer keep(v)`.
@@ -70,3 +72,6 @@ Without a certificate the signature is made anew each time. The app then can't u
 - Only the topmost node with `on_input` gets the scroll wheel. It isn't passed on to the parent.
 - The `ui` package matches a shortcut by the letter in the current layout. `keys.m` puts the Latin one there.
 - The compiler's cache can't be inside a git repository.
+- `src/places.blood` and `src/rates.blood` call macOS straight from Blood, through the `objc` package. A selector, class or C function has to be listed in `ffi.symbols` in `src/package.blood`.
+- Check `src/main.blood`, not the whole workspace: that also checks the `objc` package, which refuses by design.
+- A block that keeps a `str` passes `check` and `test`, but not a release build. Keep a retained `NSString` instead.

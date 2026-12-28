@@ -132,7 +132,7 @@ fn Voice.finish(mut v: Voice) needs { Talk } {
 }
 ```
 
-What we learned on the way, rough spots included, is in [the notes on Blood 0.0.23](docs/building.md#notes-on-blood-0023).
+What we learned on the way, rough spots included, is in [the notes on Blood 0.0.25](docs/building.md#notes-on-blood-0025).
 
 ## Privacy
 
@@ -165,6 +165,7 @@ The script downloads the right Blood compiler, checks its SHA-256, runs the test
 - [Bloodlight](https://github.com/sutekimeppou/bloodlight) for how to show a panel without a flash.
 - [Console](https://github.com/traf/console) for the idea of staying awake with the lid closed.
 - [TinyASR](https://github.com/dkaraush/tinyasr) for speech that fits in 35 MB.
+- The [Unicode CLDR](https://cldr.unicode.org) for the names of countries and cities, under the [Unicode License](https://www.unicode.org/license.txt).
 
 ## License
 

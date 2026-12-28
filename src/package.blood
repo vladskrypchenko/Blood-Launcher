@@ -4,13 +4,19 @@ Package {
     entry: "blouncher.main"
     caps: [.Env, .Fs, .Stdio]
     deps: [
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
     ]
     ffi: Ffi {
-        symbols: ["mac_*", "db_*", "clip_*", "voice_*", "ask_*", "capsule_*", "keys_*", "setup_*", "update_*", "calc_*"]
+        symbols: ["mac_*", "db_*", "clip_*", "voice_*", "ask_*", "capsule_*", "keys_*", "setup_*", "update_*", "choose_code",
+            // Classes and messages of macOS that Blood calls itself.
+            "objc_autoreleasePoolPush", "objc_autoreleasePoolPop", "_Block_copy", "NS*", "objc_autorelease", "objc_retain", "objc_release", "alloc", "initWithBytes:length:encoding:", "UTF8String", "timeZoneWithName:", "secondsFromGMTForDate:", "resetSystemTimeZone", "systemTimeZone", "name", "dateWithTimeIntervalSince1970:"
+            "currentLocale", "countryCode", "decimalSeparator", "currencyCode", "dateFormatFromTemplate:options:locale:"
+            "URLWithString:", "ephemeralSessionConfiguration", "setURLCache:", "setTimeoutIntervalForRequest:", "mainQueue", "sessionWithConfiguration:delegate:delegateQueue:", "dataTaskWithURL:completionHandler:", "resume", "finishTasksAndInvalidate", "isKindOfClass:", "statusCode", "writeToFile:atomically:"
+        ]
         macos: Link {
-            c_sources: ["mac.m", "clip.m", "power.c", "db.c", "voice.m", "speech.m", "ask.m", "capsule.m", "keys.m", "setup.m", "update.m", "calc.m"]
+            c_sources: ["mac.m", "clip.m", "power.c", "db.c", "voice.m", "speech.m", "ask.m", "capsule.m", "keys.m", "setup.m", "update.m"]
             c_flags: ["-fobjc-arc", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-unguarded-availability-new"]
             frameworks: ["AppKit", "IOKit", "ServiceManagement", "ApplicationServices", "ImageIO", "NaturalLanguage", "QuartzCore", "QuickLookThumbnailing", "UniformTypeIdentifiers", "Vision", "AVFAudio", "AudioToolbox", "CoreAudio", "Carbon", "Security"]
             libs: ["sqlite3", "z"]

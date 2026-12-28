@@ -1,0 +1,212 @@
+/// The zones of places by their names, and how this Mac writes numbers and time. macOS is called without any C between.
+namespace blouncher
+
+/// An object of macOS, or a class.
+@derive(Copy)
+@repr(transparent)
+struct Obj { priv raw: u64 }
+
+extern service Place {
+    // Objects made between these two are let go at the second one.
+    fn pool() -> Obj = "objc_autoreleasePoolPush";
+    fn drain(pool: Obj) = "objc_autoreleasePoolPop";
+    @objc_class("NSString") fn strings() -> Obj
+    @objc("alloc") fn blank(c: Obj) -> Obj
+    @objc("initWithBytes:length:encoding:") fn string(blank: Obj, @ptr bytes: [u8], count: u64, encoding: u64) -> Obj
+    fn soon(o: Obj) -> Obj = "objc_autorelease";
+    @objc("UTF8String") fn utf8(text: Obj) -> Option<str>
+
+    @objc_class("NSTimeZone") fn zones() -> Obj
+    @objc("timeZoneWithName:") fn zone(c: Obj, name: Obj) -> Option<Obj>
+    @objc("secondsFromGMTForDate:") fn offset(zone: Obj, date: Obj) -> i64
+    @objc("resetSystemTimeZone") fn look_again(c: Obj)
+    @objc("systemTimeZone") fn own_zone(c: Obj) -> Obj
+    @objc("name") fn name(zone: Obj) -> Obj
+    @objc_class("NSDate") fn dates() -> Obj
+    @objc("dateWithTimeIntervalSince1970:") fn date(c: Obj, at: f64) -> Obj
+
+    @objc_class("NSLocale") fn locales() -> Obj
+    @objc("currentLocale") fn own_locale(c: Obj) -> Obj
+    @objc("countryCode") fn country(locale: Obj) -> Option<Obj>
+    @objc("decimalSeparator") fn separator(locale: Obj) -> Option<Obj>
+    @objc("currencyCode") fn money(locale: Obj) -> Option<Obj>
+    @objc_class("NSDateFormatter") fn formatters() -> Obj
+    @objc("dateFormatFromTemplate:options:locale:") fn format(c: Obj, template: Obj, options: u64, locale: Obj) -> Option<Obj>
+}
+
+/// Cities without a time zone of their own, and short names. They come before ZONES, and are written the same way.
+const MORE_PLACES: [str; 59] = [
+    "Europe/Kyiv|Kyiv|Київ|Киев|kiev|києві|києва|киеву"
+    "Europe/Kyiv|Lviv|Львів|Львов|львові|львова"
+    "Europe/Kyiv|Odesa|Одеса|Одесса|odessa"
+    "Europe/Kyiv|Kharkiv|Харків|Харьков|харкові|kharkov"
+    "Europe/Kyiv|Dnipro|Дніпро|Днепр"
+    "Europe/Kyiv|Ivano-Frankivsk|Івано-Франківськ|Ивано-Франковск"
+    "America/Los_Angeles|San Francisco|Сан-Франциско|Сан-Франциско|sf|california|каліфорнія|калифорния|silicon valley"
+    "America/Los_Angeles|Los Angeles|Лос-Анджелес|Лос-Анджелес|la|лос анджелес"
+    "America/Los_Angeles|Seattle|Сіетл|Сиэтл"
+    "America/Los_Angeles|Las Vegas|Лас-Вегас|Лас-Вегас|vegas"
+    "America/Los_Angeles|San Diego|Сан-Дієго|Сан-Диего"
+    "America/New_York|New York|Нью-Йорк|Нью-Йорк|nyc|ny|usa|us|сша"
+    "America/New_York|Washington|Вашингтон|Вашингтон|dc|washington dc"
+    "America/New_York|Boston|Бостон|Бостон"
+    "America/New_York|Miami|Маямі|Майами|florida|флорида|флорида"
+    "America/New_York|Atlanta|Атланта|Атланта"
+    "America/New_York|Philadelphia|Філадельфія|Филадельфия"
+    "America/Chicago|Austin|Остін|Остин"
+    "America/Chicago|Dallas|Даллас|Даллас|texas|техас"
+    "America/Chicago|Houston|Х'юстон|Хьюстон"
+    "America/Toronto|Montreal|Монреаль|Монреаль|ottawa|оттава"
+    "America/Sao_Paulo|Rio de Janeiro|Ріо-де-Жанейро|Рио-де-Жанейро|rio"
+    "Europe/Berlin|Munich|Мюнхен|Мюнхен|münchen"
+    "Europe/Berlin|Hamburg|Гамбург|Гамбург"
+    "Europe/Berlin|Frankfurt|Франкфурт|Франкфурт"
+    "Europe/Berlin|Cologne|Кельн|Кёльн|köln"
+    "Europe/Berlin|Düsseldorf|Дюссельдорф|Дюссельдорф"
+    "Europe/Madrid|Barcelona|Барселона|Барселона|valencia|валенсия|валенсія"
+    "Europe/Rome|Milan|Мілан|Милан|milano"
+    "Europe/Zurich|Geneva|Женева|Женева"
+    "Europe/Warsaw|Kraków|Краків|Краков|кракові|cracow"
+    "Europe/Warsaw|Wrocław|Вроцлав|Вроцлав|wroclaw"
+    "Europe/Warsaw|Gdańsk|Гданськ|Гданьск"
+    "Europe/London|Edinburgh|Единбург|Эдинбург|england|англия|англія|uk|manchester|манчестер"
+    "Europe/Moscow|Saint Petersburg|Санкт-Петербург|Санкт-Петербург|st petersburg|spb|питер|петербург"
+    "Europe/Istanbul|Ankara|Анкара|Анкара|antalya|анталья|анталія"
+    "Asia/Jerusalem|Tel Aviv|Тель-Авів|Тель-Авив|тель авіві"
+    "Asia/Dubai|Abu Dhabi|Абу-Дабі|Абу-Даби|uae|оаэ|оае"
+    "Asia/Shanghai|Beijing|Пекін|Пекин|shenzhen|шэньчжэнь|шеньчжень|guangzhou|гуанчжоу"
+    "Asia/Kolkata|Mumbai|Мумбаї|Мумбаи"
+    "Asia/Kolkata|Delhi|Делі|Дели|new delhi|нью дели|bangalore|бангалор"
+    "Asia/Tokyo|Osaka|Осака|Осака|kyoto|киото|кіото"
+    "Asia/Makassar|Bali|Балі|Бали|denpasar"
+    "Asia/Bangkok|Phuket|Пхукет|Пхукет|pattaya|паттайя"
+    "Asia/Ho_Chi_Minh|Hanoi|Ханой|Ханой|nha trang|нячанг"
+    "Africa/Johannesburg|Cape Town|Кейптаун|Кейптаун"
+    "Pacific/Honolulu|Hawaii|Гаваї|Гавайи|гавайях"
+    "Asia/Almaty|Astana|Астана|Астана"
+    "GMT|UTC|UTC|UTC|gmt|z|zulu"
+    "America/Los_Angeles|PT|PT|PT|pst|pdt|pacific|pacific time"
+    "America/New_York|ET|ET|ET|est|edt|eastern|eastern time"
+    "America/Chicago|CT|CT|CT|cst|cdt|central time"
+    "America/Denver|MT|MT|MT|mst|mdt|mountain time"
+    "Europe/Paris|CET|CET|CET|cest"
+    "Europe/Kyiv|EET|EET|EET|eest"
+    "Europe/London|BST|BST|BST"
+    "Europe/Moscow|MSK|MSK|MSK|мск"
+    "Asia/Kolkata|IST|IST|IST"
+    "Asia/Tokyo|JST|JST|JST"
+]
+
+const UTF8: u64 = 4
+
+/// `text` for macOS, until the pool is drained.
+priv fn ns(text: str) -> Obj needs { Place } { let bytes = std.bytes.of_str(text); Place.soon(Place.string(Place.blank(Place.strings()), bytes, bytes.len(), UTF8)) }
+
+priv fn text_of(o: Option<Obj>) -> str needs { Place } { if o is .Some(text) { Place.utf8(text) ?? "" } else { "" } }
+
+/// Seconds that the clocks of `zone` are ahead of UTC at the moment `at`.
+fn offset(zone: str, at: i64) -> i64 needs { Place } {
+    let pool = Place.pool()
+    defer Place.drain(pool)
+    if Place.zone(Place.zones(), ns(zone)) is .Some(z) { Place.offset(z, Place.date(Place.dates(), at.to_f64())) } else { 0 }
+}
+
+/// What this Mac says about itself.
+fn World.here(now: i64, ui: Lang) -> World needs { Place } {
+    let pool = Place.pool()
+    defer Place.drain(pool)
+    Place.look_again(Place.zones())
+    let here = Place.own_locale(Place.locales())
+    let money = text_of(Place.money(here))
+    World {
+        now, ui
+        zone: text_of(.Some(Place.name(Place.own_zone(Place.zones()))))
+        land: text_of(Place.country(here))
+        comma: text_of(Place.separator(here)) == ","
+        money: if money.len() > 0 { money } else { "USD" }
+        twelve: std.text.contains(text_of(Place.format(Place.formatters(), ns("j"), 0, here)), "a")
+    }
+}
+
+/// A small letter without its accent. A hyphen is a space, as names are typed with either.
+priv fn unaccented(c: u32) -> u32 {
+    if c < 128 { return if c == '-' { 32 } else { c } }
+    if c == '’' { return 39 }
+    // Most letters by far.
+    if c > 0x42f && c < 0x450 && c != 'й' { return c }
+    for row in ACCENTS {
+        let first: u32 = 0
+        for each in row.chars() { let l: u32 = each; if first == 0 { first = l } else if l == c { return first } }
+    }
+    c
+}
+
+/// Each letter, and then those that are it with an accent.
+const ACCENTS: [str; 31] = [
+    "aàáâãäåāăąǻấắ", "cçćĉċčḉ", "dď", "eèéêëēĕėęě", "gĝğġģ", "hĥ", "iìíîïĩīĭįḯ", "jĵ", "kķ", "lĺļľ", "nñńņň", "oòóôõöōŏő", "rŕŗř", "sśŝşšș", "tţť", "uùúûüũūŭůűųǘṹứ", "wŵ", "yýÿŷ", "zźżž"
+    "аӑӓ", "гѓ", "еѐёӗ", "жӂӝ", "зӟ", "ийѝӣӥ", "кќ", "оӧ", "уўӯӱӳ", "чӵ", "ыӹ", "ії"
+]
+
+priv fn letters_of(name: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    // An accent may also be a letter of its own after the one it belongs to.
+    for each in std.text.lower(name).chars() { let c: u32 = each; if c < 0x300 || c > 0x36f { out.push(unaccented(c)) } }
+    out
+}
+
+/// How many letters two names share from the start.
+priv fn shared(a: Vec<u32>, b: Vec<u32>) -> u64 {
+    let n: u64 = 0
+    while n < a.len() && n < b.len() && a[n] == b[n] { n = n + 1 }
+    n
+}
+
+priv fn before(a: Vec<u32>, b: Vec<u32>) -> bool { let n = shared(a, b); if n < a.len() && n < b.len() { a[n] < b[n] } else { a.len() < b.len() } }
+
+/// "utc+3", "gmt -5:30", in small letters.
+priv fn plain_offset(name: str) -> Option<(str, str)> {
+    if !std.text.starts_with(name, "utc") && !std.text.starts_with(name, "gmt") { return .None }
+    let rest = std.text.trim(std.text.replace(name[3..].clone(), "−", "-"))
+    let sign = if std.text.starts_with(rest, "+") { "+" } else if std.text.starts_with(rest, "-") { "-" } else { return .None }
+    let parts = std.text.split(std.text.trim(rest[1..]), ":")
+    if parts.len() > 2 || parts[0].len() > 2 || parts.len() == 2 && parts[1].len() != 2 { return .None }
+    let hours = digits(parts[0]) ?? 99
+    let minutes = if parts.len() == 2 { digits(parts[1]) ?? 99 } else { 0 }
+    if hours > 14 || minutes > 59 { return .None }
+    .Some(("GMT$sign${two(hours)}${two(minutes)}", if minutes > 0 { "UTC$sign$hours:${two(minutes)}" } else { "UTC$sign$hours" }))
+}
+
+priv fn digits(s: str) -> Option<i64> {
+    let n: i64 = 0
+    for c in s.chars() { if c < '0' || c > '9' { return .None }; n = n * 10 + (c - '0').to_i64() }
+    if s.len() > 0 { .Some(n) } else { .None }
+}
+
+/// The time zone of a place and the name of the place, as in "время в Токио".
+fn zone_of(name: str, ui: Lang) -> Option<(str, str)> {
+    let typed = std.text.trim(std.text.lower(name))
+    if plain_offset(typed) is .Some(shift) { return .Some(shift) }
+    let want = letters_of(typed)
+    if want.len() < 2 { return .None }
+    // "в Лондоне", "у Варшаві": the end of a name changes with its case.
+    let bends = want[0] >= 0x400 && want[0] < 0x530 && want.len() > 3
+    let best: Option<str> = .None
+    let most: u64 = 0
+    let nearest: Vec<u32> = []
+    for i in 0..(MORE_PLACES.len() + ZONES.len()) {
+        let row = std.text.split(if i < MORE_PLACES.len() { MORE_PLACES[i] } else { ZONES[i - MORE_PLACES.len()] }, "|")
+        for at in 1..row.len() {
+            if row[at].len() == 0 { continue }
+            let first: u32 = std.text.lower_char(std.text.decode_char(row[at], 0).c)
+            if unaccented(first) != want[0] { continue }
+            let key = letters_of(row[at])
+            let same = shared(want, key)
+            if same == want.len() && same == key.len() { return .Some(named(row, ui)) }
+            if !bends || same < 3 || same + 2 < key.len() || same + 3 < want.len() { continue }
+            if same > most || same == most && before(key, nearest) { most = same; best = .Some(std.text.join(row, "|")); nearest = key }
+        }
+    }
+    if best is .Some(row) { .Some(named(std.text.split(row, "|"), ui)) } else { .None }
+}
+
+priv fn named(row: Vec<str>, ui: Lang) -> (str, str) { (row[0].clone(), row[1 + ui.code()].clone()) }

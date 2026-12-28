@@ -1,0 +1,36 @@
+namespace blouncher
+
+test "rates of money" {
+    provide { std.sys.Host } {
+        let folder = std.sys.Env.var("TMPDIR") ?? "/tmp"
+        let path = "$folder/blouncher-rates-test.json"
+        let good = "{\"date\": \"2026-12-28\", \"usd\": {\"eur\": 0.9, \"uah\": 45, \"odd\": null, \"none\": 0}}\n"
+        std.sys.Fs.remove(path) catch { _ => {} }
+        std.sys.Fs.remove("$path.new") catch { _ => {} }
+        let r = Rates.at(path, .None)
+        // Nothing is kept yet, so the first host is asked.
+        r.look(1000)
+        assert r.asked == .Some(0) && r.unsent && !r.failed
+        // It sends something else, so the next one is.
+        r.unsent = false
+        std.sys.Fs.write_atomic("$path.new", std.bytes.of_str("<html>").view_of()) catch { _ => { assert false } }
+        assert !r.take(1000) && r.asked == .Some(1) && r.unsent
+        std.sys.Fs.write_atomic("$path.new", std.bytes.of_str(good).view_of()) catch { _ => { assert false } }
+        assert r.take(1000) && r.asked == .None && r.day == "2026-12-28"
+        assert (r.of.lookup("UAH") ?? 0.0) == 45.0 && r.of.lookup("ODD") == .None && r.of.lookup("NONE") == .None
+        // They are good for half a day.
+        r.look(1000 + RATES_EVERY - 1)
+        assert r.asked == .None
+        r.look(1000 + RATES_EVERY)
+        assert r.asked == .Some(0)
+        // Neither host answers: the old ones stay, and there is a rest before the next try.
+        assert !r.take(50000) && r.take(50000) && r.failed && r.of.len() == 2
+        r.look(50000 + RATES_AGAIN - 1)
+        assert r.asked == .None
+        // The next start reads the file.
+        let next = Rates.at(path, .None)
+        next.look(0)
+        assert next.asked == .None && next.day == "2026-12-28"
+        std.sys.Fs.remove(path) catch { _ => {} }
+    }
+}

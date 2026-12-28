@@ -8,7 +8,7 @@ VERSION=$(<VERSION)
 ./scripts/bootstrap.sh
 blood=.tools/blood-0.0.25/blood
 export BLOOD_CACHE_MAX_GB=2
-$blood check
+$blood check src/main.blood
 $blood test
 app=build/$NAME.app/Contents
 mkdir -p $app/MacOS $app/Resources/{en,uk,ru}.lproj

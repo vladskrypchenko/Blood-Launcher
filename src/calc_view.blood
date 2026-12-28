@@ -6,14 +6,14 @@ const CARD_H: f32 = 118.0
 const CARD_ROWS: u64 = 3
 
 /// The answer to `query`, about time or about numbers. Rates of money are looked up only for a question that needs them.
-fn answered(query: str, mut w: World, mut fresh_rates: bool) -> Option<Answer> needs { Place, Clip } {
+fn answered(query: str, mut w: World, mut fresh_rates: bool, mut rates: Rates) -> Option<Answer> needs { std.sys.Fs, Place } {
     if time_answer(query, w) is .Some(a) { return .Some(a) }
     let out = worked_out(query, w)
     let .Some(first) = out.clone() else { return .None }
     if !first.money { return out }
-    if !fresh_rates { fresh_rates = true; w.learn_rates(); out = worked_out(query, w) }
+    if !fresh_rates { fresh_rates = true; rates.look(w.now); w.learn_rates(rates); out = worked_out(query, w) }
     let .Some(a) = out else { return .None }
-    if a.waits { a.note = if Place.rates_failed() == 1 { w.ui.say("No exchange rates. Check the internet", "Немає курсів валют. Перевір інтернет", "Нет курсов валют. Проверь интернет") } else { w.ui.say("Getting the exchange rates…", "Отримую курси валют…", "Получаю курсы валют…") } }
+    if a.waits { a.note = if rates.failed { w.ui.say("No exchange rates. Check the internet", "Немає курсів валют. Перевір інтернет", "Нет курсов валют. Проверь интернет") } else { w.ui.say("Getting the exchange rates…", "Отримую курси валют…", "Получаю курсы валют…") } }
     .Some(a)
 }
 

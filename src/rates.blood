@@ -1,0 +1,128 @@
+/// What money costs today. The rates are downloaded only when somebody asks about money, and kept in a file.
+namespace blouncher
+
+/// Rates change once a day. After a failure the source is left alone for a while. In seconds.
+const RATES_EVERY: i64 = 12 * 3600
+const RATES_AGAIN: i64 = 60
+
+/// The same file from two hosts.
+const RATE_HOSTS: [str; 2] = ["https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.min.json", "https://latest.currency-api.pages.dev/v1/currencies/usd.min.json"]
+
+extern service Net {
+    /// Wakes Blood up with a code, as mac.m does.
+    fn tell(code: u32) = "choose_code";
+    fn keep(o: Obj) -> Obj = "objc_retain";
+    fn let_go(o: Obj) = "objc_release";
+    @objc_class("NSURL") fn urls() -> Obj
+    @objc("URLWithString:") fn url(c: Obj, text: Obj) -> Option<Obj>
+    @objc_class("NSURLSessionConfiguration") fn configurations() -> Obj
+    // Keeps nothing on disk.
+    @objc("ephemeralSessionConfiguration") fn private_one(c: Obj) -> Obj
+    @objc("setURLCache:") fn set_cache(how: Obj, cache: Option<Obj>)
+    @objc("setTimeoutIntervalForRequest:") fn set_timeout(how: Obj, seconds: f64)
+    @objc_class("NSOperationQueue") fn queues() -> Obj
+    @objc("mainQueue") fn main_queue(c: Obj) -> Obj
+    @objc_class("NSURLSession") fn sessions() -> Obj
+    @objc("sessionWithConfiguration:delegate:delegateQueue:") fn session(c: Obj, how: Obj, delegate: Option<Obj>, queue: Obj) -> Obj
+    @objc("dataTaskWithURL:completionHandler:") fn task(session: Obj, url: Obj, done: objc.OnceBlock<fn(Option<Obj>, Option<Obj>, Option<Obj>) -> ()>) -> Obj
+    @objc("resume") fn resume(task: Obj)
+    @objc("finishTasksAndInvalidate") fn end(session: Obj)
+    @objc_block("once") fn done(f: (Option<Obj>, Option<Obj>, Option<Obj>) -> ()) -> objc.OnceBlock<fn(Option<Obj>, Option<Obj>, Option<Obj>) -> ()>
+    @objc_class("NSHTTPURLResponse") fn web_answers() -> Obj
+    @objc("isKindOfClass:") fn is_a(o: Obj, c: Obj) -> bool
+    @objc("statusCode") fn status(answer: Obj) -> i64
+    @objc("writeToFile:atomically:") fn write(data: Obj, path: Obj, whole: bool) -> bool
+}
+
+@derive(std.Json)
+struct RateList { date: str, usd: Map<str, Option<f64>> }
+
+struct Rates {
+    path: str = ""
+    hosts: Vec<str> = []
+    /// The day of these rates, like "2026-12-28", and how much of each money a dollar buys, by code.
+    day: str = ""
+    of: Map<str, f64> = Map.new()
+    read: bool = false
+    /// The host whose answer is awaited, and whether it is still to be asked.
+    asked: Option<u64> = .None
+    unsent: bool = false
+    /// Whether the last try to get them failed.
+    failed: bool = false
+    /// No newer ones are looked for before this moment.
+    rest: i64 = 0
+}
+
+/// Keeps the rates in the file at `path`. A test names a host of its own.
+fn Rates.at(path: str, host: Option<str>) -> Rates { Rates { path: path.clone(), hosts: if host is .Some(h) { [h.clone()] } else { [h.clone() for h in RATE_HOSTS] } } }
+
+/// Where a download is put until it is seen to be rates.
+priv fn Rates.fresh(r: Rates) -> str { "${r.path}.new" }
+
+/// Reads the file at `path`. Returns whether these are rates.
+priv fn Rates.load(mut r: Rates, path: str) -> bool needs { std.sys.Fs } {
+    let list = std.json.decode<RateList>(std.sys.Fs.read_text(path) ?? "") catch { _ => { return false } }
+    let of: Map<str, f64> = Map.new()
+    for each in list.usd.entries() { if each.1 is .Some(rate) { if rate > 0.0 { of.insert(std.text.ascii_upper_str(each.0), rate) } } }
+    if of.lookup("EUR") == .None { return false }
+    r.of = of
+    r.day = list.date.clone()
+    true
+}
+
+/// Wants newer rates when these are old.
+fn Rates.look(mut r: Rates, now: i64) needs { std.sys.Fs } {
+    if !r.read {
+        r.read = true
+        let path = r.path.clone()
+        if r.load(path) { let at = std.sys.Fs.stat(path) catch { _ => { return } }; r.rest = at.modified.ns / 1000000000 + RATES_EVERY }
+    }
+    if r.asked == .None && now >= r.rest && r.hosts.len() > 0 { r.asked = .Some(0); r.unsent = true }
+}
+
+/// Asks for the rates that are wanted. CODE_RATES comes when there is an answer.
+fn Rates.ask(mut r: Rates) needs { Place, Net, objc.BlockRuntime } {
+    if !r.unsent { return }
+    r.unsent = false
+    if r.asked is .Some(at) { fetch(r.hosts[at], r.fresh()) }
+}
+
+/// Takes the answer. Returns false when the next host has to be asked first.
+fn Rates.take(mut r: Rates, now: i64) -> bool needs { std.sys.Fs } {
+    let .Some(at) = r.asked else { return true }
+    let path = r.fresh()
+    if r.load(path) {
+        std.sys.Fs.rename(path, r.path) catch { _ => {} }
+        r.failed = false
+        r.rest = now + RATES_EVERY
+    } else {
+        std.sys.Fs.remove(path) catch { _ => {} }
+        if at + 1 < r.hosts.len() { r.asked = .Some(at + 1); r.unsent = true; return false }
+        r.failed = true
+        r.rest = now + RATES_AGAIN
+    }
+    r.asked = .None
+    true
+}
+
+/// Downloads `from` into the file `to`, which isn't there after a failure.
+priv fn fetch(from: str, to: str) needs { Place, Net, objc.BlockRuntime } {
+    let pool = Place.pool()
+    defer Place.drain(pool)
+    let .Some(url) = Net.url(Net.urls(), ns(from)) else { Net.tell(CODE_RATES); return }
+    let how = Net.private_one(Net.configurations())
+    Net.set_cache(how, .None)
+    Net.set_timeout(how, 10.0)
+    let session = Net.session(Net.sessions(), how, .None, Net.main_queue(Net.queues()))
+    // Blood 0.0.25 can't build a block that takes a `str` along.
+    let path = Net.keep(ns(to))
+    let done = Net.done() { data, answer, error =>
+        let fine = error is .None && if answer is .Some(a) { !Net.is_a(a, Net.web_answers()) || Net.status(a) == 200 } else { false }
+        if fine { if data is .Some(d) { let _ = Net.write(d, path, true) } }
+        Net.let_go(path)
+        Net.tell(CODE_RATES)
+    }
+    defer objc.once_block_release(move done)
+    Net.resume(Net.task(session, url, done))
+    Net.end(session)
+}
