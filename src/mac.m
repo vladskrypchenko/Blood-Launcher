@@ -38,11 +38,6 @@ NSString *text(const uint8_t *bytes, size_t len) {
 uint64_t g_language;
 NSString *say(NSString *en, NSString *uk, NSString *ru) { return g_language == 1 ? uk : g_language == 2 ? ru : en; }
 
-int64_t mac_now(void) { return (int64_t)time(NULL); }
-
-/// Milliseconds, to move things by.
-int64_t mac_ticks(void) { return (int64_t)(CACurrentMediaTime() * 1000); }
-
 /// Whether the menu shows the mini mode as chosen.
 static bool g_mini;
 void mac_set_mini(uint64_t on) { g_mini = on; }
@@ -52,7 +47,7 @@ void choose_code(uint32_t code) { (void)!write(g_pipe[1], &code, sizeof(code)); 
 static NSString *awake_title(void) {
     if (!g_awake) return say(@"Sleep is allowed", @"Сон дозволено", @"Сон разрешён");
     if (g_until == 0) return say(@"Awake until you turn it off", @"Не засинає, поки не вимкнеш", @"Не засыпает, пока не выключишь");
-    int64_t minutes = MAX(1, (g_until - mac_now() + 59) / 60);
+    int64_t minutes = MAX(1, (g_until - time(NULL) + 59) / 60);
     if (minutes < 60) return [NSString stringWithFormat:say(@"Awake for %lld more min", @"Не засинає ще %lld хв", @"Не засыпает ещё %lld мин"), minutes];
     return [NSString stringWithFormat:say(@"Awake for %lld h %lld min", @"Не засинає ще %lld год %lld хв", @"Не засыпает ещё %lld ч %lld мин"), minutes / 60, minutes % 60];
 }
@@ -171,9 +166,6 @@ static CALayer *metal_layer(CALayer *layer) {
     return nil;
 }
 
-/// Whether macOS is asked to move less.
-uint64_t mac_calm(void) { return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion; }
-
 /// Goes through the animator even when at once, as that is what stops a fade still running.
 static void fade(CGFloat to, NSTimeInterval seconds) {
     [NSAnimationContext runAnimationGroup:^(NSAnimationContext *how) { how.duration = seconds; g_panel.animator.alphaValue = to; }];
@@ -182,7 +174,7 @@ static void fade(CGFloat to, NSTimeInterval seconds) {
 /// The panel grows into place as it fades in. It has the keyboard from the start, so nothing typed waits for this.
 static void arrive(void) {
     fade(1, 0.12);
-    if (mac_calm()) return;
+    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
     CALayer *layer = g_panel.contentView.layer;
     CGSize size = layer.bounds.size;
     CGPoint middle = CGPointMake(size.width * (0.5 - layer.anchorPoint.x), size.height * (0.5 - layer.anchorPoint.y));
@@ -336,12 +328,6 @@ void mac_pick(const uint8_t *bytes, size_t len, uint64_t place) {
     }
 }
 
-/// The next menu code, or 0 when there is none.
-uint32_t mac_next_choice(void) {
-    uint32_t code = 0;
-    return read(g_pipe[0], &code, sizeof(code)) == sizeof(code) ? code : 0;
-}
-
 static void lid_over(int64_t reason) {
     if (g_helper) xpc_connection_cancel(g_helper);
     g_helper = nil;
@@ -459,23 +445,6 @@ uint64_t mac_set_awake(uint64_t on, int64_t until, uint64_t lid) {
     }
 }
 
-uint64_t mac_battery(void) { return power_battery(); }
-
-uint64_t mac_has_lid(void) { return power_has_lid(); }
-
-/// Where a width x height panel goes on the pointer's screen: centered, its top a fifth of the way down.
-void mac_panel_origin(float width, float height, float *x, float *y) {
-    @autoreleasepool {
-        NSScreen *screen = NSScreen.mainScreen;
-        for (NSScreen *each in NSScreen.screens) {
-            if (NSMouseInRect(NSEvent.mouseLocation, each.frame, NO)) screen = each;
-        }
-        NSRect area = screen.visibleFrame;
-        *x = (float)round(NSMidX(area) - width / 2);
-        *y = (float)round(NSMaxY(area) - NSHeight(area) / 5 - height);
-    }
-}
-
 bool draw_pixels(uint8_t *out, size_t w, size_t h, void (^draw)(CGContextRef ctx)) {
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGContextRef ctx = CGBitmapContextCreate(out, w, h, 8, w * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
@@ -504,13 +473,5 @@ uint64_t mac_icon(const uint8_t *path, size_t path_len, uint8_t *out, size_t out
             [icon drawInRect:NSMakeRect(0, 0, side, side)];
             [NSGraphicsContext restoreGraphicsState];
         });
-    }
-}
-
-void mac_open(const uint8_t *path, size_t path_len) {
-    @autoreleasepool {
-        [NSWorkspace.sharedWorkspace openApplicationAtURL:[NSURL fileURLWithPath:text(path, path_len)]
-                                            configuration:NSWorkspaceOpenConfiguration.configuration
-                                        completionHandler:nil];
     }
 }

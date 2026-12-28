@@ -2,27 +2,6 @@
 /// Hotkeys come from keys.m, through the pipe like everything else from outside.
 namespace blouncher
 
-extern service Mac {
-    fn now() -> i64 = "mac_now";
-    fn start() -> i32 = "mac_start";
-    fn next_choice() -> u32 = "mac_next_choice";
-    fn set_awake(on: u64, until: i64, lid: u64) -> u64 = "mac_set_awake";
-    fn lid_waits() -> u64 = "mac_lid_waits";
-    fn has_lid() -> u64 = "mac_has_lid";
-    fn battery() -> u64 = "mac_battery";
-    fn panel_origin(width: f32, height: f32, mut x: f32, mut y: f32) = "mac_panel_origin";
-    fn icon(path: [u8], mut out: [u8], side: u64) -> u64 = "mac_icon";
-    fn open(path: [u8]) = "mac_open";
-    fn set_shown(shown: u64) = "mac_set_shown";
-    fn set_icon(shown: u64) = "mac_set_icon";
-    fn calm() -> u64 = "mac_calm";
-    fn menu() = "mac_menu";
-    fn look() -> u64 = "mac_look";
-    fn pick(lines: [u8], place: u64) = "mac_pick";
-    fn ticks() -> i64 = "mac_ticks";
-    fn set_mini(on: u64) = "mac_set_mini";
-}
-
 const PANEL_W: f32 = 750.0
 const PANEL_H: f32 = 475.0
 /// The search field, which is all there is of a folded panel.
@@ -254,7 +233,7 @@ fn appear(mut s: State, screen: Screen, beside: bool) needs { std.sys.Fs, Mac, P
     s.height_to = size.h
     s.fresh = true
     s.glides = false
-    s.calm = Mac.calm() == 1
+    s.calm = Mac.calm()
     if !s.visible { s.focused = false }
     s.visible = true
 }
@@ -634,7 +613,7 @@ fn run_item(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
     let query = s.query.clone()
     if action != .Clips && action != .Texts && action != .Update && action != .Mini { hide(mut s) }
     match action {
-        .Open => Mac.open(std.bytes.of_str(key).view_of())
+        .Open => Mac.open(key)
         .Awake(minutes, lid) => set_awake(mut s, Awake.start(minutes, lid, now))
         .Sleep => set_awake(mut s, .Off)
         .Clips => show(mut s, .Clips, mut cmds)
@@ -763,7 +742,7 @@ fn on_work(mut s: State, msg: WorkMsg) needs { std.sys.Fs, Mac, Place, Clip, Tal
 
 /// Takes everything the pipe has: menu choices and news of the clipboard.
 fn on_pipe(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Db, Talk, Host, Ask, Upd } {
-    let code = Mac.next_choice()
+    let code = Mac.next_choice(s.pipe_fd)
     let listed = s.visible && s.screen == .Clips
     while code != 0 {
         if code == MENU_OPEN { if !s.visible { cmds.send(.Toggle(.Apps)) } }
@@ -806,7 +785,7 @@ fn on_pipe(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Std
         }
         else if code >= MENU_LID { set_awake(mut s, Awake.start((code - MENU_LID).to_u64(), true, Mac.now())) }
         else if code >= MENU_AWAKE { set_awake(mut s, Awake.start((code - MENU_AWAKE).to_u64(), false, Mac.now())) }
-        code = Mac.next_choice()
+        code = Mac.next_choice(s.pipe_fd)
     }
     // The new version is in place and opens once this one is gone, but not in the middle of a sentence.
     if s.news.state == UPDATE_READY && s.voice.phase == .Off { cmds.quit() }

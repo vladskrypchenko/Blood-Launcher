@@ -1,0 +1,8 @@
+namespace blouncher
+
+test "the panel stands in the middle of its screen, a fifth down" {
+    let left = Area { x: -1920.0, y: 100.0, w: 1920.0, h: 1000.0 }
+    let spot = left.place(750.0, 475.0)
+    assert spot.0 == -1335.0 && spot.1 == 425.0
+    assert left.holds(Spot { x: -1920.0, y: 1100.0 }) && !left.holds(Spot { x: 0.0, y: 500.0 }) && !left.holds(Spot { x: -5.0, y: 100.0 })
+}

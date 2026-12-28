@@ -47,7 +47,8 @@ For checks, `BLOUNCHER_DATA=folder` keeps the data apart, `BLOUNCHER_PASTEBOARD=
 | `src/update.blood`, `src/update.m` | Finding a newer version and putting it in place |
 | `src/voice.blood` | Dictation and translation: what each key and event does, and what the model is told |
 | `src/pictures.blood` | Icons and thumbnails in video memory |
-| `src/mac.m`, `src/keys.m`, `src/setup.m` | Menu bar, launching, global shortcuts, permissions |
+| `src/mac.blood` | Clocks, screens and launching, called straight from Blood |
+| `src/mac.m`, `src/keys.m`, `src/setup.m` | Menu bar, the panel, staying awake, global shortcuts, permissions |
 | `src/clip.m` | The macOS clipboard and pasting |
 | `src/voice.m`, `src/speech.m`, `src/capsule.m` | Microphone, recognition, the pill |
 | `src/ask.m` | Claude through Claude Code or its API, ChatGPT through `codex app-server`, and the Keychain |
@@ -73,6 +74,6 @@ Without a certificate the signature is made anew each time. The app then can't u
 - Only the topmost node with `on_input` gets the scroll wheel. It isn't passed on to the parent.
 - The `ui` package matches a shortcut by the letter in the current layout. `keys.m` puts the Latin one there.
 - The compiler's cache can't be inside a git repository.
-- `src/base.blood`, `src/places.blood` and `src/rates.blood` call macOS straight from Blood, through the `objc` package. A selector, class or C function has to be listed in `ffi.symbols` in `src/package.blood`.
+- `src/base.blood`, `src/mac.blood`, `src/places.blood` and `src/rates.blood` call macOS straight from Blood, through the `objc` package. A selector, class or C function has to be listed in `ffi.symbols` in `src/package.blood`.
 - Check `src/main.blood`, not the whole workspace: that also checks the `objc` package, which refuses by design.
 - A block that keeps a `str` passes `check` and `test`, but not a release build. Keep a retained `NSString` instead.

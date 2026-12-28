@@ -1,0 +1,90 @@
+/// The Mac around the app: its clocks, screens and apps, and what mac.m does with the panel, the menus and sleep.
+namespace blouncher
+
+/// As macOS has them: from the bottom left corner up.
+@derive(Copy)
+@repr(C)
+struct Spot { x: f64, y: f64 }
+@derive(Copy)
+@repr(C)
+struct Area { x: f64, y: f64, w: f64, h: f64 }
+
+extern service Mac {
+    fn start() -> i32 = "mac_start";
+    fn set_awake(on: u64, until: i64, lid: u64) -> u64 = "mac_set_awake";
+    fn lid_waits() -> u64 = "mac_lid_waits";
+    fn has_lid() -> u64 = "power_has_lid";
+    fn battery() -> u64 = "power_battery";
+    fn icon(path: [u8], mut out: [u8], side: u64) -> u64 = "mac_icon";
+    fn set_shown(shown: u64) = "mac_set_shown";
+    fn set_icon(shown: u64) = "mac_set_icon";
+    fn menu() = "mac_menu";
+    fn look() -> u64 = "mac_look";
+    fn pick(lines: [u8], place: u64) = "mac_pick";
+    fn set_mini(on: u64) = "mac_set_mini";
+
+    fn time(out: u64) -> i64 = "time";
+    fn seconds_up() -> f64 = "CACurrentMediaTime";
+    fn read(from: i32, @ptr mut out: [u32], bytes: u64) -> i64 = "read";
+    @objc_class("NSWorkspace") fn workspaces() -> Obj
+    @objc("sharedWorkspace") fn workspace(c: Obj) -> Obj
+    @objc("accessibilityDisplayShouldReduceMotion") fn moves_less(workspace: Obj) -> bool
+    @objc_class("NSWorkspaceOpenConfiguration") fn openings() -> Obj
+    @objc("configuration") fn opening(c: Obj) -> Obj
+    @objc("openApplicationAtURL:configuration:completionHandler:") fn launch(workspace: Obj, app: Obj, how: Obj, done: Option<Obj>)
+    @objc_class("NSURL") fn addresses() -> Obj
+    @objc("fileURLWithPath:") fn file(c: Obj, path: Obj) -> Obj
+    @objc_class("NSEvent") fn events() -> Obj
+    @objc("mouseLocation") fn pointer(c: Obj) -> Spot
+    @objc_class("NSScreen") fn displays() -> Obj
+    @objc("screens") fn screens(c: Obj) -> Obj
+    @objc("mainScreen") fn main_screen(c: Obj) -> Option<Obj>
+    @objc("count") fn count(list: Obj) -> u64
+    @objc("objectAtIndex:") fn at(list: Obj, i: u64) -> Obj
+    @objc("frame") fn frame(screen: Obj) -> Area
+    @objc("visibleFrame") fn free_area(screen: Obj) -> Area
+}
+
+/// Unix seconds.
+fn Mac.now() -> i64 needs { Mac } { Mac.time(0) }
+
+/// Milliseconds, to move things by.
+fn Mac.ticks() -> i64 needs { Mac } { (Mac.seconds_up() * 1000.0).to_i64() }
+
+/// Whether macOS is asked to move less.
+fn Mac.calm() -> bool needs { Mac } { Mac.moves_less(Mac.workspace(Mac.workspaces())) }
+
+/// The next code from the pipe of mac.m, or 0 when there is none.
+fn Mac.next_choice(pipe: i32) -> u32 needs { Mac } {
+    let code: Vec<u32> = [0u32]
+    if Mac.read(pipe, mut code, 4) == 4 { code[0] } else { 0 }
+}
+
+/// Opens the app at `path`.
+fn Mac.open(path: str) needs { Mac, Place } {
+    let pool = Place.pool()
+    defer Place.drain(pool)
+    Mac.launch(Mac.workspace(Mac.workspaces()), Mac.file(Mac.addresses(), ns(path)), Mac.opening(Mac.openings()), .None)
+}
+
+/// Whether `p` is on this screen. The top line belongs to it and the bottom one doesn't.
+fn Area.holds(a: Area, p: Spot) -> bool { p.x >= a.x && p.x < a.x + a.w && p.y > a.y && p.y <= a.y + a.h }
+
+/// Where a panel goes on a screen with this much free: centered, its top a fifth of the way down.
+fn Area.place(a: Area, width: f32, height: f32) -> (f32, f32) {
+    ((a.x + a.w / 2.0 - width.to_f64() / 2.0).round().to_f32(), (a.y + a.h - a.h / 5.0 - height.to_f64()).round().to_f32())
+}
+
+/// Where the panel goes on the pointer's screen.
+fn Mac.panel_origin(width: f32, height: f32, mut x: f32, mut y: f32) needs { Mac, Place } {
+    let pool = Place.pool()
+    defer Place.drain(pool)
+    let pointer = Mac.pointer(Mac.events())
+    let screen = Mac.main_screen(Mac.displays())
+    let all = Mac.screens(Mac.displays())
+    for i in 0..Mac.count(all) { let each = Mac.at(all, i); if Mac.frame(each).holds(pointer) { screen = .Some(each) } }
+    let .Some(found) = screen else { return }
+    let spot = Mac.free_area(found).place(width, height)
+    x = spot.0
+    y = spot.1
+}
