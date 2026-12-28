@@ -9,63 +9,63 @@ CREATE TABLE IF NOT EXISTS texts(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, ap
 /// One request and its answer. A translation has the code of its language in `tongue` and nothing in `asked`.
 struct Text { id: i64 = 0, at: i64 = 0, app: str = "", source: str = "", asked: str = "", tongue: str = "", answer: str = "", model: str = "" }
 
-struct TextLog { priv db: u64 }
+struct TextLog { priv db: Base }
 
 /// Opens the history at `path`. When that fails it lasts only until the app quits.
-fn TextLog.open(path: str) -> TextLog needs { Db } { TextLog { db: open_base(path, TEXTS_SCHEMA) } }
+fn TextLog.open(path: str) -> TextLog needs { Db } { TextLog { db: Base.open(path, TEXTS_SCHEMA) } }
 
-fn TextLog.close(h: TextLog) needs { Db } { Db.close(h.db) }
+fn TextLog.close(h: TextLog) needs { Db } { h.db.close() }
 
 fn TextLog.add(h: TextLog, t: Text) needs { Db } {
-    let q = prepare(h.db, "INSERT INTO texts(at, app, source, asked, tongue, answer, model) VALUES (?, ?, ?, ?, ?, ?, ?)")
-    Db.set_number(q, 1, t.at)
-    let columns: Vec<str> = [t.app.clone(), t.source.clone(), t.asked.clone(), t.tongue.clone(), t.answer.clone(), t.model.clone()]
-    for i in 0..columns.len() { Db.set_text(q, i + 2, raw(columns[i]).view_of()) }
-    let _ = Db.next(q)
-    Db.end(q)
+    let q = h.db.query("INSERT INTO texts(at, app, source, asked, tongue, answer, model) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    q.set_number(1, t.at)
+    q.set(2, t.app)
+    q.set(3, t.source)
+    q.set(4, t.asked)
+    q.set(5, t.tongue)
+    q.set(6, t.answer)
+    q.set(7, t.model)
+    q.finish()
 }
 
 /// What matches `query`, newest first, with the first line of each text only.
 fn TextLog.list(h: TextLog, query: str) -> Vec<Text> needs { Db } {
     let part = std.text.trim(query)
-    let filter = if part.len() == 0 { "" } else { "WHERE holds(source, ?1) OR holds(asked, ?1) OR holds(answer, ?1) " }
-    let q = prepare(h.db, "SELECT id, at, asked, tongue, substr(ltrim(CASE source WHEN '' THEN answer ELSE source END, char(9, 10, 13, 32)), 1, 200) FROM texts ${filter}ORDER BY id DESC LIMIT $RECENT")
-    if part.len() > 0 { Db.set_text(q, 1, raw(part).view_of()) }
+    let filter = if part.len() == 0 { "" } else { "WHERE source GLOB ?1 OR asked GLOB ?1 OR answer GLOB ?1 " }
+    let q = h.db.query("SELECT id, at, asked, tongue, substr(ltrim(CASE source WHEN '' THEN answer ELSE source END, char(9, 10, 13, 32)), 1, 200) FROM texts ${filter}ORDER BY id DESC LIMIT $RECENT")
+    if part.len() > 0 { q.set(1, inside(part)) }
     let out: Vec<Text> = []
-    while Db.next(q) == 1 { out.push(Text { id: Db.number(q, 0), at: Db.number(q, 1), asked: one_line(column(q, 2)), tongue: column(q, 3), source: one_line(column(q, 4)) }) }
-    Db.end(q)
+    while q.next() { out.push(Text { id: q.number(0), at: q.number(1), asked: one_line(q.text(2)), tongue: q.text(3), source: one_line(q.text(4)) }) }
+    q.end()
     out
 }
 
 fn TextLog.get(h: TextLog, id: i64) -> Text needs { Db } {
-    let q = prepare(h.db, "SELECT at, app, source, asked, tongue, answer, model FROM texts WHERE id = $id")
+    let q = h.db.query("SELECT at, app, source, asked, tongue, answer, model FROM texts WHERE id = $id")
     let t = Text {}
-    if Db.next(q) == 1 { t = Text { id, at: Db.number(q, 0), app: column(q, 1), source: column(q, 2), asked: column(q, 3), tongue: column(q, 4), answer: column(q, 5), model: column(q, 6) } }
-    Db.end(q)
+    if q.next() { t = Text { id, at: q.number(0), app: q.text(1), source: q.text(2), asked: q.text(3), tongue: q.text(4), answer: q.text(5), model: q.text(6) } }
+    q.end()
     t
 }
 
 /// The last different requests, newest first.
 fn TextLog.requests(h: TextLog) -> Vec<str> needs { Db } {
-    let q = prepare(h.db, "SELECT asked FROM texts WHERE asked != '' GROUP BY asked ORDER BY max(id) DESC LIMIT 30")
+    let q = h.db.query("SELECT asked FROM texts WHERE asked != '' GROUP BY asked ORDER BY max(id) DESC LIMIT 30")
     let out: Vec<str> = []
-    while Db.next(q) == 1 { out.push(column(q, 0)) }
-    Db.end(q)
+    while q.next() { out.push(q.text(0)) }
+    q.end()
     out
 }
 
-fn TextLog.remove(h: TextLog, id: i64) needs { Db } { let _ = Db.run(h.db, raw("DELETE FROM texts WHERE id = $id").view_of()) }
-fn TextLog.clear(h: TextLog) needs { Db } { let _ = Db.run(h.db, raw("DELETE FROM texts").view_of()) }
+fn TextLog.remove(h: TextLog, id: i64) needs { Db } { let _ = h.db.run("DELETE FROM texts WHERE id = $id") }
+fn TextLog.clear(h: TextLog) needs { Db } { let _ = h.db.run("DELETE FROM texts") }
 /// How many `forget` would delete.
 fn TextLog.older(h: TextLog, time: i64) -> i64 needs { Db } {
-    let q = prepare(h.db, "SELECT count(*) FROM texts WHERE at < $time")
-    let n: i64 = if Db.next(q) == 1 { Db.number(q, 0) } else { 0 }
-    Db.end(q)
-    n
+    h.db.count("SELECT count(*) FROM texts WHERE at < $time")
 }
 
 /// Deletes what is from before `time`.
-fn TextLog.forget(h: TextLog, time: i64) needs { Db } { let _ = Db.run(h.db, raw("DELETE FROM texts WHERE at < $time").view_of()) }
+fn TextLog.forget(h: TextLog, time: i64) needs { Db } { let _ = h.db.run("DELETE FROM texts WHERE at < $time") }
 
 @derive(Copy, Eq)
 enum TextAct { Paste, Copy, Continue, CopySource, Delete, Clear }

@@ -1,20 +1,6 @@
 /// Everything copied, in one SQLite file. Only the listed rows' titles are ever in memory.
 namespace blouncher
 
-extern service Db {
-    fn open(path: [u8]) -> u64 = "db_open";
-    fn close(db: u64) = "db_close";
-    fn prepare(db: u64, sql: [u8]) -> u64 = "db_prepare";
-    fn run(db: u64, sql: [u8]) -> u64 = "db_run";
-    fn set_text(q: u64, at: u64, text: [u8]) = "db_set_text";
-    fn set_number(q: u64, at: u64, n: i64) = "db_set_number";
-    fn next(q: u64) -> u64 = "db_next";
-    fn number(q: u64, at: u64) -> i64 = "db_number";
-    fn size(q: u64, at: u64) -> u64 = "db_size";
-    fn text(q: u64, at: u64, mut out: [u8]) = "db_text";
-    fn end(q: u64) = "db_end";
-}
-
 const RECENT: i64 = 1000
 const FOUND: i64 = 200
 
@@ -36,56 +22,35 @@ const COLUMNS: str = "SELECT id, kind, substr(ltrim(text, char(9, 10, 13, 32)), 
 
 pub struct Entry { id: i64, kind: Kind, title: str, app: str, at: i64, pinned: bool }
 
-pub struct History { priv db: u64 }
+pub struct History { priv db: Base }
 
 priv fn raw(s: str) -> Vec<u8> { std.bytes.of_str(s) }
 
-priv fn prepare(db: u64, sql: str) -> u64 needs { Db } { Db.prepare(db, raw(sql).view_of()) }
+/// Opens the history at `path`. When that fails it lasts only until the app quits.
+pub fn History.open(path: str) -> History needs { Db } { History { db: Base.open(path, SCHEMA) } }
 
-priv fn column(q: u64, at: u64) -> str needs { Db } {
-    let out: Vec<u8> = Vec.filled(Db.size(q, at), 0u8)
-    Db.text(q, at, mut out)
-    std.text.from_utf8_lossy(out.view_of())
-}
+pub fn History.close(h: History) needs { Db } { h.db.close() }
 
 /// Runs `sql` with one number.
-priv fn change(db: u64, sql: str, n: i64) needs { Db } {
-    let q = prepare(db, sql)
-    Db.set_number(q, 1, n)
-    let _ = Db.next(q)
-    Db.end(q)
+priv fn History.change(h: History, sql: str, n: i64) needs { Db } {
+    let q = h.db.query(sql)
+    q.set_number(1, n)
+    q.finish()
 }
-
-/// Opens a database with `schema`, in memory when the file can't be used.
-priv fn open_base(path: str, schema: str) -> u64 needs { Db } {
-    let db = Db.open(raw(path).view_of())
-    if db == 0 || Db.run(db, raw(schema).view_of()) != 1 {
-        if db != 0 { Db.close(db) }
-        db = Db.open(raw(":memory:").view_of())
-        let _ = Db.run(db, raw(schema).view_of())
-    }
-    db
-}
-
-/// Opens the history at `path`. When that fails it lasts only until the app quits.
-pub fn History.open(path: str) -> History needs { Db } { History { db: open_base(path, SCHEMA) } }
-
-pub fn History.close(h: History) needs { Db } { Db.close(h.db) }
 
 /// Adds an entry on top. Returns false when it repeats the one already there.
 pub fn History.add(h: History, kind: Kind, text: str, note: str, app: str, now: i64) -> bool needs { Db } {
-    let last = prepare(h.db, "SELECT kind, text FROM items ORDER BY seq DESC LIMIT 1")
-    let same = Db.next(last) == 1 && Db.number(last, 0) == kind.code() && column(last, 1) == text
-    Db.end(last)
+    let last = h.db.query("SELECT kind, text FROM items ORDER BY seq DESC LIMIT 1")
+    let same = last.next() && last.number(0) == kind.code() && last.text(1) == text
+    last.end()
     if same { return false }
-    let q = prepare(h.db, "INSERT INTO items(seq, kind, text, note, app, at) VALUES ((SELECT ifnull(max(seq), 0) + 1 FROM items), ?, ?, ?, ?, ?)")
-    Db.set_number(q, 1, kind.code())
-    Db.set_text(q, 2, raw(text).view_of())
-    Db.set_text(q, 3, raw(note).view_of())
-    Db.set_text(q, 4, raw(app).view_of())
-    Db.set_number(q, 5, now)
-    let _ = Db.next(q)
-    Db.end(q)
+    let q = h.db.query("INSERT INTO items(seq, kind, text, note, app, at) VALUES ((SELECT ifnull(max(seq), 0) + 1 FROM items), ?, ?, ?, ?, ?)")
+    q.set_number(1, kind.code())
+    q.set(2, text)
+    q.set(3, note)
+    q.set(4, app)
+    q.set_number(5, now)
+    q.finish()
     true
 }
 
@@ -104,32 +69,32 @@ priv fn last_part(path: str) -> str {
     parts[parts.len() - 1].clone()
 }
 
-priv fn entries(q: u64, mut out: Vec<Entry>) needs { Db } {
-    while Db.next(q) == 1 {
-        let kind = Kind.from_code(Db.number(q, 1))
+priv fn entries(q: Query, mut out: Vec<Entry>) needs { Db } {
+    while q.next() {
+        let kind = Kind.from_code(q.number(1))
         let title = match kind {
-            .Image => column(q, 3)
+            .Image => q.text(3)
             .File => ""
-            _ => one_line(column(q, 2))
+            _ => one_line(q.text(2))
         }
-        out.push(Entry { id: Db.number(q, 0), kind, title, app: column(q, 4), at: Db.number(q, 5), pinned: Db.number(q, 6) > 0 })
+        out.push(Entry { id: q.number(0), kind, title, app: q.text(4), at: q.number(5), pinned: q.number(6) > 0 })
     }
-    Db.end(q)
+    q.end()
 }
 
 /// Pinned entries in the order they were pinned, then the rest, newest first.
 pub fn History.list(h: History, query: str, only: Option<Kind>) -> Vec<Entry> needs { Db } {
     let part = std.text.trim(query)
     let long = std.text.char_count(part) >= 3
-    let filter = if part.len() == 0 { "" } else if long { " AND id IN (SELECT rowid FROM words WHERE words MATCH ?1)" } else { " AND kind != 1 AND holds(text, ?1)" }
+    let filter = if part.len() == 0 { "" } else if long { " AND id IN (SELECT rowid FROM words WHERE words MATCH ?1)" } else { " AND kind != 1 AND text GLOB ?1" }
     // A quoted phrase is looked up as written, whatever signs are in it.
-    let needle = if long { "\"${std.text.replace(part, "\"", "\"\"")}\"" } else { part.clone() }
+    let needle = if long { "\"${std.text.replace(part, "\"", "\"\"")}\"" } else { inside(part) }
     let kind = if only is .Some(k) { " AND kind = ${k.code()}" } else { "" }
     let limit = if part.len() == 0 { RECENT } else { FOUND }
     let out: Vec<Entry> = []
     for tail in ["pinned > 0$kind$filter ORDER BY pinned", "pinned = 0$kind$filter ORDER BY seq DESC LIMIT $limit"] {
-        let q = prepare(h.db, "$COLUMNS$tail")
-        if part.len() > 0 { Db.set_text(q, 1, raw(needle).view_of()) }
+        let q = h.db.query("$COLUMNS$tail")
+        if part.len() > 0 { q.set(1, needle) }
         entries(q, mut out)
     }
     for e in mut out { if e.kind == .File { e.title = last_part(h.text(e.id)) } }
@@ -138,43 +103,42 @@ pub fn History.list(h: History, query: str, only: Option<Kind>) -> Vec<Entry> ne
 
 /// The whole text of an entry, or the path of its file.
 pub fn History.text(h: History, id: i64) -> str needs { Db } {
-    let q = prepare(h.db, "SELECT text FROM items WHERE id = ?")
-    Db.set_number(q, 1, id)
-    let text = if Db.next(q) == 1 { column(q, 0) } else { "" }
-    Db.end(q)
+    let q = h.db.query("SELECT text FROM items WHERE id = ?")
+    q.set_number(1, id)
+    let text = if q.next() { q.text(0) } else { "" }
+    q.end()
     text
 }
 
 /// Moves an entry to the top after use. A pinned one keeps its place.
 pub fn History.promote(h: History, id: i64, now: i64) needs { Db } {
-    change(h.db, "UPDATE items SET seq = (SELECT max(seq) + 1 FROM items), at = $now WHERE id = ? AND pinned = 0", id)
+    h.change("UPDATE items SET seq = (SELECT max(seq) + 1 FROM items), at = $now WHERE id = ? AND pinned = 0", id)
 }
 
 pub fn History.pin(h: History, id: i64) needs { Db } {
-    change(h.db, "UPDATE items SET pinned = (SELECT max(pinned) + 1 FROM items) WHERE id = ? AND pinned = 0", id)
+    h.change("UPDATE items SET pinned = (SELECT max(pinned) + 1 FROM items) WHERE id = ? AND pinned = 0", id)
 }
 
 /// An unpinned entry becomes the newest one.
 pub fn History.unpin(h: History, id: i64, now: i64) needs { Db } {
-    change(h.db, "UPDATE items SET pinned = 0 WHERE id = ?", id)
+    h.change("UPDATE items SET pinned = 0 WHERE id = ?", id)
     h.promote(id, now)
 }
 
 pub fn History.edit(h: History, id: i64, text: str) needs { Db } {
-    let q = prepare(h.db, "UPDATE items SET text = ?, kind = ? WHERE id = ? AND kind NOT IN (1, 2)")
-    Db.set_text(q, 1, raw(text).view_of())
-    Db.set_number(q, 2, kind_of(text).code())
-    Db.set_number(q, 3, id)
-    let _ = Db.next(q)
-    Db.end(q)
+    let q = h.db.query("UPDATE items SET text = ?, kind = ? WHERE id = ? AND kind NOT IN (1, 2)")
+    q.set(1, text)
+    q.set_number(2, kind_of(text).code())
+    q.set_number(3, id)
+    q.finish()
 }
 
 /// Deletes the entries matching `filter` and returns the image files that were theirs.
 priv fn History.delete(h: History, filter: str) -> Vec<str> needs { Db } {
-    let q = prepare(h.db, "DELETE FROM items WHERE $filter RETURNING kind, text")
+    let q = h.db.query("DELETE FROM items WHERE $filter RETURNING kind, text")
     let images: Vec<str> = []
-    while Db.next(q) == 1 { if Db.number(q, 0) == 1 { images.push(column(q, 1)) } }
-    Db.end(q)
+    while q.next() { if q.number(0) == 1 { images.push(q.text(1)) } }
+    q.end()
     images
 }
 
@@ -182,10 +146,9 @@ pub fn History.remove(h: History, id: i64) -> Vec<str> needs { Db } { h.delete("
 
 /// Forgets a text wherever it was copied from, pinned or not.
 pub fn History.drop_text(h: History, text: str) needs { Db } {
-    let q = prepare(h.db, "DELETE FROM items WHERE text = ?1")
-    Db.set_text(q, 1, raw(text).view_of())
-    let _ = Db.next(q)
-    Db.end(q)
+    let q = h.db.query("DELETE FROM items WHERE text = ?1")
+    q.set(1, text)
+    q.finish()
 }
 
 /// Deletes everything but pinned entries.
@@ -196,10 +159,7 @@ pub fn History.forget(h: History, time: i64) -> Vec<str> needs { Db } { h.delete
 
 /// How many entries `forget` would delete.
 pub fn History.older(h: History, time: i64) -> i64 needs { Db } {
-    let q = prepare(h.db, "SELECT count(*) FROM items WHERE pinned = 0 AND at < $time")
-    let n: i64 = if Db.next(q) == 1 { Db.number(q, 0) } else { 0 }
-    Db.end(q)
-    n
+    h.db.count("SELECT count(*) FROM items WHERE pinned = 0 AND at < $time")
 }
 
 /// Where each section starts: today, yesterday, this week, this month.

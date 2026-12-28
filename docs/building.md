@@ -35,7 +35,8 @@ For checks, `BLOUNCHER_DATA=folder` keeps the data apart, `BLOUNCHER_PASTEBOARD=
 | `src/lang.blood` | Languages. Every text of the app stands where it is used, in all three |
 | `src/pins.blood` | Pinned apps |
 | `src/awake.blood` | When staying awake has to end |
-| `src/history.blood`, `src/kind.blood` | Clipboard entries in SQLite, and what kind each one is |
+| `src/base.blood` | SQLite, called straight from Blood |
+| `src/history.blood`, `src/kind.blood` | Clipboard entries, and what kind each one is |
 | `src/clips.blood`, `src/clips_view.blood` | The clipboard screen |
 | `src/work.blood` | Selected text: what the model is told and what becomes of its answer |
 | `src/texts.blood`, `src/texts_view.blood` | The history of that, and how both look |
@@ -47,7 +48,7 @@ For checks, `BLOUNCHER_DATA=folder` keeps the data apart, `BLOUNCHER_PASTEBOARD=
 | `src/voice.blood` | Dictation and translation: what each key and event does, and what the model is told |
 | `src/pictures.blood` | Icons and thumbnails in video memory |
 | `src/mac.m`, `src/keys.m`, `src/setup.m` | Menu bar, launching, global shortcuts, permissions |
-| `src/clip.m`, `src/db.c` | The macOS clipboard, pasting, SQLite |
+| `src/clip.m` | The macOS clipboard and pasting |
 | `src/voice.m`, `src/speech.m`, `src/capsule.m` | Microphone, recognition, the pill |
 | `src/ask.m` | Claude through Claude Code or its API, ChatGPT through `codex app-server`, and the Keychain |
 | `src/ear/ear.c` | A separate process with TinyASR |
@@ -72,6 +73,6 @@ Without a certificate the signature is made anew each time. The app then can't u
 - Only the topmost node with `on_input` gets the scroll wheel. It isn't passed on to the parent.
 - The `ui` package matches a shortcut by the letter in the current layout. `keys.m` puts the Latin one there.
 - The compiler's cache can't be inside a git repository.
-- `src/places.blood` and `src/rates.blood` call macOS straight from Blood, through the `objc` package. A selector, class or C function has to be listed in `ffi.symbols` in `src/package.blood`.
+- `src/base.blood`, `src/places.blood` and `src/rates.blood` call macOS straight from Blood, through the `objc` package. A selector, class or C function has to be listed in `ffi.symbols` in `src/package.blood`.
 - Check `src/main.blood`, not the whole workspace: that also checks the `objc` package, which refuses by design.
 - A block that keeps a `str` passes `check` and `test`, but not a release build. Keep a retained `NSString` instead.

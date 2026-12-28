@@ -1,0 +1,157 @@
+/// SQLite, the one macOS has, called without any C between.
+namespace blouncher
+
+extern service Db {
+    fn open(@ptr path: [u8], @ptr mut out: [u64], flags: i32, vfs: u64) -> i32 = "sqlite3_open_v2";
+    fn close(db: u64) -> i32 = "sqlite3_close";
+    fn wait(db: u64, ms: i32) -> i32 = "sqlite3_busy_timeout";
+    fn run(db: u64, @ptr sql: [u8], each: u64, with: u64, error: u64) -> i32 = "sqlite3_exec";
+    fn error(db: u64) -> Option<str> = "sqlite3_errmsg";
+    fn meaning(code: i32) -> Option<str> = "sqlite3_errstr";
+    fn prepare(db: u64, @ptr sql: [u8], len: i32, @ptr mut out: [u64], rest: u64) -> i32 = "sqlite3_prepare_v2";
+    fn owner(q: u64) -> u64 = "sqlite3_db_handle";
+    fn set_text(q: u64, at: i32, @ptr text: [u8], len: u64, release: u64, encoding: u8) -> i32 = "sqlite3_bind_text64";
+    fn set_number(q: u64, at: i32, n: i64) -> i32 = "sqlite3_bind_int64";
+    fn step(q: u64) -> i32 = "sqlite3_step";
+    fn number(q: u64, at: i32) -> i64 = "sqlite3_column_int64";
+    fn text(q: u64, at: i32) -> std.ffi.Ptr<u8> = "sqlite3_column_text";
+    fn size(q: u64, at: i32) -> i32 = "sqlite3_column_bytes";
+    fn end(q: u64) -> i32 = "sqlite3_finalize";
+    fn copy(@ptr mut to: [u8], from: std.ffi.Ptr<u8>, count: u64) -> u64 = "memcpy";
+    fn rename(@ptr from: [u8], @ptr to: [u8]) -> i32 = "rename";
+    fn unlink(@ptr path: [u8]) -> i32 = "unlink";
+    fn write(to: i32, @ptr bytes: [u8], count: u64) -> i64 = "write";
+}
+
+const ROW: i32 = 100
+const DONE: i32 = 101
+const CORRUPT: i32 = 11
+const NOT_A_BASE: i32 = 26
+/// Reading, writing, and making the file when there is none.
+const OPEN_FLAGS: i32 = 6
+/// SQLite makes a copy of the text right away.
+const COPY_IT: u64 = 0xffff_ffff_ffff_ffff
+const AS_UTF8: u8 = 1
+
+const HABITS: str = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-1024; PRAGMA secure_delete=ON; SELECT count(*) FROM sqlite_schema"
+
+@derive(Copy)
+struct Base { priv raw: u64 }
+
+/// One statement. The first value to set is 1, the first column is 0.
+@derive(Copy)
+struct Query { priv raw: u64 }
+
+/// The bytes of a text and the zero that C wants after them.
+priv fn closed(s: str) -> Vec<u8> {
+    let out = raw(s)
+    out.push(0u8)
+    out
+}
+
+priv fn complain(what: Option<str>) needs { Db } {
+    let line = raw("blouncher: ${what ?? "SQLite failed"}\n")
+    let _ = Db.write(2, line.view_of(), line.len())
+}
+
+priv fn open_file(path: str) -> (Option<Base>, i32) needs { Db } {
+    let out: Vec<u64> = [0u64]
+    let code = Db.open(closed(path).view_of(), mut out, OPEN_FLAGS, 0)
+    let db = out[0]
+    if code == 0 { code = Db.wait(db, 1000) }
+    if code == 0 { code = Db.run(db, closed(HABITS).view_of(), 0, 0, 0) }
+    if code == 0 { return (.Some(Base { raw: db }), 0) }
+    let _ = Db.close(db)
+    (.None, code)
+}
+
+/// Opens a database with `schema`, in memory when the file can't be used.
+/// A damaged file is set aside as `<path>.broken` and a new one started.
+fn Base.open(path: str, schema: str) -> Base needs { Db } {
+    let (db, code) = open_file(path)
+    if db is .None && (code == NOT_A_BASE || code == CORRUPT) {
+        let _ = Db.rename(closed(path).view_of(), closed("$path.broken").view_of())
+        let _ = Db.unlink(closed("$path-wal").view_of())
+        let _ = Db.unlink(closed("$path-shm").view_of())
+        let again = open_file(path)
+        db = again.0
+        code = again.1
+    }
+    if db is .Some(b) {
+        if b.run(schema) { return b }
+        b.close()
+    } else { complain(Db.meaning(code)) }
+    let b = open_file(":memory:").0 ?? Base { raw: 0 }
+    let _ = b.run(schema)
+    b
+}
+
+fn Base.close(b: Base) needs { Db } { let _ = Db.close(b.raw) }
+
+/// Runs statements that take no values. Returns whether all went well.
+fn Base.run(b: Base, sql: str) -> bool needs { Db } {
+    let good = Db.run(b.raw, closed(sql).view_of(), 0, 0, 0) == 0
+    if !good { complain(Db.error(b.raw)) }
+    good
+}
+
+fn Base.query(b: Base, sql: str) -> Query needs { Db } {
+    let out: Vec<u64> = [0u64]
+    if Db.prepare(b.raw, closed(sql).view_of(), -1, mut out, 0) != 0 { complain(Db.error(b.raw)) }
+    Query { raw: out[0] }
+}
+
+fn Query.set(q: Query, at: i32, text: str) needs { Db } { let _ = Db.set_text(q.raw, at, closed(text).view_of(), text.len(), COPY_IT, AS_UTF8) }
+fn Query.set_number(q: Query, at: i32, n: i64) needs { Db } { let _ = Db.set_number(q.raw, at, n) }
+
+/// Moves to the next row. Returns whether there is one.
+fn Query.next(q: Query) -> bool needs { Db } {
+    let code = Db.step(q.raw)
+    if code != ROW && code != DONE { complain(Db.error(Db.owner(q.raw))) }
+    code == ROW
+}
+
+fn Query.number(q: Query, at: i32) -> i64 needs { Db } { Db.number(q.raw, at) }
+
+fn Query.text(q: Query, at: i32) -> str needs { Db } {
+    let from = Db.text(q.raw, at)
+    let size = Db.size(q.raw, at)
+    if from.is_null() || size <= 0 { return "" }
+    let count = size.to_u64()
+    let out: Vec<u8> = Vec.filled(count, 0u8)
+    let _ = Db.copy(mut out, from, count)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn Query.end(q: Query) needs { Db } { let _ = Db.end(q.raw) }
+
+/// Runs a query to its end, for what it does and not for its rows.
+fn Query.finish(q: Query) needs { Db } {
+    let _ = q.next()
+    q.end()
+}
+
+/// The only number of the only row, or 0.
+fn Base.count(b: Base, sql: str) -> i64 needs { Db } {
+    let q = b.query(sql)
+    let n: i64 = if q.next() { q.number(0) } else { 0 }
+    q.end()
+    n
+}
+
+/// A pattern for GLOB that finds `part` inside a text in any case. LIKE does that only for Latin letters.
+fn inside(part: str) -> str {
+    let out = "*"
+    for c in std.text.chars(part) {
+        let small = std.text.lower_char(c)
+        let big = std.text.upper_char(c)
+        if small != big || c == '*' || c == '?' || c == '[' {
+            out.push("[")
+            std.text.push_char(mut out, small)
+            if small != big { std.text.push_char(mut out, big) }
+            out.push("]")
+        } else { std.text.push_char(mut out, c) }
+    }
+    out.push("*")
+    out
+}

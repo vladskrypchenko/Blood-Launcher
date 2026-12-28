@@ -1,0 +1,43 @@
+namespace blouncher
+
+test "a pattern takes signs as they are and letters in any case" {
+    assert inside("мИ") == "*[мМ][иИ]*"
+    assert inside("a*[]?^-") == "*[aA][*][[]][?]^-*"
+}
+
+test "texts come back whole, empty ones and a zero byte too" {
+    provide { Db } {
+        let b = Base.open(":memory:", "CREATE TABLE t(a TEXT NOT NULL)")
+        for s in ["", "Їжак 😀", "one\0two"] {
+            let q = b.query("INSERT INTO t VALUES (?)")
+            q.set(1, s)
+            q.finish()
+        }
+        let q = b.query("SELECT a FROM t ORDER BY rowid")
+        for s in ["", "Їжак 😀", "one\0two"] { assert q.next() && q.text(0) == s }
+        assert !q.next()
+        q.end()
+        assert b.count("SELECT count(*) FROM t") == 3 && b.count("SELECT 1 WHERE 0") == 0
+        b.close()
+    }
+}
+
+test "a damaged database is set aside, and an unreachable one lives in memory" {
+    provide { std.sys.Host, Db } {
+        let folder = std.sys.Env.var("TMPDIR") ?? "/tmp"
+        let path = "$folder/blouncher-base-test.sqlite"
+        for end in ["", "-wal", "-shm", ".broken"] { std.sys.Fs.remove("$path$end") catch { _ => {} } }
+        std.sys.write_text(path, "this is not a database, and it is long enough to have a header of one hundred bytes, as a real file of SQLite would") catch { _ => { assert false } }
+        let h = History.open(path)
+        assert h.add(.Text, "one", "", "", 1)
+        h.close()
+        let again = History.open(path)
+        assert again.list("", .None).len() == 1
+        again.close()
+        assert std.text.starts_with(std.sys.Fs.read_text("$path.broken") ?? "", "this is not")
+        let lost = History.open("$folder/none/x.sqlite")
+        assert lost.add(.Text, "one", "", "", 1) && lost.list("on", .None).len() == 1
+        lost.close()
+        for end in ["", "-wal", "-shm", ".broken"] { std.sys.Fs.remove("$path$end") catch { _ => {} } }
+    }
+}
