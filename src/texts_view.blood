@@ -27,7 +27,7 @@ enum TextMsg {
 
 /// A button of the panel: some words and the keys that do the same.
 priv fn soft_button(mut v: ui.View<Msg>, key: str, label: str, keys: str, lit: bool, move msg: Msg) {
-    let shape = v.style(ui.Style { radius: 8.0, corners: .Squircle, bg: .Some(white(if lit { 0.05 } else { 0.015 })), hover_bg: .Some(white(0.06)), pad: ui.Insets.xy(10.0, 0.0), fade_enter: true, transition: .Curve(ui.motion.SWIFT.enter) })
+    let shape = v.style(ui.Style { radius: 8.0, corners: .Squircle, bg: .Some(white(if lit { 0.05 } else { 0.015 })), hover_bg: .Some(white(0.06)), pad: ui.Insets.xy(10.0, 0.0), fade_enter: true, transition: .Curve(motion.SWIFT.enter) })
     let name = ink(mut v, 12.0, if lit { 1.0 } else { 0.6 })
     let dim = ink(mut v, 11.0, 0.25)
     v.row(key, ui.Box { w: .Hug, h: .Fixed(26.0), gap: 6.0, align: .Center, style: shape }) { mut v =>
@@ -59,7 +59,7 @@ fn work_hint(w: Work) -> str {
 priv fn draw_wait(mut v: ui.View<Msg>, beat: u64) {
     v.row("wait", ui.Box { w: .Hug, h: .Fixed(18.0), gap: 6.0, align: .Center }) { mut v =>
         for i in 0..3 {
-            let dot = v.style(ui.Style { bg: .Some(white(1.0)), radius: 3.0, opacity: if beat % 3 == i { 0.45 } else { 0.08 }, transition: .Curve(ui.motion.Spring { duration: 0.5, bounce: 0.0 }) })
+            let dot = v.style(ui.Style { bg: .Some(white(1.0)), radius: 3.0, opacity: if beat % 3 == i { 0.45 } else { 0.08 }, transition: .Curve(motion.Spring { duration: 0.5, bounce: 0.0 }) })
             v.col_ix(i, ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: dot }) { mut _v => }
         }
     }

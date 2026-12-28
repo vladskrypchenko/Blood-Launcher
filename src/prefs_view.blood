@@ -95,8 +95,8 @@ priv fn segments(mut v: ui.View<Msg>, tag: str, options: Vec<str>, chosen: u64, 
 }
 
 priv fn toggle(mut v: ui.View<Msg>, on: bool, msg: PrefMsg) {
-    let track = v.style(ui.Style { bg: .Some(rgb(if on { GREEN } else { 0x4a4a50 })), radius: 12.0, pad: ui.Insets.all(2.0), transition: .Curve(ui.motion.SNAP.enter) })
-    let knob = v.style(ui.Style { bg: .Some(rgb(0xffffff)), radius: 10.0, transition: .Curve(ui.motion.POP.enter) })
+    let track = v.style(ui.Style { bg: .Some(rgb(if on { GREEN } else { 0x4a4a50 })), radius: 12.0, pad: ui.Insets.all(2.0), transition: .Curve(motion.SNAP.enter) })
+    let knob = v.style(ui.Style { bg: .Some(rgb(0xffffff)), radius: 10.0, transition: .Curve(motion.POP.enter) })
     v.row("switch", ui.Box { w: .Fixed(42.0), h: .Fixed(24.0), align: .Center, justify: if on { .End } else { .Start }, style: track }) { mut v =>
         v.rect("knob", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), style: knob })
     }
@@ -434,7 +434,7 @@ fn draw_prefs(p: Prefs, s: Settings, f: FileView, n: News, mut v: ui.View<Msg>) 
     let plain = ui.Style { radius: 8.0, corners: .Squircle, pad: ui.Insets { left: 8.0, right: 10.0 } }
     let row = v.style(ui.Style { hover_bg: .Some(rgb(0x252528)), ..plain })
     let active = v.style(plain)
-    let turn = v.style(ui.Style { fade_enter: true, enter_dy: 6.0, transition: .Curve(ui.motion.SWIFT.enter) })
+    let turn = v.style(ui.Style { fade_enter: true, enter_dy: 6.0, transition: .Curve(motion.SWIFT.enter) })
     let label = inked(mut v, 14.0, ui.FACE_REGULAR, INK)
     let dim = inked(mut v, 12.0, ui.FACE_REGULAR, INK_3)
     let title = inked(mut v, 20.0, ui.FACE_SEMIBOLD, INK)
@@ -444,7 +444,7 @@ fn draw_prefs(p: Prefs, s: Settings, f: FileView, n: News, mut v: ui.View<Msg>) 
     v.key(.Down, ui.Mods {}, .Pref(.Step(1)))
     v.key(.Up, ui.Mods {}, .Pref(.Step(-1)))
     let inset = ui.Insets { left: 10.0, top: 52.0, right: 10.0, bottom: 14.0 }
-    let chosen = v.style(ui.Style { bg: .Some(rgb(0x3a3a3e)), radius: 8.0, corners: .Squircle, transition: .Curve(ui.motion.LEAD.enter) })
+    let chosen = v.style(ui.Style { bg: .Some(rgb(0x3a3a3e)), radius: 8.0, corners: .Squircle, transition: .Curve(motion.LEAD.enter) })
     v.row("prefs", ui.Box { w: .Fill, h: .Fill, style: ground }) { mut v =>
         v.stack("side", ui.Box { w: .Fixed(SIDE_W), h: .Fill, style: side }) { mut v =>
             // Under the names, or it would hide those it passes.

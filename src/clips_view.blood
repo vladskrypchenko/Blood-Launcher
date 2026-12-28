@@ -33,7 +33,7 @@ priv fn line<Msg>(mut v: ui.View<Msg>, key: str, w: ui.Sizing, h: ui.Sizing) {
 /// The highlight of a chosen row. It slides there from the row chosen before, when `glides`.
 /// `tag` tells apart the highlights that can be seen together.
 priv fn lit<Msg>(mut v: ui.View<Msg>, tag: str, color: ui.Color, radius: f32, glides: bool) {
-    let style = v.style(ui.Style { bg: .Some(color), radius, corners: .Squircle, transition: .Curve(ui.motion.LEAD.enter) })
+    let style = v.style(ui.Style { bg: .Some(color), radius, corners: .Squircle, transition: .Curve(motion.LEAD.enter) })
     v.rect("lit", ui.Box { w: .Fill, h: .Fill, style })
     if glides { v.shared(tag) }
     v.decorative()
