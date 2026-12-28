@@ -233,9 +233,17 @@ static void prepare_panel(NSPanel *panel) {
     panel.alphaValue = 0;
 }
 
+/// The ui package's own menu has ⌘M as Minimize. The panel can't be minimized and needs the key for its mini mode.
+static void hold_minimize(bool ours) {
+    for (NSMenuItem *top in NSApp.mainMenu.itemArray)
+        for (NSMenuItem *item in top.submenu.itemArray)
+            if (item.action == @selector(performMiniaturize:)) item.keyEquivalent = ours ? @"" : @"m";
+}
+
 /// Lets the panel be seen or not, apart from being on screen. A panel just opened still has its last picture.
 void mac_set_shown(uint64_t shown) {
     g_shown = shown;
+    hold_minimize(shown);
     if (shown) arrive();
     else fade(0, 0);
 }
