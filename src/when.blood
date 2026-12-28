@@ -1,0 +1,620 @@
+/// The calculator's other half: dates, lengths of time and the clocks of other places, in the three languages of the app.
+/// A moment is counted in seconds of the clock on the wall, so that days are days even when the clocks change.
+namespace blouncher
+
+extern service Place {
+    fn keep(path: [u8]) = "calc_keep";
+    fn rates() -> u64 = "calc_rates";
+    fn rates_failed() -> u64 = "calc_rates_failed";
+    fn here() -> u64 = "calc_here";
+    fn offset(zone: [u8], at: i64) -> i64 = "calc_offset";
+    fn zone(name: [u8]) -> u64 = "calc_zone";
+}
+
+const HOUR_S: i64 = 3600
+
+/// A day, or a time of a day when `clocked`.
+@derive(Copy)
+struct Moment { at: i64, clocked: bool = false }
+
+/// Months are apart, as they differ in length. So are working days.
+@derive(Copy)
+struct Lapse { months: i64 = 0, seconds: i64 = 0, workdays: i64 = 0, fine: bool = false }
+
+// Names as they are told: months in the case that goes with a day, and short days of the week.
+const MONTHS: [(str, str, str); 12] = [
+    ("Jan", "січня", "января"), ("Feb", "лютого", "февраля"), ("Mar", "березня", "марта"), ("Apr", "квітня", "апреля"), ("May", "травня", "мая"), ("Jun", "червня", "июня")
+    ("Jul", "липня", "июля"), ("Aug", "серпня", "августа"), ("Sep", "вересня", "сентября"), ("Oct", "жовтня", "октября"), ("Nov", "листопада", "ноября"), ("Dec", "грудня", "декабря")
+]
+const WEEKDAYS: [(str, str, str); 7] = [("Mon", "пн", "пн"), ("Tue", "вт", "вт"), ("Wed", "ср", "ср"), ("Thu", "чт", "чт"), ("Fri", "пт", "пт"), ("Sat", "сб", "сб"), ("Sun", "нд", "вс")]
+
+// Words that name them when typed.
+const MONTH_WORDS: [str; 12] = [
+    "jan january янв январь января січень січня січ", "feb february фев февраль февраля лютий лютого лют", "mar march мар март марта березень березня бер", "apr april апр апрель апреля квітень квітня квіт"
+    "may май мая травень травня трав", "jun june июн июнь июня червень червня черв", "jul july июл июль июля липень липня лип", "aug august авг август августа серпень серпня серп"
+    "sep sept september сен сент сентябрь сентября вересень вересня вер", "oct october окт октябрь октября жовтень жовтня жовт", "nov november ноя нояб ноябрь ноября листопад листопада лист", "dec december дек декабрь декабря грудень грудня груд"
+]
+const DAY_WORDS: [str; 7] = [
+    "monday mon понедельник* понеділ* пн", "tuesday tue tues вторник* вівтор* вт", "wednesday wed сред* серед* ср", "thursday thu thur thurs четверг* четвер* чт", "friday fri пятниц* п'ятниц* п’ятниц* пт", "saturday sat суббот* субот* сб", "sunday sun воскресен* неділя неділю неділі вс нд"
+]
+/// The same day every year: words, month, day.
+const FEASTS: [(str, i64, i64); 14] = [
+    ("new year's eve", 12, 31), ("new years eve", 12, 31), ("new year", 1, 1), ("new years", 1, 1), ("new year's", 1, 1), ("нового года", 1, 1), ("новый год", 1, 1), ("нового року", 1, 1), ("новий рік", 1, 1), ("нг", 1, 1)
+    ("christmas", 12, 25), ("рождества", 12, 25), ("різдва", 12, 25), ("halloween", 10, 31)
+]
+
+// MARK: The calendar
+
+/// Days from 1 January 1970 to a date, by the calendar of today.
+priv fn days_of(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year }
+    let era = (if y >= 0 { y } else { y - 399 }) / 400
+    let yoe = y - era * 400
+    let doy = (153 * (month + (if month > 2 { -3 } else { 9 })) + 2) / 5 + day - 1
+    era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
+}
+
+/// The year, month and day of a day.
+priv fn date_of(days: i64) -> (i64, i64, i64) {
+    let z = days + 719468
+    let era = (if z >= 0 { z } else { z - 146096 }) / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let month = if mp < 10 { mp + 3 } else { mp - 9 }
+    (yoe + era * 400 + (if month <= 2 { 1 } else { 0 }), month, doy - (153 * mp + 2) / 5 + 1)
+}
+
+priv fn month_len(year: i64, month: i64) -> i64 { if month == 12 { 31 } else { days_of(year, month + 1, 1) - days_of(year, month, 1) } }
+
+/// Rounds down below zero too.
+priv fn whole_days(at: i64) -> i64 { if at >= 0 { at / DAY_S } else { (at - DAY_S + 1) / DAY_S } }
+
+/// 0 for Monday.
+priv fn weekday(days: i64) -> i64 { ((days + 3) % 7 + 7) % 7 }
+
+/// The number of the week by ISO 8601: the first one has the year's first Thursday.
+priv fn week_of(days: i64) -> i64 {
+    let thursday = days - weekday(days) + 3
+    let year = date_of(thursday).0
+    (thursday - days_of(year, 1, 1)) / 7 + 1
+}
+
+/// The same day `months` later, or the last of a shorter month.
+priv fn months_on(days: i64, months: i64) -> i64 {
+    let d = date_of(days)
+    let all = d.0 * 12 + d.1 - 1 + months
+    let year = if all >= 0 { all / 12 } else { (all - 11) / 12 }
+    let month = all - year * 12 + 1
+    days_of(year, month, std.num.min<i64>(d.2, month_len(year, month)))
+}
+
+priv fn workdays_on(days: i64, count: i64) -> i64 {
+    let out = days
+    let left = count.abs()
+    while left > 0 { out = out + (if count > 0 { 1 } else { -1 }); if weekday(out) < 5 { left = left - 1 } }
+    out
+}
+
+priv fn moved(m: Moment, by: Lapse, sign: i64) -> Moment {
+    let day = whole_days(m.at)
+    let rest = m.at - day * DAY_S
+    if by.months != 0 { day = months_on(day, by.months * sign) }
+    if by.workdays != 0 { day = workdays_on(day, by.workdays * sign) }
+    Moment { at: day * DAY_S + rest + by.seconds * sign, clocked: m.clocked || by.fine }
+}
+
+// MARK: Zones
+
+priv fn offset(zone: str, at: i64) -> i64 needs { Place } { Place.offset(raw(zone).view_of(), at) }
+
+/// What the clock of `zone` shows at a moment.
+priv fn wall(zone: str, at: i64) -> i64 needs { Place } { at + offset(zone, at) }
+
+/// The moment at which the clock of `zone` shows `wall`.
+priv fn instant(zone: str, wall: i64) -> i64 needs { Place } { let near = wall - offset(zone, wall); wall - offset(zone, near) }
+
+/// The zone of a place and its name, as in "время в Токио".
+priv fn zone_of(name: str) -> Option<(str, str)> needs { Place, Clip } {
+    let got = std.text.split(reply(Place.zone(raw(name).view_of())), "\t")
+    if got.len() == 2 { .Some((got[0].clone(), got[1].clone())) } else { .None }
+}
+
+/// What this Mac says about itself.
+fn World.here(now: i64, ui: Lang) -> World needs { Place, Clip } {
+    let is = std.text.split(reply(Place.here()), "\n")
+    if is.len() < 5 { return World { now, ui } }
+    World { now, ui, zone: is[0].clone(), land: is[1].clone(), comma: is[2] == ",", money: is[3].clone(), twelve: is[4] == "12" }
+}
+
+/// Puts in the rates that are known now, and asks for them when they are old.
+fn World.learn_rates(mut w: World) needs { Place, Clip } {
+    w.rates = Map.new()
+    w.day = ""
+    let first = true
+    for line in std.text.lines(reply(Place.rates())) {
+        if first { first = false; let d = std.text.split(line, "-"); if d.len() == 3 { w.day = day_text(days_of(number(d[0]) ?? 1970, number(d[1]) ?? 1, number(d[2]) ?? 1), w, false, false) }; continue }
+        let at = std.text.split(line, " ")
+        if at.len() == 2 { let rate = std.num.parse_f64(at[1]) catch { _ => { continue } }; w.rates.insert(at[0].clone(), rate) }
+    }
+}
+
+// MARK: Telling
+
+/// "Fri, 25 Dec 2026", in the order of this region.
+priv fn day_text(days: i64, w: World, week: bool, year: bool) -> str {
+    let d = date_of(days)
+    let m = MONTHS[(d.1 - 1).to_u64()]
+    let n = WEEKDAYS[weekday(days).to_u64()]
+    let month = w.ui.say(m.0, m.1, m.2)
+    let out = if week { "${w.ui.say(n.0, n.1, n.2)}, " } else { "" }
+    if w.land == "US" && w.ui == .En { out.push("$month ${d.2}"); if year { out.push(", ${d.0}") } } else { out.push("${d.2} $month"); if year { out.push(" ${d.0}") } }
+    out
+}
+
+priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+priv fn clock_text(at: i64, w: World) -> str {
+    let s = at - whole_days(at) * DAY_S
+    let h = s / HOUR_S
+    let secs = if s % 60 > 0 { ":${two(s % 60)}" } else { "" }
+    if w.twelve { "${if h % 12 == 0 { 12 } else { h % 12 }}:${two(s / 60 % 60)}$secs ${if h < 12 { "AM" } else { "PM" }}" } else { "${two(h)}:${two(s / 60 % 60)}$secs" }
+}
+
+/// "1 day", "2 дні", "5 дней".
+priv fn counted(n: i64, w: World, en: str, uk: (str, str, str), ru: (str, str, str)) -> str {
+    let a = n.abs()
+    let kind: u64 = if a % 10 == 1 && a % 100 != 11 { 0 } else if a % 10 > 1 && a % 10 < 5 && (a % 100 < 11 || a % 100 > 14) { 1 } else { 2 }
+    let of = if w.ui == .Uk { uk } else { ru }
+    let word = if w.ui == .En { "$en${if a == 1 { "" } else { "s" }}" } else { match kind { 0 => of.0.clone(), 1 => of.1.clone(), _ => of.2.clone() } }
+    "${figures(n.to_f64(), .Some(n), 0, w.comma).0} $word"
+}
+
+priv fn days_text(n: i64, w: World) -> str { counted(n, w, "day", ("день", "дні", "днів"), ("день", "дня", "дней")) }
+
+/// How far a day is from today: "tomorrow", "in 12 days".
+priv fn away(days: i64, w: World) -> str {
+    let n = days - whole_days(w.wall)
+    let l = w.ui
+    match n {
+        0 => l.say("today", "сьогодні", "сегодня")
+        1 => l.say("tomorrow", "завтра", "завтра")
+        -1 => l.say("yesterday", "учора", "вчера")
+        _ => if n > 0 { l.say("in ${days_text(n, w)}", "через ${days_text(n, w)}", "через ${days_text(n, w)}") } else { l.say("${days_text(-n, w)} ago", "${days_text(-n, w)} тому", "${days_text(-n, w)} назад") }
+    }
+}
+
+priv fn moment_answer(q: str, m: Moment, w: World) -> Answer {
+    let day = whole_days(m.at)
+    let week = w.ui.say("week ${week_of(day)}", "тиждень ${week_of(day)}", "неделя ${week_of(day)}")
+    let date = day_text(day, w, true, true)
+    if !m.clocked { return Answer { left: q.clone(), right: date, note: "${away(day, w)} · $week", copy: day_text(day, w, false, true) } }
+    let time = clock_text(m.at, w)
+    Answer { left: q.clone(), right: time, note: "$date · ${away(day, w)}", copy: if day == whole_days(w.wall) { time.clone() } else { "${day_text(day, w, false, true)}, $time" } }
+}
+
+/// "11 months 27 days" between two days, the earlier first.
+priv fn calendar_text(from: i64, to: i64, w: World) -> str {
+    let months: i64 = 0
+    while months_on(from, months + 1) <= to { months = months + 1 }
+    let out = ""
+    if months >= 12 { out.push(counted(months / 12, w, "year", ("рік", "роки", "років"), ("год", "года", "лет"))) }
+    if months % 12 > 0 { if out.len() > 0 { out.push(" ") }; out.push(counted(months % 12, w, "month", ("місяць", "місяці", "місяців"), ("месяц", "месяца", "месяцев"))) }
+    let rest = to - months_on(from, months)
+    if rest > 0 { if out.len() > 0 { out.push(" ") }; out.push(days_text(rest, w)) }
+    out
+}
+
+// MARK: Reading
+
+struct Asked { all: Vec<str>, at: u64 = 0, w: World }
+
+fn Asked.left(r: Asked) -> u64 { r.all.len() - r.at }
+
+/// Whether the next word is one of these.
+fn Asked.sees(r: Asked, words: str) -> bool { r.at < r.all.len() && fits(r.all[r.at], words, false) }
+
+fn Asked.take(mut r: Asked, words: str) -> bool { if r.sees(words) { r.at = r.at + 1; true } else { false } }
+
+/// Takes several words in a row, or none of them.
+fn Asked.phrase(mut r: Asked, phrase: str) -> bool {
+    let words = std.text.split(phrase, " ")
+    if r.left() < words.len() { return false }
+    for i in 0..words.len() { if !fits(r.all[r.at + i], words[i], false) { return false } }
+    r.at = r.at + words.len()
+    true
+}
+
+fn Asked.any(mut r: Asked, phrases: Vec<str>) -> bool { for p in phrases { if r.phrase(p) { return true } }; false }
+
+/// A whole number and nothing else.
+priv fn number(s: str) -> Option<i64> {
+    if s.len() == 0 || s.len() > 15 { return .None }
+    let n: i64 = 0
+    for i in 0..s.len() { let c = s.byte(i); if c < 48u8 || c > 57u8 { return .None }; n = n * 10 + (c - 48).to_i64() }
+    .Some(n)
+}
+
+/// Splits what is typed into words: "5pm" and "3d" in two, "25.08.2027" and "9:15" left whole.
+priv fn words_of(q: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for piece in std.text.split(std.text.lower(q), " ") {
+        let from: u64 = 0
+        let kind: u64 = 0
+        let i: u64 = 0
+        let iso = std.text.split(piece, "-")
+        let whole = iso.len() == 3 && number(iso[0]) is .Some(_) && number(iso[1]) is .Some(_) && number(iso[2]) is .Some(_)
+        while i < piece.len() {
+            let c = piece.byte(i)
+            let next: u64 = if (c >= 48u8 && c <= 57u8) || (kind == 1 && (c == 46u8 || c == 58u8 || c == 47u8)) { 1 } else if whole { 1 } else if c == 43u8 || c == 44u8 || (c == 45u8 && (kind != 2 || i + 1 < piece.len() && piece.byte(i + 1) >= 48u8 && piece.byte(i + 1) <= 57u8)) { 3 } else { 2 }
+            if (next != kind || next == 3) && i > from { out.push(piece[from..i].clone()); from = i }
+            kind = next
+            i = i + 1
+        }
+        if from < piece.len() { out.push(piece[from..].clone()) }
+    }
+    let kept: Vec<str> = []
+    for word in out { if word == "," { continue }; let w = if word.len() > 1 && std.text.ends_with(word, ".") { word[..(word.len() - 1)].clone() } else { word.clone() }; if w == "–" || w == "—" { w = "-" }; kept.push(w) }
+    kept
+}
+
+const YEARS: str = "year years yr yrs y год года году лет рік роки року років"
+const MONTHLY: str = "month months mo месяц месяца месяцев місяць місяці місяця місяців мес міс"
+const WEEKLY: str = "week weeks wk wks w неделя недели недель неделю нед тиждень тижні тижня тижнів тиж"
+const DAILY: str = "day days d день дня дней дні днів дн сутки суток доба доби діб"
+const HOURLY: str = "hour hours hr hrs h час часа часов ч година години годин годину"
+const MINUTELY: str = "minute minutes min mins m минута минуты минут минуту мин хвилина хвилини хвилин хвилину хв"
+const SECONDLY: str = "second seconds sec secs s секунда секунды секунд секунду сек секунди с"
+
+/// "3 days", "2 weeks and 1 day", "1h 30m". With `lone` a unit without a number is one of it: "через неделю".
+fn Asked.lapse(mut r: Asked, lone: bool) -> Option<Lapse> {
+    let out = Lapse {}
+    let found = false
+    loop {
+        let from = r.at
+        if found { let _ = r.take("and и та й") }
+        let half = r.any(["half an", "half a", "пол", "пів"])
+        let n: Option<i64> = if half { .Some(1) } else if r.at < r.all.len() && number(r.all[r.at]) is .Some(k) && k < 1000000 { r.at = r.at + 1; .Some(k) } else if (lone || found == false) && r.take("a an one один одну одна") { .Some(1) } else if lone && !found { .Some(1) } else { .None }
+        let .Some(k) = n else { r.at = from; break }
+        let known = true
+        if r.any(["business days", "business day", "working days", "working day", "workdays", "workday", "рабочих дней", "рабочих дня", "рабочий день", "робочих днів", "робочі дні", "робочий день"]) { out.workdays = out.workdays + k }
+        else if r.take(YEARS) { out.months = out.months + (if half { 6 } else { 12 * k }) }
+        else if half && r.take(HOURLY) { out.seconds = out.seconds + HOUR_S / 2; out.fine = true }
+        else if half { known = false }
+        else if r.take(MONTHLY) { out.months = out.months + k }
+        else if r.take(WEEKLY) { out.seconds = out.seconds + 7 * DAY_S * k }
+        else if r.take("fortnight fortnights") { out.seconds = out.seconds + 14 * DAY_S * k }
+        else if r.take(DAILY) { out.seconds = out.seconds + DAY_S * k }
+        else if r.take(HOURLY) { out.seconds = out.seconds + HOUR_S * k; out.fine = true }
+        else if r.take(MINUTELY) { out.seconds = out.seconds + 60 * k; out.fine = true }
+        else if r.take(SECONDLY) { out.seconds = out.seconds + k; out.fine = true }
+        else { known = false }
+        if !known { r.at = from; break }
+        found = true
+    }
+    if found && out.months.abs() < 120000 && out.workdays.abs() < 100000 && out.seconds.abs() < 4000 * 366 * DAY_S { .Some(out) } else { .None }
+}
+
+/// "17:45", "5 pm", "5:30pm". With `bare` a number alone is an hour too: "в 18".
+fn Asked.clock(mut r: Asked, bare: bool) -> Option<i64> {
+    if r.at >= r.all.len() { return .None }
+    if r.sees("noon полдень опівдні") { r.at = r.at + 1; return .Some(12 * HOUR_S) }
+    if r.sees("midnight полночь опівночі") { r.at = r.at + 1; return .Some(0) }
+    let parts = std.text.split(r.all[r.at], ":")
+    if parts.len() > 3 { return .None }
+    let of: [i64; 3] = [0, 0, 0]
+    for i in 0..parts.len() { let .Some(n) = number(parts[i]) else { return .None }; if (i > 0 && (n > 59 || parts[i].len() != 2)) || n > 24 && i == 0 { return .None }; of[i] = n }
+    let h = of[0]
+    let half = r.at + 1 < r.all.len() && fits(r.all[r.at + 1], "am pm a.m p.m", false)
+    if half {
+        if h < 1 || h > 12 { return .None }
+        h = h % 12 + (if fits(r.all[r.at + 1], "pm p.m", false) { 12 } else { 0 })
+        r.at = r.at + 1
+    } else if parts.len() == 1 && !bare { return .None }
+    r.at = r.at + 1
+    // "в 7 вечера", "о 9 ранку"
+    if !half {
+        if r.take("вечера вечора") || r.phrase("дня") { if h < 12 { h = h + 12 } } else if r.take("утра ранку ночи ночі") { if h == 12 { h = 0 } }
+    }
+    if h * HOUR_S + of[1] * 60 + of[2] > DAY_S { return .None }
+    .Some(h * HOUR_S + of[1] * 60 + of[2])
+}
+
+priv fn in_list(word: str, lists: [str]) -> Option<i64> { for i in 0..lists.len() { if fits(word, lists[i], false) { return .Some(i.to_i64()) } }; .None }
+
+priv fn real_day(year: i64, month: i64, day: i64) -> Option<i64> {
+    if month < 1 || month > 12 || day < 1 || year < 1 || year > 9999 || day > month_len(year, month) { return .None }
+    .Some(days_of(year, month, day))
+}
+
+/// The date of a day without a year: the next one, or with `past` the last one.
+fn Asked.near(r: Asked, month: i64, day: i64, past: bool) -> Option<i64> {
+    let today = whole_days(r.w.wall)
+    let year = date_of(today).0
+    // 29 February may be years away.
+    for i in 0..9i64 {
+        let .Some(at) = real_day(year + (if past { -i } else { i }), month, day) else { continue }
+        if (past && at <= today) || (!past && at >= today) { return .Some(at) }
+    }
+    .None
+}
+
+/// A date in figures: "2027-08-25", "25.08.2027", "8/25/2027", "25.08" with `short`.
+fn Asked.figures(r: Asked, word: str, short: bool, past: bool) -> Option<i64> {
+    let iso = std.text.split(word, "-")
+    if iso.len() == 3 { return real_day(number(iso[0])?, number(iso[1])?, number(iso[2])?) }
+    let dots = std.text.split(word, ".")
+    let slashes = std.text.split(word, "/")
+    let p = if dots.len() > 1 { dots } else { slashes }
+    if p.len() != 3 && !(p.len() == 2 && short) { return .None }
+    let first = number(p[0])?
+    let second = number(p[1])?
+    let american = dots.len() == 1 && r.w.land == "US"
+    let day = if american { second } else { first }
+    let month = if american { first } else { second }
+    if p.len() == 2 { return if month > 12 || p[1].len() != 2 && dots.len() > 1 { .None } else { r.near(month, day, past) } }
+    let year = number(p[2])?
+    if p[2].len() == 2 { year = year + 2000 } else if p[2].len() != 4 { return .None }
+    real_day(year, month, day)
+}
+
+/// A day. `asked` is whether the question can only be about dates, so that "25.08" is one.
+fn Asked.day(mut r: Asked, asked: bool, past: bool) -> Option<i64> {
+    let today = whole_days(r.w.wall)
+    if r.any(["the day after tomorrow", "day after tomorrow", "послезавтра", "післязавтра"]) { return .Some(today + 2) }
+    if r.any(["the day before yesterday", "day before yesterday", "позавчера", "позавчора"]) { return .Some(today - 2) }
+    if r.take("today сегодня сьогодні") { return .Some(today) }
+    if r.take("tomorrow завтра") { return .Some(today + 1) }
+    if r.take("yesterday вчера вчора учора") { return .Some(today - 1) }
+    for f in FEASTS { if r.phrase(f.0) { return r.near(f.1, f.2, past) } }
+    let from = r.at
+    let next = r.take("next следующий следующая следующую следующее следующей наступний наступна наступну наступної")
+    let last = !next && r.take("last previous прошлый прошлая прошлую прошлое прошлой минулий минула минулу минулої")
+    if !next && !last { let _ = r.take("this on эта эту этот это цей ця цю") }
+    if r.at < r.all.len() && in_list(r.all[r.at], DAY_WORDS) is .Some(d) && (r.all.len() > 1 || r.all[r.at].len() > 4) {
+        r.at = r.at + 1
+        let ahead = (d - weekday(today) + 7) % 7
+        if last || (past && !next) { return .Some(today + ahead - 7) }
+        // "next friday" is the one of the next week, and "friday" is the nearest.
+        if next { return .Some(today - weekday(today) + 7 + d) }
+        // "fri, 25 dec" names the day twice.
+        let keep = r.at
+        if r.day(asked, past) is .Some(at) && weekday(at) == d { return .Some(at) }
+        r.at = keep
+        return .Some(today + ahead)
+    }
+    if next || last {
+        let by: i64 = if next { 1 } else { -1 }
+        if r.take(WEEKLY) { return .Some(today - weekday(today) + 7 * by) }
+        if r.take(MONTHLY) { let d = date_of(months_on(today, by)); return .Some(days_of(d.0, d.1, 1)) }
+        if r.take(YEARS) { return .Some(days_of(date_of(today).0 + by, 1, 1)) }
+    }
+    r.at = from
+    if r.at >= r.all.len() { return .None }
+    let day: i64 = 0
+    let month: i64 = 0
+    if in_list(r.all[r.at], MONTH_WORDS) is .Some(m) {
+        // "aug 25"
+        if r.left() < 2 { return .None }
+        let .Some(d) = number(r.all[r.at + 1]) else { return .None }
+        month = m + 1
+        r.at = r.at + 2
+        if d > 31 { if d < 1000 { r.at = from; return .None }; return real_day(d, month, 1) }
+        day = d
+        let _ = r.take("st nd rd th")
+    } else if number(r.all[r.at]) is .Some(d) {
+        let i = r.at + 1
+        if i < r.all.len() && fits(r.all[i], "st nd rd th го е", false) { i = i + 1 }
+        if i < r.all.len() && r.all[i] == "of" { i = i + 1 }
+        if i >= r.all.len() { return .None }
+        let .Some(m) = in_list(r.all[i], MONTH_WORDS) else { return .None }
+        day = d
+        month = m + 1
+        r.at = i + 1
+    } else {
+        let .Some(at) = r.figures(r.all[r.at], asked, past) else { return .None }
+        r.at = r.at + 1
+        return .Some(at)
+    }
+    if r.at < r.all.len() && number(r.all[r.at]) is .Some(y) && y > 999 && y < 10000 { r.at = r.at + 1; let _ = r.any(["года", "год", "г", "року", "р"]); return real_day(y, month, day) }
+    r.near(month, day, past)
+}
+
+/// A day, a time, or both, with what is added to it: "tomorrow at 5pm + 3 hours".
+fn Asked.moment(mut r: Asked, asked: bool, past: bool) -> Option<Moment> {
+    let out = Moment { at: 0 }
+    let today = whole_days(r.w.wall) * DAY_S
+    if r.take("now сейчас зараз") { out = Moment { at: r.w.wall, clocked: true } }
+    else {
+        let from = r.at
+        // A time may stand first: "5pm tomorrow".
+        let time = r.clock(false)
+        if time is .Some(_) { let _ = r.take("on") }
+        if r.day(asked, past) is .Some(d) {
+            out.at = d * DAY_S
+            let keep = r.at
+            let at = r.take("at в о об у @")
+            let later: Option<i64> = if time is .None { r.clock(at) } else { .None }
+            if later is .None { r.at = keep }
+            if (if time is .None { later } else { time }) is .Some(t) { out = Moment { at: out.at + t, clocked: true } }
+        } else if time is .Some(t) { out = Moment { at: today + t, clocked: true } }
+        else { r.at = from; return .None }
+    }
+    while r.sees("+ - plus minus плюс минус мінус") {
+        let from = r.at
+        let sign: i64 = if r.sees("+ plus плюс") { 1 } else { -1 }
+        r.at = r.at + 1
+        let .Some(by) = r.lapse(false) else { r.at = from; break }
+        out = moved(out, by, sign)
+    }
+    .Some(out)
+}
+
+fn Asked.done(r: Asked) -> bool { r.at == r.all.len() }
+
+/// The rest of the words as they were typed.
+fn Asked.rest(r: Asked, from: u64, to: u64) -> str { let out = ""; for i in from..to { if i > from && r.all[i] != "+" && r.all[i] != "-" && r.all[i - 1] != "+" && r.all[i - 1] != "-" { out.push(" ") }; out.push(r.all[i]) }; out }
+
+// MARK: Answering
+
+/// The time between two moments, for a question that may name the unit it wants.
+priv fn between(q: str, a: Moment, b: Moment, unit: str, w: World) -> Answer {
+    let seconds = b.at - a.at
+    if a.clocked || b.clocked || fits(unit, HOURLY, false) || fits(unit, MINUTELY, false) || fits(unit, SECONDLY, false) {
+        let left = std.text.replace(span_text(seconds.to_f64(), w.ui), "-", "−")
+        if left.len() == 0 { left = "0" }
+        let size: i64 = if fits(unit, MINUTELY, false) { 60 } else if fits(unit, SECONDLY, false) { 1 } else if fits(unit, DAILY, false) { DAY_S } else { HOUR_S }
+        let sign = match size { 60 => w.ui.say("min", "хв", "мин"), 1 => w.ui.say("s", "с", "с"), DAY_S => w.ui.say("d", "д", "д"), _ => w.ui.say("h", "год", "ч") }
+        let n = "${figures(seconds.to_f64() / size.to_f64(), .None, 1, w.comma).0} $sign"
+        if unit.len() > 0 && size != DAY_S { return Answer { left: q.clone(), note: if n == left { "" } else { left }, copy: std.text.replace(n, "\u{a0}", ""), right: n } }
+        return Answer { left: q.clone(), copy: left.clone(), note: if n == left { "" } else { n }, right: left }
+    }
+    let days = whole_days(b.at) - whole_days(a.at)
+    let from = std.num.min<i64>(whole_days(a.at), whole_days(b.at))
+    let to = std.num.max<i64>(whole_days(a.at), whole_days(b.at))
+    if fits(unit, "business working workdays рабочих робочих", false) {
+        let n: i64 = 0
+        if to - from < 400000 { for d in (from + 1)..(to + 1) { if weekday(d) < 5 { n = n + 1 } } }
+        let text = counted(n, w, "working day", ("робочий день", "робочі дні", "робочих днів"), ("рабочий день", "рабочих дня", "рабочих дней"))
+        return Answer { left: q.clone(), copy: "$n", note: days_text(to - from, w), right: text }
+    }
+    if fits(unit, WEEKLY, false) && days % 7 != 0 || fits(unit, MONTHLY, false) || fits(unit, YEARS, false) {
+        let text = if fits(unit, WEEKLY, false) { "${counted(days / 7, w, "week", ("тиждень", "тижні", "тижнів"), ("неделя", "недели", "недель"))} ${days_text(days.abs() % 7, w)}" } else { calendar_text(from, to, w) }
+        return Answer { left: q.clone(), copy: text.clone(), note: days_text(days, w), right: text }
+    }
+    let note = if to - from > 31 { calendar_text(from, to, w) } else if days.abs() > 7 && days % 7 != 0 { "${counted(days / 7, w, "week", ("тиждень", "тижні", "тижнів"), ("неделя", "недели", "недель"))} ${days_text(days.abs() % 7, w)}" } else if days != 0 && days % 7 == 0 { counted(days / 7, w, "week", ("тиждень", "тижні", "тижнів"), ("неделя", "недели", "недель")) } else { "" }
+    Answer { left: q.clone(), right: days_text(days, w), note, copy: "$days" }
+}
+
+/// What the clocks of a place show at a moment.
+priv fn there(q: str, at: i64, zone: (str, str), w: World) -> Answer needs { Place } {
+    let time = wall(zone.0, at)
+    let ahead = offset(zone.0, at) - offset(w.zone, at)
+    let day = whole_days(time) - whole_days(wall(w.zone, at))
+    let l = w.ui
+    let far = if ahead == 0 { l.say("same time as here", "час як тут", "время как здесь") } else {
+        let hours = std.text.replace(span_text(ahead.abs().to_f64(), l), "-", "")
+        if ahead > 0 { l.say("$hours ahead of here", "на $hours попереду", "на $hours впереди") } else { l.say("$hours behind here", "на $hours позаду", "на $hours позади") }
+    }
+    let when = if day == 1 { l.say("next day", "наступного дня", "на следующий день") } else if day == -1 { l.say("the day before", "попереднього дня", "накануне") } else { "" }
+    let clock = clock_text(time - ((time % 60) + 60) % 60, w)
+    Answer { left: q.clone(), right: clock.clone(), note: "${zone.1}, ${day_text(whole_days(time), w, true, false)} · $far${if when.len() > 0 { " · $when" } else { "" }}", copy: clock }
+}
+
+/// "time in tokyo", "5pm london in kyiv", "17:00 to new york".
+priv fn clocks(q: str, mut r: Asked) -> Option<Answer> needs { Place, Clip } {
+    let n = r.all.len()
+    let named = r.any(["what time is it in", "what is the time in", "current time in", "time in", "time at", "time", "который час в", "который час во", "сколько времени в", "сколько времени во", "сколько время в", "текущее время в", "время в", "время во", "время на", "время", "котра година в", "котра година у", "скільки часу в", "скільки часу у", "час в", "час у", "час на"])
+    if named && r.at < n && zone_of(r.rest(r.at, n)) is .Some(z) { return .Some(there(q, r.w.now, z, r.w)) }
+    r.at = 0
+    if n > 1 && fits(r.all[n - 1], "time время час", false) && zone_of(r.rest(0, n - 1)) is .Some(z) { return .Some(there(q, r.w.now, z, r.w)) }
+    let .Some(m) = r.moment(true, false) else { return .None }
+    if !m.clocked || r.done() { return .None }
+    // Every way to cut the rest into "<place> in <place>".
+    let from = r.at
+    let home = r.w.zone.clone()
+    // "now" is the same moment everywhere. Otherwise "5pm in tokyo" is five over there, and "5pm to tokyo" five here.
+    let always = fits(r.all[0], "now сейчас зараз", false)
+    for i in from..n {
+        if !fits(r.all[i], "in to at into as в во у на до по к", false) && r.all[i] != "→" && r.all[i] != "=" { continue }
+        if i + 1 >= n { break }
+        let .Some(to) = zone_of(r.rest(i + 1, n)) else { continue }
+        let start = if i > from && fits(r.all[from], "in at в во у по", false) { from + 1 } else { from }
+        if i == from && !always && fits(r.all[i], "in at в во у", false) { continue }
+        if i == from { return .Some(there(q, instant(home, m.at), to, r.w)) }
+        let .Some(of) = zone_of(r.rest(start, i)) else { continue }
+        let at = if always { r.w.now } else { instant(of.0, m.at) }
+        return .Some(there(q, at, to, r.w))
+    }
+    // "5pm london" is asked from here.
+    let start = if fits(r.all[from], "in at в во у по", false) { from + 1 } else { from }
+    if start < n && zone_of(r.rest(start, n)) is .Some(of) && !always {
+        let at = instant(of.0, m.at)
+        let here = moment_answer(q, Moment { at: wall(home, at), clocked: true }, r.w)
+        return .Some(here)
+    }
+    .None
+}
+
+/// The answer to a question about time, when it is one.
+fn time_answer(query: str, w: World) -> Option<Answer> needs { Place, Clip } {
+    let q = std.text.trim(query).clone()
+    while q.len() > 1 && (std.text.ends_with(q, "=") || std.text.ends_with(q, "?")) { q = std.text.trim(q[..(q.len() - 1)]).clone() }
+    if q.len() < 2 || q.len() > 120 { return .None }
+    // Without the rates, which would only be copied around.
+    let world = World { now: w.now, wall: wall(w.zone, w.now), twelve: w.twelve, zone: w.zone.clone(), land: w.land.clone(), comma: w.comma, ui: w.ui }
+    let r = Asked { all: words_of(q), w: world.clone() }
+    let l = w.ui
+    let n = r.all.len()
+    if n == 0 || n > 16 { return .None }
+    // Moments of Unix, both ways.
+    if n == 1 && fits(r.all[0], "timestamp unixtime", false) || r.any(["unix time", "unix timestamp"]) && r.done() { return .Some(Answer { left: q, right: "${w.now}", copy: "${w.now}" }) }
+    r.at = 0
+    let unix = r.any(["unix", "timestamp", "epoch"])
+    if r.at < n && number(r.all[r.at]) is .Some(at) && (unix && n == r.at + 1 || at > 99999999 && r.phrase("$at") && r.any(["to date", "to time", "as date", "в дату", "у дату"]) && r.done()) {
+        return .Some(moment_answer(q, Moment { at: wall(w.zone, if at > 99999999999 { at / 1000 } else { at }), clocked: true }, world))
+    }
+    r.at = 0
+    if n > 2 && fits(r.all[n - 1], "unix timestamp epoch", false) {
+        let cut = Asked { all: [r.all[i].clone() for i in 0..(n - 2)], w: world.clone() }
+        if fits(r.all[n - 2], "to in as в у", false) && cut.moment(true, false) is .Some(m) && cut.done() { let at = instant(w.zone, m.at); return .Some(Answer { left: q, right: "$at", copy: "$at" }) }
+    }
+    if clocks(q, mut r) is .Some(a) { return .Some(a) }
+    r.at = 0
+    let now = Moment { at: world.wall, clocked: true }
+    let today = Moment { at: whole_days(world.wall) * DAY_S }
+    // "which day is", "when is"
+    let asked = r.any(["what day is", "what day was", "what date is", "when is", "какой день", "какая дата", "який день", "яка дата", "когда", "коли"])
+    if r.any(["week number", "what week is it", "current week", "номер недели", "какая неделя", "какая сейчас неделя", "номер тижня", "який тиждень"]) {
+        let m: Option<Moment> = if r.done() { .Some(today) } else { r.moment(true, false) }
+        if m is .Some(at) && r.done() { let k = week_of(whole_days(at.at)); return .Some(Answer { left: q, right: l.say("Week $k", "Тиждень $k", "Неделя $k"), copy: "$k", note: day_text(whole_days(at.at), world, true, true) }) }
+        return .None
+    }
+    let start = r.at
+    // "in 3 days", "через неделю", "через 2 дня после 25 августа"
+    let ahead = r.take("in через за")
+    if r.lapse(ahead) is .Some(by) {
+        let base = if by.fine { now } else { today }
+        if r.done() { if ahead { return .Some(moment_answer(q, moved(base, by, 1), world)) }; if by.workdays == 0 { return .None } }
+        if !ahead && r.any(["ago", "назад", "тому назад", "тому"]) && r.done() { return .Some(moment_answer(q, moved(base, by, -1), world)) }
+        if !ahead && r.any(["from now", "later"]) && r.done() { return .Some(moment_answer(q, moved(base, by, 1), world)) }
+        let after = r.take("after from since после от с після від з")
+        if after || r.take("before until till to до перед") {
+            if r.moment(true, false) is .Some(m) && r.done() { return .Some(moment_answer(q, moved(m, by, if after { 1 } else { -1 }), world)) }
+        }
+    }
+    r.at = start
+    // "how many days until christmas", "сколько дней прошло с 1 января", "days between a and b"
+    let many = r.any(["how many", "how long", "сколько", "скільки", "number of"])
+    if many || r.sees(DAILY) || r.sees(WEEKLY) || r.sees(MONTHLY) || r.sees(HOURLY) || r.sees(MINUTELY) || r.sees("time years business working workdays время") {
+        let unit = ""
+        if r.sees("business working рабочих робочих") { unit = r.all[r.at].clone(); r.at = r.at + 1; let _ = r.take(DAILY) }
+        else if r.at < n && (r.sees(DAILY) || r.sees(WEEKLY) || r.sees(MONTHLY) || r.sees(YEARS) || r.sees(HOURLY) || r.sees(MINUTELY) || r.sees(SECONDLY) || r.sees("workdays")) { unit = r.all[r.at].clone(); r.at = r.at + 1 }
+        else { let _ = r.take("time времени время часу") }
+        let _ = r.any(["is it", "are there", "are left", "left", "have passed", "has passed", "passed", "осталось", "прошло", "залишилось", "залишилося", "минуло"])
+        let two = r.take("between между між")
+        let back = !two && r.take("since from с со от з від зі")
+        if two || back || r.take("until till to before до") {
+            if r.moment(true, back) is .Some(a) {
+                if r.done() && !two { return .Some(if back { between(q, a, if a.clocked { now } else { today }, unit, world) } else { between(q, if a.clocked { now } else { today }, a, unit, world) }) }
+                if (two || back) && r.take("and to until till и до по та й і -") && r.moment(true, false) is .Some(b) && r.done() { return .Some(between(q, a, b, unit, world)) }
+            }
+        }
+        return .None
+    }
+    r.at = start
+    let _ = r.take("from с з від от")
+    let .Some(a) = r.moment(asked, false) else { return .None }
+    if r.done() {
+        // A bare time says nothing new, unless something was added to it.
+        if a.clocked && n < 3 && !fits(r.all[0], "now сейчас зараз", false) { return .None }
+        return .Some(moment_answer(q, a, world))
+    }
+    if r.take("- to until till до по") && r.moment(true, false) is .Some(b) && r.done() {
+        // From the evening to the morning is over midnight.
+        let end = if a.clocked && b.clocked && b.at < a.at && b.at - a.at > 0 - DAY_S { Moment { at: b.at + DAY_S, clocked: true } } else { b }
+        return .Some(between(q, a, end, "", world))
+    }
+    .None
+}

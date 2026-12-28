@@ -19,11 +19,18 @@ extern service Mac {
     fn menu() = "mac_menu";
     fn look() -> u64 = "mac_look";
     fn pick(lines: [u8], place: u64) = "mac_pick";
+    fn ticks() -> i64 = "mac_ticks";
+    fn set_mini(on: u64) = "mac_set_mini";
 }
 
 const PANEL_W: f32 = 750.0
 const PANEL_H: f32 = 475.0
+/// The search field, which is all there is of a folded panel.
+const BAR_H: f32 = 56.0
 const FOOTER_H: f32 = 36.0
+/// How long the panel takes to unfold, in milliseconds.
+const FOLD_MS: i64 = 180
+const FRAME_MS: i64 = 8
 const ROWS: u64 = 9
 const ICON_SIDE: u64 = 56
 const LOOKS: [str; 3] = ["drop.fill", "cup.and.saucer.fill", "laptopcomputer"]
@@ -36,6 +43,7 @@ const MENU_CLIPS: u32 = 5
 const MENU_PREFS: u32 = 6
 const MENU_TEXT: u32 = 7
 const MENU_TEXTS: u32 = 8
+const MENU_MINI: u32 = 9
 const MENU_DICTATE: u32 = 20
 const MENU_AWAKE: u32 = 1000
 const MENU_LID: u32 = 100000
@@ -57,6 +65,7 @@ const CODE_GRABBED: u32 = 42
 const CODE_LOOK: u32 = 43
 const CODE_CONFIG: u32 = 44
 const CODE_UPDATE: u32 = 45
+const CODE_RATES: u32 = 46
 const CODE_PICK: u32 = 100
 
 // Where a menu opens, matched in mac.m.
@@ -91,12 +100,18 @@ enum Msg {
     Menu
     /// Installs the newer version.
     Update
+    /// Copies the answer of the calculator, or puts it into the app under the panel.
+    Answer(bool)
+    /// Switches between the mini mode and the full one.
+    Mini
     Clip(ClipMsg)
     Text(TextMsg)
     Work(WorkMsg)
     Pref(PrefMsg)
     Pipe
     Beat
+    /// Unfolds the panel, or folds it.
+    Fold
     Tick
     Quit
 }
@@ -115,6 +130,12 @@ struct State {
     news: News = News {}
     items: Vec<Item> = []
     results: Vec<u64> = []
+    /// What the calculator says to the query, and whether it is chosen and not a row of the list.
+    answer: Option<Answer> = .None
+    on_answer: bool = false
+    world: World = World {}
+    /// Whether the rates in `world` were looked up since the panel was shown.
+    knows_rates: bool = false
     usage: Usage = Usage {}
     pins: Pins = Pins {}
     /// What just happened, shown under the list of apps.
@@ -142,7 +163,15 @@ struct State {
     visible: bool = false
     /// Whether the panel got the keyboard since it was shown. Losing it then hides the panel.
     focused: bool = false
-    origin: Option<ui.app.Point> = .None
+    /// The panel's upper left corner.
+    corner: Option<ui.app.Point> = .None
+    /// Whether the list of the mini mode was opened without typing.
+    unfolded: bool = false
+    /// The height of the panel, the one it goes to, and where and when it began.
+    height: f32 = PANEL_H
+    height_to: f32 = PANEL_H
+    height_was: f32 = PANEL_H
+    height_since: i64 = 0
     /// Whether what the panel shows now has yet to be drawn at its size and place.
     fresh: bool = false
     /// Whether the highlight slides to a new row. Not before the panel is seen, or it would open in mid slide.
@@ -156,11 +185,24 @@ struct State {
     pipe_fd: i32 = -1
 }
 
-fn refresh(mut s: State) needs { Mac } {
-    s.results = listed(s.query, s.items, s.usage, s.pins, s.awake != .Off, Mac.now(), ROWS)
+fn refresh(mut s: State) needs { Mac, Place, Clip } {
+    s.world.now = Mac.now()
+    s.answer = answered(s.query, mut s.world, mut s.knows_rates)
+    s.results = listed(s.query, s.items, s.usage, s.pins, s.awake != .Off, s.world.now, if s.answer is .Some(_) { ROWS - CARD_ROWS } else { ROWS })
     s.selected = 0
+    // An app that is called just so is meant more likely.
+    s.on_answer = s.answer is .Some(_) && !(s.results.len() > 0 && std.text.lower(s.items[s.results[0]].name) == std.text.lower(std.text.trim(s.query)))
     s.note = ""
     s.shuffles = false
+}
+
+/// The same after something else than the query changed. The choice stays.
+fn refresh_here(mut s: State) needs { Mac, Place, Clip } {
+    let at = s.selected
+    let on = s.on_answer
+    refresh(mut s)
+    if at < s.results.len() { s.selected = at }
+    s.on_answer = s.answer is .Some(_) && (on || s.results.len() == 0)
 }
 
 fn reload(mut s: State) needs { std.sys.Fs, Mac } {
@@ -171,18 +213,44 @@ fn reload(mut s: State) needs { std.sys.Fs, Mac } {
 
 fn field_id() -> ui.Id { ui.key("root").child("main").child("bar").child("query") }
 
-fn panel_size(screen: Screen) -> ui.app.Size { if screen == .Work { ui.app.Size.new(WORK_W, WORK_H) } else { ui.app.Size.new(PANEL_W, PANEL_H) } }
+/// Whether there is nothing but the search field.
+fn State.folded(s: State) -> bool { s.settings.mini && s.screen == .Apps && !s.unfolded && s.query.len() == 0 }
+
+/// The size the panel should have.
+fn State.size(s: State) -> ui.app.Size {
+    if s.screen == .Work { ui.app.Size.new(WORK_W, WORK_H) } else { ui.app.Size.new(PANEL_W, if s.folded() { BAR_H } else if s.settings.mini && s.screen == .Apps { BAR_H + 2.0 + s.list_h() + FOOTER_H } else { PANEL_H }) }
+}
+
+/// The height of the list. In the mini mode it has only the room it needs.
+fn State.list_h(s: State) -> f32 {
+    if !s.settings.mini { return BODY_H }
+    let rows = s.results.len().to_f32() * 40.0
+    let card = if s.answer is .Some(_) { CARD_H + 2.0 } else { 0.0f32 }
+    14.0 + std.f32.max(rows + card, 40.0)
+}
+
+/// Moves the height a step closer to what it should be.
+fn State.fold(mut s: State) needs { Mac } {
+    let to = s.size().h
+    let now = Mac.ticks()
+    if s.height_to != to { s.height_to = to; s.height_was = s.height; s.height_since = now - FRAME_MS }
+    let t = (now - s.height_since).to_f32() / FOLD_MS.to_f32()
+    let left = 1.0 - t
+    s.height = if s.calm || t >= 1.0 { to } else { (to - (to - s.height_was) * left * left * left).round() }
+}
 
 /// Puts the panel on the screen as `screen`, beside the selected text when that is wanted and known.
-fn appear(mut s: State, screen: Screen, beside: bool) needs { Mac, Clip } {
-    let size = panel_size(screen)
-    let same = s.visible && size.w == panel_size(s.screen).w
+fn appear(mut s: State, screen: Screen, beside: bool) needs { Mac, Place, Clip } {
+    let width = s.size().w
     s.screen = screen
-    if same { return }
+    let size = s.size()
+    if s.visible && size.w == width { return }
     let x: f32 = 0.0
     let y: f32 = 0.0
     if !beside || Clip.beside(size.w, size.h, mut x, mut y) == 0 { Mac.panel_origin(size.w, size.h, mut x, mut y) }
-    s.origin = .Some(ui.app.Point.new(x, y))
+    s.corner = .Some(ui.app.Point.new(x, y + size.h))
+    s.height = size.h
+    s.height_to = size.h
     s.fresh = true
     s.glides = false
     s.calm = Mac.calm() == 1
@@ -190,10 +258,11 @@ fn appear(mut s: State, screen: Screen, beside: bool) needs { Mac, Clip } {
     s.visible = true
 }
 
-fn show(mut s: State, screen: Screen, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac, Clip, Db, Host, Ask, Upd } {
+fn show(mut s: State, screen: Screen, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac, Place, Clip, Db, Host, Ask, Upd } {
     s.query = ""
+    s.unfolded = false
     match screen {
-        .Apps => { s.clips.rest(); reload(mut s); refresh(mut s) }
+        .Apps => { s.clips.rest(); reload(mut s); s.world = World.here(Mac.now(), s.settings.ui); s.knows_rates = false; refresh(mut s) }
         .Clips => { let _ = s.clips.take(Mac.now()); s.clips.refresh("", 0) }
         .Texts => { s.clips.rest(); s.texts.refresh("", 0) }
         .Work => {}
@@ -216,7 +285,7 @@ fn trouble_note(what: str, l: Lang) -> str { l.say("Settings file, $what", "Фа
 fn tell_note(note: str) needs { Talk } { Talk.show(LOOK_NOTE, raw(note).view_of(), note.len()) }
 
 /// Shows the selected text that was asked for, or says why it can't be had.
-fn take_selected(mut s: State, mut cmds: ui.Cmds<Msg>) needs { Mac, Clip, Db, Talk, Ask } {
+fn take_selected(mut s: State, mut cmds: ui.Cmds<Msg>) needs { Mac, Place, Clip, Db, Talk, Ask } {
     let l = s.settings.ui
     let why = reply(Clip.grabbed(1))
     if why == "secret" { tell_note(l.say("Text of password fields is left alone", "Текст із полів пароля не чіпаю", "Текст из полей пароля не трогаю")); return }
@@ -229,7 +298,7 @@ fn take_selected(mut s: State, mut cmds: ui.Cmds<Msg>) needs { Mac, Clip, Db, Ta
 }
 
 /// Takes the answer about selected text as it comes, and keeps a finished one.
-fn take_answer(mut s: State) needs { Mac, Clip, Db, Talk, Ask } {
+fn take_answer(mut s: State) needs { Mac, Place, Clip, Db, Talk, Ask } {
     let now = Mac.now()
     if s.work.take(s.settings, s.folder, now) is .Some(done) {
         s.texts.log.add(done)
@@ -250,7 +319,7 @@ fn give(mut s: State, text: str, paste: bool) needs { Clip, Talk, Ask } {
 }
 
 /// Opens the settings window at `page`, or brings it back to the front.
-fn show_prefs(mut s: State, page: Option<Page>) needs { std.sys.Fs, Mac, Clip, Db, Host, Ask } {
+fn show_prefs(mut s: State, page: Option<Page>) needs { std.sys.Fs, Mac, Place, Clip, Db, Host, Ask } {
     hide(mut s)
     if !s.prefs.open {
         s.prefs = Prefs { open: true, version: reply(Host.version()) }
@@ -332,7 +401,7 @@ fn load_config(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Host } {
 }
 
 /// Takes the settings file after someone else changed it. With a mistake in it, everything stays as it was.
-fn take_config(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Clip, Db, Talk, Host, Ask } {
+fn take_config(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Db, Talk, Host, Ask } {
     let there = std.sys.Fs.read_text(s.config) ?? ""
     if std.text.trim(there).len() == 0 || there == s.config_text { return }
     s.config_text = there
@@ -383,6 +452,7 @@ fn apply(mut s: State, next: Settings) needs { std.sys.Fs, std.sys.Stdio, Mac, H
 }
 
 fn set_up(s: Settings) needs { Mac, Host } {
+    Mac.set_mini(if s.mini { 1 } else { 0 })
     Host.language(s.ui.code())
     Mac.set_icon(if s.icon { 1 } else { 0 })
     for slot in 0..SLOTS {
@@ -395,7 +465,7 @@ fn set_up(s: Settings) needs { Mac, Host } {
 }
 
 /// Takes what was pressed for a new hotkey.
-fn take_chord(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Clip, Host, Ask } {
+fn take_chord(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Host, Ask } {
     let .Some(slot) = s.prefs.recording else { return }
     let chord = Chord {}
     let pressed = Host.pressed(mut chord.code, mut chord.mods)
@@ -440,7 +510,7 @@ fn tongue_menu(chosen: Option<u64>) -> str {
 }
 
 /// Takes the line chosen in the menu that was open.
-fn take_pick(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Clip, Db, Talk, Host, Ask, Upd } {
+fn take_pick(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Db, Talk, Host, Ask, Upd } {
     let next = s.settings
     match s.picking {
         .Target => { add_target(mut s, at); return }
@@ -467,7 +537,7 @@ fn take_pick(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, 
 }
 
 /// Adds the language picked in the menu and asks for its hotkey at once.
-fn add_target(mut s: State, at: u64) needs { std.sys.Fs, std.sys.Stdio, Mac, Clip, Host, Ask } {
+fn add_target(mut s: State, at: u64) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Host, Ask } {
     let can = s.settings.addable()
     if !s.prefs.open || at >= can.len() { return }
     let next = s.settings
@@ -477,7 +547,7 @@ fn add_target(mut s: State, at: u64) needs { std.sys.Fs, std.sys.Stdio, Mac, Cli
     s.prefs.refresh(s.settings)
 }
 
-fn on_pref(mut s: State, msg: PrefMsg) needs { std.sys.Fs, std.sys.Stdio, Mac, Clip, Db, Host, Ask, Upd } {
+fn on_pref(mut s: State, msg: PrefMsg) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Db, Host, Ask, Upd } {
     if !s.prefs.open { return }
     // A click elsewhere ends the wait for a chord, and so does another click on its place.
     let waited = s.prefs.recording
@@ -493,6 +563,7 @@ fn on_pref(mut s: State, msg: PrefMsg) needs { std.sys.Fs, std.sys.Stdio, Mac, C
         }
         .Close => { close_prefs(mut s); return }
         .Ui(lang) => next.ui = lang
+        .Mini(on) => next.mini = on
         .Speech(at) => next.speech = at
         .Cloud(on) => next.cloud = on
         .ByKey(on) => next.by_key = on
@@ -550,17 +621,17 @@ fn on_pref(mut s: State, msg: PrefMsg) needs { std.sys.Fs, std.sys.Stdio, Mac, C
     s.prefs.refresh(s.settings)
 }
 
-fn run(mut s: State, row: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Clip, Db, Talk, Host, Ask, Upd } {
+fn run(mut s: State, row: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Db, Talk, Host, Ask, Upd } {
     if row < s.results.len() { run_item(mut s, s.results[row], mut cmds) }
 }
 
 /// Runs an app or a command and remembers that it was wanted.
-fn run_item(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Clip, Db, Talk, Host, Ask, Upd } {
+fn run_item(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Db, Talk, Host, Ask, Upd } {
     let key = s.items[at].key.clone()
     let action = s.items[at].action.clone()
     let now = Mac.now()
     let query = s.query.clone()
-    if action != .Clips && action != .Texts && action != .Update { hide(mut s) }
+    if action != .Clips && action != .Texts && action != .Update && action != .Mini { hide(mut s) }
     match action {
         .Open => Mac.open(std.bytes.of_str(key).view_of())
         .Awake(minutes, lid) => set_awake(mut s, Awake.start(minutes, lid, now))
@@ -571,10 +642,22 @@ fn run_item(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
         .Dictate(to) => s.voice.press(to, s.settings, s.folder)
         .Prefs(page) => show_prefs(mut s, page)
         .Update => { update(mut s); return }
+        // The typed name of the command would hold the panel open.
+        .Mini => { s.query = ""; switch_mode(mut s); return }
         .Quit => { cmds.quit(); return }
     }
     s.usage.record(key, query, now)
     save("usage.tsv", s.usage.encode(), s.folder)
+}
+
+fn switch_mode(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Host, Ask } {
+    let next = s.settings
+    next.mini = !next.mini
+    apply(mut s, next)
+    s.unfolded = false
+    if s.prefs.open { s.prefs.refresh(s.settings) }
+    reload(mut s)
+    if s.visible && s.screen == .Apps { refresh(mut s) }
 }
 
 /// Installs the newer version. The panel stays, with the button telling how far it is.
@@ -585,13 +668,13 @@ fn update(mut s: State) needs { Clip, Ask, Upd } {
     s.news = News.look()
 }
 
-fn take_news(mut s: State) needs { std.sys.Fs, Mac, Clip, Talk, Upd } {
+fn take_news(mut s: State) needs { std.sys.Fs, Mac, Place, Clip, Talk, Upd } {
     let old = s.news.state
     s.news = News.look()
     if s.news.state == old { return }
-    if s.news.state == UPDATE_FAILED { if s.visible && s.screen == .Apps { s.note = s.news.why.clone() } else { tell_note(s.news.why) } }
+    if s.news.state == UPDATE_FAILED { if s.visible && s.screen == .Apps && !s.folded() { s.note = s.news.why.clone() } else { tell_note(s.news.why) } }
     // The list has a command for it.
-    if s.news.state == UPDATE_FOUND { reload(mut s); if s.visible && s.screen == .Apps { let at = s.selected; refresh(mut s); if at < s.results.len() { s.selected = at } } }
+    if s.news.state == UPDATE_FOUND { reload(mut s); if s.visible && s.screen == .Apps { refresh_here(mut s) } }
 }
 
 /// What can be done with the item under `key`, each with its line for mac_pick.
@@ -606,7 +689,7 @@ fn item_acts(s: State, key: str) -> Vec<(ItemAct, str)> {
     out
 }
 
-fn do_item(mut s: State, act: ItemAct, key: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Clip, Db, Talk, Host, Ask, Upd } {
+fn do_item(mut s: State, act: ItemAct, key: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Db, Talk, Host, Ask, Upd } {
     let l = s.settings.ui
     match act {
         .Run => { for i in 0..s.items.len() { if s.items[i].key == key { run_item(mut s, i, mut cmds); return } }; return }
@@ -623,11 +706,12 @@ fn do_item(mut s: State, act: ItemAct, key: str, mut cmds: ui.Cmds<Msg>) needs {
 
 /// The key of the item in `row`, or of the selected one.
 fn item_key(s: State, row: Option<u64>) -> Option<str> {
+    if row is .None && s.on_answer { return .None }
     let at = row ?? s.selected
     if at < s.results.len() { .Some(s.items[s.results[at]].key.clone()) } else { .None }
 }
 
-fn do_text(mut s: State, act: TextAct, mut cmds: ui.Cmds<Msg>) needs { Mac, Clip, Db, Talk, Ask } {
+fn do_text(mut s: State, act: TextAct, mut cmds: ui.Cmds<Msg>) needs { Mac, Place, Clip, Db, Talk, Ask } {
     if !s.visible || s.screen != .Texts || s.texts.list.len() == 0 { return }
     let t = s.texts.shown.clone()
     let l = s.settings.ui
@@ -651,7 +735,7 @@ fn do_text(mut s: State, act: TextAct, mut cmds: ui.Cmds<Msg>) needs { Mac, Clip
     }
 }
 
-fn on_text(mut s: State, msg: TextMsg, mut cmds: ui.Cmds<Msg>) needs { Mac, Clip, Db, Talk, Ask } {
+fn on_text(mut s: State, msg: TextMsg, mut cmds: ui.Cmds<Msg>) needs { Mac, Place, Clip, Db, Talk, Ask } {
     match msg {
         .Move(delta) => if s.texts.list.len() > 0 { s.texts.select(std.num.clamp<i64>(s.texts.selected.to_i64() + delta, 0, s.texts.list.len().to_i64() - 1).to_u64()) }
         .Pick(at) => { s.texts.select(at); cmds.focus(field_id()) }
@@ -662,7 +746,7 @@ fn on_text(mut s: State, msg: TextMsg, mut cmds: ui.Cmds<Msg>) needs { Mac, Clip
     }
 }
 
-fn on_work(mut s: State, msg: WorkMsg) needs { Mac, Clip, Talk, Ask } {
+fn on_work(mut s: State, msg: WorkMsg) needs { Mac, Place, Clip, Talk, Ask } {
     match msg {
         .Enter => {
             if std.text.trim(s.work.prompt).len() > 0 { s.work.ask(s.settings, s.folder) }
@@ -677,7 +761,7 @@ fn on_work(mut s: State, msg: WorkMsg) needs { Mac, Clip, Talk, Ask } {
 }
 
 /// Takes everything the pipe has: menu choices and news of the clipboard.
-fn on_pipe(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Clip, Db, Talk, Host, Ask, Upd } {
+fn on_pipe(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Db, Talk, Host, Ask, Upd } {
     let code = Mac.next_choice()
     let listed = s.visible && s.screen == .Clips
     while code != 0 {
@@ -694,8 +778,10 @@ fn on_pipe(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Std
         else if code == CODE_LOOK {
             s.look = Mac.look()
             // The list has a command that ends it.
-            if s.visible && s.screen == .Apps { let at = s.selected; refresh(mut s); if at < s.results.len() { s.selected = at } }
+            if s.visible && s.screen == .Apps { refresh_here(mut s) }
         }
+        else if code == CODE_RATES { s.knows_rates = false; if s.visible && s.screen == .Apps { refresh_here(mut s) } }
+        else if code == MENU_MINI { switch_mode(mut s) }
         else if code == CODE_CONFIG { take_config(mut s) }
         else if code == CODE_UPDATE { take_news(mut s) }
         else if code == CODE_CHORD { take_chord(mut s) }
@@ -725,7 +811,7 @@ fn on_pipe(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Std
     if s.news.state == UPDATE_READY && s.voice.phase == .Off { cmds.quit() }
 }
 
-fn on_clip(mut s: State, msg: ClipMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac, Clip, Db, Talk, Host, Ask, Upd } {
+fn on_clip(mut s: State, msg: ClipMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac, Place, Clip, Db, Talk, Host, Ask, Upd } {
     let now = Mac.now()
     let had_popup = s.clips.popup != .None
     let after = match msg {
@@ -760,7 +846,7 @@ fn on_clip(mut s: State, msg: ClipMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.F
     else if after == .Hide { hide(mut s) } else if s.clips.popup == .None && (had_popup || msg is .Pick(_)) { cmds.focus(field_id()) }
 }
 
-fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Clip, Db, Talk, Host, Ask, Upd } {
+fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Db, Talk, Host, Ask, Upd } {
     match move msg {
         .Toggle(screen) => if s.visible && s.screen == screen { hide(mut s) } else { show(mut s, screen, mut cmds) }
         .ShowPrefs => show_prefs(mut s, .None)
@@ -773,15 +859,21 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
         }
         .Move(delta) => {
             s.note = ""
+            if s.folded() { s.unfolded = delta > 0; return }
+            if s.on_answer { if delta > 0 && s.results.len() > 0 { s.on_answer = false; s.selected = 0 }; return }
             let next = s.selected.to_i64() + delta
-            if next >= 0 && next < s.results.len().to_i64() { s.selected = next.to_u64() }
+            if next < 0 { if s.answer is .Some(_) { s.on_answer = true } else { s.unfolded = false } }
+            else if next < s.results.len().to_i64() { s.selected = next.to_u64() }
         }
-        .Run => run(mut s, s.selected, mut cmds)
+        // Nothing runs that can't be seen.
+        .Run => if s.folded() { s.unfolded = true } else if s.on_answer { on_answer(mut s, false) } else { run(mut s, s.selected, mut cmds) }
+        .Answer(paste) => on_answer(mut s, paste)
+        .Mini => switch_mode(mut s)
         .Pick(row) => run(mut s, row, mut cmds)
         .Slot(at) => { let all = s.pins.places(s.items); if at < all.len() { run_item(mut s, all[at], mut cmds) } }
-        .Act(act) => if item_key(s, .None) is .Some(key) { do_item(mut s, act, key, mut cmds) }
-        .More(row) => if item_key(s, row) is .Some(key) {
-            if row is .Some(at) { s.selected = at }
+        .Act(act) => if s.folded() { s.unfolded = true } else if item_key(s, .None) is .Some(key) { do_item(mut s, act, key, mut cmds) }
+        .More(row) => if s.folded() { s.unfolded = true } else if item_key(s, row) is .Some(key) {
+            if row is .Some(at) { s.selected = at; s.on_answer = false }
             s.picked = key
             let lines = ""
             for each in item_acts(s, s.picked) { lines.push("${each.1}\n") }
@@ -795,6 +887,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
         .Pref(event) => on_pref(mut s, event)
         .Pipe => on_pipe(mut s, mut cmds)
         .Beat => s.beat = s.beat + 1
+        .Fold => s.fold()
         .Tick => {
             if s.awake.has_to_end(Mac.now(), Mac.battery()) { set_awake(mut s, .Off) }
             s.lid_waits = Mac.lid_waits() == 1
@@ -804,11 +897,19 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
     }
 }
 
+/// Takes the answer of the calculator along.
+fn on_answer(mut s: State, paste: bool) needs { Mac, Place, Clip, Talk, Ask } {
+    let .Some(a) = s.answer.clone() else { return }
+    if a.waits { return }
+    give(mut s, a.copy, paste)
+    if !paste { tell_note(s.settings.ui.say("Copied: ${a.copy}", "Скопійовано: ${a.copy}", "Скопировано: ${a.copy}")) }
+}
+
 fn motion(s: State) -> ui.MotionPref { if s.calm { .Reduced } else { .Full } }
 
 fn shell(s: State, mut sh: ui.app.Shell<Win, Msg>) {
     sh.window_with(.Panel, "Blouncher", ui.app.WindowSpec {
-        kind: .FloatingPanel { size: panel_size(s.screen), origin: s.origin, visible: s.visible }
+        kind: .FloatingPanel { size: ui.app.Size.new(s.size().w, s.height), origin: if s.corner is .Some(at) { .Some(ui.app.Point.new(at.x, at.y - s.height)) } else { .None }, visible: s.visible }
         motion: motion(s)
     })
     sh.on_change { w => .Focus(w.focused) }
@@ -823,6 +924,7 @@ fn shell(s: State, mut sh: ui.app.Shell<Win, Msg>) {
     }
     if s.pipe_fd >= 0 { sh.fd(s.pipe_fd, .Pipe) }
     if s.visible && s.screen == .Work && s.work.stage == .Asking && s.work.answer.len() == 0 { sh.every("beat", std.time.millis(280), .Beat) }
+    if s.visible && s.height != s.size().h { sh.every("fold", std.time.millis(FRAME_MS), .Fold) }
     if s.awake != .Off { sh.every(if s.lid_waits { "lid" } else { "awake" }, std.time.seconds(if s.lid_waits { 3 } else { 15 }), .Tick) }
     // Permissions change in System Settings, and keys get copied in a browser.
     if s.prefs.open { sh.every("prefs", std.time.seconds(1), .Tick) }
@@ -859,17 +961,22 @@ fn draw_apps(s: State, mut v: ui.View<Msg>) {
     let size = ui.Size { w: 28.0, h: 28.0 }
     // With nothing typed the pinned ones come first, and each says its keys.
     let pinned = if std.text.trim(s.query).len() == 0 { s.pins.places(s.items).len() } else { 0 }
-    v.stack("list", ui.Box { h: .Fixed(BODY_H) }) { mut v =>
+    v.stack("list", ui.Box { h: .Fixed(s.list_h()) }) { mut v =>
+        if s.results.len() == 0 && s.answer is .None {
+            v.row("none", ui.Box { h: .Fixed(54.0), align: .Center, pad: ui.Insets { left: 20.0 } }) { mut v => v.text("text", l.say("Nothing found", "Нічого не знайдено", "Ничего не найдено"), dim) }
+        }
         // Under all rows, or it would wash over the icons it passes.
-        if s.results.len() > 0 {
+        let above = if s.answer is .Some(_) { CARD_H + 2.0 } else { 0.0f32 }
+        if s.results.len() > 0 || s.on_answer {
             let curve = if s.shuffles { ui.motion.SETTLE.enter } else { ui.motion.LEAD.enter }
             let chosen = v.style(ui.Style { bg: .Some(white.with_alpha(0.03)), radius: 10.0, corners: .Squircle, transition: if s.glides { .Curve(curve) } else { .Snap } })
             v.col("under", ui.Box { h: .Fill, pad: ui.Insets.all(8.0) }) { mut v =>
-                v.spacer("above", .Fill, .Fixed(s.selected.to_f32() * 40.0))
-                v.rect("lit", ui.Box { h: .Fixed(38.0), style: chosen })
+                v.spacer("above", .Fill, .Fixed(if s.on_answer { 0.0 } else { above + s.selected.to_f32() * 40.0 }))
+                v.rect("lit", ui.Box { h: .Fixed(if s.on_answer { CARD_H } else { 38.0 }), style: chosen })
             }
         }
         v.col("rows", ui.Box { h: .Fill, gap: 2.0, pad: ui.Insets.all(8.0) }) { mut v =>
+            if s.answer is .Some(a) { draw_answer(a, s.glides, mut v); v.on_click(.Answer(false)) }
             for i in 0..s.results.len() {
                 let at = s.results[i]
                 v.stack_ix(at, ui.Box { h: .Fixed(38.0), style: place }) { mut v =>
@@ -895,7 +1002,13 @@ fn draw_apps(s: State, mut v: ui.View<Msg>) {
     v.row("footer", ui.Box { h: .Fixed(FOOTER_H), gap: 16.0, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
         let faint = ink(mut v, 13.0, 0.25)
         v.text_box("note", s.note, .Fill, .Fixed(18.0), faint)
-        if s.selected < s.results.len() {
+        let waits = if s.answer is .Some(a) { a.waits } else { false }
+        if s.on_answer && !waits {
+            v.row("copy", ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v => v.text("text", "${l.say("Copy", "Скопіювати", "Скопировать")}  ↵", faint) }
+            v.on_click(.Answer(false))
+            v.row("paste", ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v => v.text("text", "${l.say("Paste", "Вставити", "Вставить")}  ⌘↵", faint) }
+            v.on_click(.Answer(true))
+        } else if !s.on_answer && s.selected < s.results.len() {
             let on = s.pins.at(s.items[s.results[s.selected]].key) is .Some(_)
             v.row("pin", ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v => v.text("text", "${if on { l.say("Unpin", "Відкріпити", "Открепить") } else { l.say("Pin", "Закріпити", "Закрепить") }}  ⌘.", faint) }
             v.on_click(.Act(.Pin))
@@ -912,6 +1025,8 @@ fn app_keys(mut v: ui.View<Msg>) {
     v.on_key(.Up, ui.Mods {}, .Move(-1))
     v.on_key(.Enter, ui.Mods {}, .Run)
     v.on_key(.Escape, ui.Mods {}, .Hide)
+    v.on_key(.Enter, cmd, .Answer(true))
+    v.on_key(.Char { ch: 'm' }, cmd, .Mini)
     v.on_key(.Char { ch: '.' }, cmd, .Act(.Pin))
     v.on_key(.Char { ch: 'f' }, cmd, .Act(.Reveal))
     v.on_key(.Char { ch: 'k' }, cmd, .More(.None))
@@ -929,7 +1044,7 @@ fn draw(window: Win, s: State, mut v: ui.View<Msg>) {
     let line = v.style(ui.Style { bg: .Some(white.with_alpha(0.02)) })
     v.stack("root", ui.Box.fill()) { mut v =>
         v.col("main", ui.Box.fill()) { mut v =>
-            v.row("bar", ui.Box { h: .Fixed(56.0), align: .Center, gap: 12.0, pad: ui.Insets { left: 20.0, right: 14.0 } }) { mut v =>
+            v.row("bar", ui.Box { h: .Fixed(BAR_H), align: .Center, gap: 12.0, pad: ui.Insets { left: 20.0, right: 14.0 } }) { mut v =>
                 let hint = match s.screen { .Apps => l.say("App or command", "Програма або команда", "Приложение или команда"), .Clips => l.say("Search the clipboard", "Пошук у буфері", "Поиск в буфере"), .Texts => l.say("Search the texts", "Пошук у текстах", "Поиск в текстах"), .Work => work_hint(s.work) }
                 v.field("query", hint, if s.screen == .Work { s.work.prompt.clone() } else { s.query.clone() }, ui.FieldSpec { h: .Fixed(32.0), style: input }, { move text => .Query(text) })
                 v.on_key(.Char { ch: ',' }, ui.Mods { cmd: true }, .ShowPrefs)
@@ -950,6 +1065,8 @@ fn draw(window: Win, s: State, mut v: ui.View<Msg>) {
                     .Work => work_keys(mut v, s.settings)
                 }
             }
+            // Nothing under the field, not even while it folds.
+            if s.height <= BAR_H { return }
             v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
             let page = v.style(ui.Style { fade_enter: s.glides, enter_dy: 6.0, transition: .Curve(ui.motion.SWIFT.enter) })
             v.col(match s.screen { .Apps => "apps", .Clips => "clips", .Texts => "texts", .Work => "work" }, ui.Box { h: .Fill, style: page }) { mut v =>
@@ -966,7 +1083,7 @@ fn draw(window: Win, s: State, mut v: ui.View<Msg>) {
 }
 
 /// Readies the pictures of what is in view. Returns whether anything has to be drawn again.
-fn load_pictures(mut s: State, mut w: ui.Window) -> bool needs { ui.WindowHost, Mac, Clip, Db } {
+fn load_pictures(mut s: State, mut w: ui.Window) -> bool needs { ui.WindowHost, Mac, Place, Clip, Db } {
     let changed = s.pictures.take(mut w)
     if !s.visible { s.pictures.trim(mut w, false); return changed }
     if s.screen == .Apps {
@@ -994,12 +1111,13 @@ fn load_pictures(mut s: State, mut w: ui.Window) -> bool needs { ui.WindowHost, 
 }
 
 /// Finishes setup once the window exists. Returns false when another app holds a hotkey.
-fn start(mut s: State, mut w: ui.Window) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, ui.WindowHost, Mac, Clip, Talk, Host, Ask, Upd } {
+fn start(mut s: State, mut w: ui.Window) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, ui.WindowHost, Mac, Place, Clip, Talk, Host, Ask, Upd } {
     let _ = w.set_dock_icon_visible(false)
     let _ = w.set_glass(ui.GlassKnobs.glass(.Regular, 20.0))
     s.pipe_fd = Mac.start()
     Clip.start(std.bytes.of_str("${s.folder}/images").view_of())
     Talk.start()
+    Place.keep(raw("${s.folder}/rates.json").view_of())
     Host.watch(raw(s.config).view_of())
     set_up(s.settings)
     if s.settings.updates { Upd.look() }
@@ -1022,7 +1140,7 @@ fn check(path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, Mac, Clip, Db, Talk, Host, Ask, Upd } {
+    provide { std.sys.Host, ui.WindowHost, Mac, Place, Clip, Db, Talk, Host, Ask, Upd } {
         let home = std.sys.Env.var("HOME") ?? ""
         let folder = std.sys.Env.var("BLOUNCHER_DATA") ?? "$home/Library/Application Support/Blouncher"
         let config = if std.sys.Env.var("BLOUNCHER_DATA") is .Some(_) { "$folder/config.toml" } else { "$home/.config/blouncher/config.toml" }
@@ -1045,7 +1163,8 @@ pub fn main() -> u8 {
         let started = false
         // The panel can be seen from the second frame after opening, once the first has replaced its old picture.
         let frames: u64 = 0
-        let screen: Screen = .Apps
+        let size = ui.app.Size.new(PANEL_W, PANEL_H)
+        let round = false
         while r.next(mut s, shell, draw, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) }) {
             let again = false
             let open = r.with_window(.Panel) { mut w =>
@@ -1055,11 +1174,11 @@ pub fn main() -> u8 {
                     if !start(mut s, mut w) { std.sys.Stdio.eprintln("blouncher: another app holds a hotkey") }
                     std.sys.Stdio.eprintln("ready")
                 }
-                if s.visible && panel_size(s.screen).w != panel_size(screen).w {
-                    let size = panel_size(s.screen)
-                    w.set_logical_size(size.w.to_u32(), size.h.to_u32())
-                }
-                if s.visible { screen = s.screen }
+                let next = s.size()
+                if s.fresh && (next.w != size.w || next.h != size.h) { w.set_logical_size(next.w.to_u32(), next.h.to_u32()) }
+                if s.visible { size = next }
+                // Folded, the panel is a capsule, and it keeps these corners when it unfolds.
+                if s.settings.mini != round { round = s.settings.mini; let _ = w.set_glass(ui.GlassKnobs.glass(.Regular, if round { BAR_H / 2.0 } else { 20.0 })) }
                 if load_pictures(mut s, mut w) { again = true }
             }
             if !open { return 2 }

@@ -1,0 +1,97 @@
+namespace blouncher
+
+/// Monday, 28 December 2026, 14:30 in Kyiv.
+priv fn then(land: str, ui: Lang) -> World { World { now: 1798461000, zone: "Europe/Kyiv", land: land.clone(), ui, twelve: land == "US" } }
+
+priv fn all_told(list: Vec<(str, str)>, w: World) -> bool needs { std.sys.Stdio, Place, Clip } {
+    let ok = true
+    for each in list {
+        let got = if time_answer(each.0, w) is .Some(a) { if a.note.len() > 0 { "${a.right} | ${a.note}" } else { a.right.clone() } } else { "-" }
+        got = std.text.replace(got, "\u{a0}", " ")
+        if got != each.1 { ok = false; std.sys.Stdio.eprintln("${each.0}: $got, not ${each.1}") }
+    }
+    ok
+}
+
+test "dates" {
+    provide { std.sys.Host, Place, Clip } {
+        assert all_told([
+            ("now", "14:30 | Mon, 28 Dec 2026 · today"), ("today", "Mon, 28 Dec 2026 | today · week 53"), ("tomorrow", "Tue, 29 Dec 2026 | tomorrow · week 53"), ("today + 90 days", "Sun, 28 Mar 2027 | in 90 days · week 12"), ("today - 2 weeks", "Mon, 14 Dec 2026 | 14 days ago · week 51")
+            ("in 3 days", "Thu, 31 Dec 2026 | in 3 days · week 53"), ("3 days ago", "Fri, 25 Dec 2026 | 3 days ago · week 52"), ("a week ago", "Mon, 21 Dec 2026 | 7 days ago · week 52"), ("in 2 hours", "16:30 | Mon, 28 Dec 2026 · today"), ("90 min from now", "16:00 | Mon, 28 Dec 2026 · today")
+            ("in 1h 30m", "16:00 | Mon, 28 Dec 2026 · today"), ("in a month", "Thu, 28 Jan 2027 | in 31 days · week 4"), ("31 jan 2027 + 1 month", "Sun, 28 Feb 2027 | in 62 days · week 8"), ("10 business days from now", "Mon, 11 Jan 2027 | in 14 days · week 2")
+            ("25 aug", "Wed, 25 Aug 2027 | in 240 days · week 34"), ("aug 25th 2030", "Sun, 25 Aug 2030 | in 1,336 days · week 34"), ("25.08.2027", "Wed, 25 Aug 2027 | in 240 days · week 34"), ("2027-08-25", "Wed, 25 Aug 2027 | in 240 days · week 34"), ("what day is 9 may", "Sun, 9 May 2027 | in 132 days · week 18")
+            ("friday", "Fri, 1 Jan 2027 | in 4 days · week 53"), ("next friday", "Fri, 8 Jan 2027 | in 11 days · week 1"), ("last friday", "Fri, 25 Dec 2026 | 3 days ago · week 52"), ("tomorrow at 5pm", "17:00 | Tue, 29 Dec 2026 · tomorrow"), ("tomorrow 9:15 + 3 hours", "12:15 | Tue, 29 Dec 2026 · tomorrow")
+            ("days until christmas", "362 days | 11 months 27 days"), ("how many days until new year", "4 days"), ("days since 1 jan 2026", "361 days | 11 months 27 days"), ("weeks until 25 aug", "34 weeks 2 days | 240 days"), ("days between 1 mar 2027 and 1 apr 2027", "31 days | 4 weeks 3 days"), ("1 mar 2027 to 1 mar 2028", "366 days | 1 year")
+            ("3 days before christmas", "Wed, 22 Dec 2027 | in 359 days · week 51"), ("2 weeks after 25 aug", "Wed, 8 Sep 2027 | in 254 days · week 36"), ("business days until 11 jan", "10 working days | 14 days"), ("9:15 to 17:45", "8 h 30 min | 8.5 h"), ("22:00 - 6:00", "8 h"), ("9am to 5:30pm", "8 h 30 min | 8.5 h"), ("hours until 18:00", "3.5 h | 3 h 30 min"), ("time until 18:00", "3 h 30 min | 3.5 h")
+            ("week number", "Week 53 | Mon, 28 Dec 2026"), ("unix 1798461000", "14:30 | Mon, 28 Dec 2026 · today"), ("1798461000 to date", "14:30 | Mon, 28 Dec 2026 · today"), ("1 jan 2027 to unix", "1798754400"), ("unix time", "1798461000"), ("30 feb 2027", "-")
+        ], then("UA", .En))
+    }
+}
+
+test "dates in Ukrainian and Russian" {
+    provide { std.sys.Host, Place, Clip } {
+        assert all_told([
+            ("сегодня", "пн, 28 декабря 2026 | сегодня · неделя 53"), ("через неделю", "пн, 4 января 2027 | через 7 дней · неделя 1"), ("через 3 дня", "чт, 31 декабря 2026 | через 3 дня · неделя 53"), ("3 дня назад", "пт, 25 декабря 2026 | 3 дня назад · неделя 52"), ("через полчаса", "-"), ("через 2 часа", "16:30 | пн, 28 декабря 2026 · сегодня")
+            ("сколько дней до нового года", "4 дня"), ("сколько дней прошло с 1 января", "361 день | 11 месяцев 27 дней"), ("дней до 25 августа", "240 дней | 7 месяцев 28 дней"), ("завтра в 18", "18:00 | вт, 29 декабря 2026 · завтра"), ("за 3 дня до нового года", "вт, 29 декабря 2026 | завтра · неделя 53"), ("через 2 дня после 25 августа", "пт, 27 августа 2027 | через 242 дня · неделя 34")
+            ("с 9:00 до 18:30", "9 ч 30 мин | 9.5 ч"), ("номер недели", "Неделя 53 | пн, 28 декабря 2026"), ("25 августа 2027 года", "ср, 25 августа 2027 | через 240 дней · неделя 34"), ("какой день 25.08", "ср, 25 августа 2027 | через 240 дней · неделя 34"), ("10 рабочих дней от сегодня", "пн, 11 января 2027 | через 14 дней · неделя 2")
+        ], then("UA", .Ru))
+        assert all_told([
+            ("завтра", "вт, 29 грудня 2026 | завтра · тиждень 53"), ("через 2 тижні", "пн, 11 січня 2027 | через 14 днів · тиждень 2"), ("скільки днів до нового року", "4 дні"), ("5 днів тому", "ср, 23 грудня 2026 | 5 днів тому · тиждень 52"), ("25 серпня", "ср, 25 серпня 2027 | через 240 днів · тиждень 34"), ("п'ятниця", "пт, 1 січня 2027 | через 4 дні · тиждень 53")
+        ], then("UA", .Uk))
+        assert all_told([("8/25/2027", "Wed, Aug 25, 2027 | in 240 days · week 34"), ("in 2 hours", "4:30 PM | Mon, Dec 28, 2026 · today")], then("US", .En))
+    }
+}
+
+test "clocks of other places" {
+    provide { std.sys.Host, Place, Clip, Host } {
+        assert all_told([
+            ("time in tokyo", "21:30 | Tokyo, Mon, 28 Dec · 7 h ahead of here"), ("tokyo time", "21:30 | Tokyo, Mon, 28 Dec · 7 h ahead of here"), ("what time is it in new york?", "07:30 | New York, Mon, 28 Dec · 7 h behind here"), ("time in sf", "04:30 | San Francisco, Mon, 28 Dec · 10 h behind here"), ("time in sydney", "23:30 | Sydney, Mon, 28 Dec · 9 h ahead of here"), ("time in auckland", "01:30 | Auckland, Tue, 29 Dec · 11 h ahead of here · next day")
+            ("time in india", "18:00 | India, Mon, 28 Dec · 3 h 30 min ahead of here"), ("time in utc", "12:30 | UTC, Mon, 28 Dec · 2 h behind here"), ("time in utc+3", "15:30 | UTC+3, Mon, 28 Dec · 1 h ahead of here"), ("5pm london in kyiv", "19:00 | Kyiv, Mon, 28 Dec · same time as here"), ("5pm london", "19:00 | Mon, 28 Dec 2026 · today"), ("17:00 in new york", "00:00 | Tue, 29 Dec 2026 · tomorrow"), ("17:00 to new york", "10:00 | New York, Mon, 28 Dec · 7 h behind here"), ("now in tokyo", "21:30 | Tokyo, Mon, 28 Dec · 7 h ahead of here"), ("15 july 12:00 utc in kyiv", "15:00 | Kyiv, Thu, 15 Jul · same time as here")
+            ("time in nowhere", "-"), ("time machine", "-"), ("5pm", "-")
+        ], then("UA", .En))
+        Host.language(2)
+        assert all_told([
+            ("время в токио", "21:30 | Токио, пн, 28 декабря · на 7 ч впереди"), ("время в лондоне", "12:30 | Лондон, пн, 28 декабря · на 2 ч позади"), ("который час в нью-йорке", "07:30 | Нью-Йорк, пн, 28 декабря · на 7 ч позади"), ("время в варшаве", "13:30 | Варшава, пн, 28 декабря · на 1 ч позади"), ("время в берлине", "13:30 | Берлин, пн, 28 декабря · на 1 ч позади"), ("время в киеве", "14:30 | Киев, пн, 28 декабря · время как здесь"), ("время в грузии", "16:30 | Грузия, пн, 28 декабря · на 2 ч впереди"), ("время в сша", "07:30 | Нью-Йорк, пн, 28 декабря · на 7 ч позади"), ("17:00 в киеве в лондоне", "15:00 | Лондон, пн, 28 декабря · на 2 ч позади")
+        ], then("UA", .Ru))
+        Host.language(1)
+        assert all_told([("час у лондоні", "12:30 | Лондон, пн, 28 грудня · на 2 год позаду"), ("котра година в києві", "14:30 | Київ, пн, 28 грудня · час як тут")], then("UA", .Uk))
+        Host.language(0)
+    }
+}
+
+test "names of apps are no questions about time" {
+    provide { std.sys.Host, Place, Clip } {
+        let w = then("UA", .En)
+        for name in ["Time Machine", "Calendar", "Things 3", "1Password", "Sun", "May", "Fri", "Notes", "Day One", "Clock", "Timing", "In", "7zip", "Today's", "Sat", "Mail", "8 Ball Pool", "2do", "Discord", "Final Cut Pro", "время", "time", "час", "в", "через", "week", "month", "5", "3 d", "days", "24 hour wallpaper", "Marked 2", "Mar 2"] {
+            if time_answer(name, w) is .Some(a) { if name != "Mar 2" { std.sys.Stdio.eprintln("$name: ${a.right}"); assert false } }
+        }
+        // Nothing that can be typed may stop the app.
+        let words = ["in", "3", "days", "until", "25", "aug", "2027", "5pm", "to", "tokyo", "-", "+", "next", "friday", "every", "9:15", "99999999999", "0", "29", "feb", "а", "через", "до", ":", "1.1", "2026-13-45", "//", "unix", "ago", "week", "24:00", "a"]
+        let seed: u64 = 7
+        for _ in 0..4000u64 {
+            let text = ""
+            for _ in 0..(seed % 6 + 1) { seed = (seed * 48271) % 2147483647; text.push(words[seed % words.len()]); if seed % 5 > 0 { text.push(" ") } }
+            let _ = time_answer(text, w)
+        }
+    }
+}
+
+test "the examples in the guide" {
+    provide { std.sys.Host, Place, Clip } {
+        let w = then("UA", .En)
+        for r in [("USD", 1.0f64), ("UAH", 45.0), ("EUR", 0.9)] { w.rates.insert(r.0.clone(), r.1) }
+        w.money = "UAH"
+        let known = true
+        let bad: u64 = 0
+        for each in [
+            ("(1200 + 350) * 20%", "310"), ("sqrt(2)^3", "2.82842712475"), ("255 to hex", "0xff"), ("5 ft 3 in to cm", "160.02 cm"), ("150 km/h to mph", "93.2057 mph"), ("72 f", "22.2222 °C"), ("100 usd to uah", "4,500 UAH"), ("$20 + €5", "25.56 USD")
+            ("days until christmas", "362 days"), ("25 aug + 3 weeks", "Wed, 15 Sep 2027"), ("9:15 to 17:45", "8 h 30 min"), ("time in tokyo", "21:30"), ("5pm london in kyiv", "19:00"), ("20% від 350", "70"), ("сколько дней до нового года", "4 days"), ("2(3 + 4)", "14"), ("10k + 1", "10,001"), ("3 million * 2", "6,000,000")
+            ("30 is what % of 120", "25%"), ("from 100 to 150 in %", "50%"), ("100 + 20%", "120"), ("0xff + 1", "256"), ("10 to base 7", "13"), ("1/3 to 2 dp", "0.33"), ("0.75 as fraction", "3/4"), ("100 mb / 20 mbps", "40 s"), ("how many feet in a mile", "5,280 ft"), ("today + 90 days", "Sun, 28 Mar 2027"), ("in 2 weeks", "Mon, 11 Jan 2027")
+            ("3 days before christmas", "Wed, 22 Dec 2027"), ("next friday", "Fri, 8 Jan 2027"), ("25.08.2027", "Wed, 25 Aug 2027"), ("days until 25 aug", "240 days"), ("days between 1 mar and 1 apr", "31 days"), ("10 business days from now", "Mon, 11 Jan 2027"), ("week number", "Week 53"), ("now + 90 min", "16:00"), ("1h 30m", "1.5 h"), ("unix 1735689600", "02:00"), ("17:00 to new york", "10:00"), ("time in utc+3", "15:30"), ("ncr(5, 2)", "10"), ("median(3, 1, 2)", "2")
+        ] {
+            let got = if answered(each.0, mut w, mut known) is .Some(a) { a.right.clone() } else { "-" }
+            if got != each.1 { bad = bad + 1; std.sys.Stdio.eprintln("${each.0}: $got, not ${each.1}") }
+        }
+        assert bad == 0
+    }
+}

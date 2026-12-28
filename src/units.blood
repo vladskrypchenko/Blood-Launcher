@@ -1,0 +1,270 @@
+/// Units and money of the calculator: what each is called, what it measures and how much it is.
+namespace blouncher
+
+/// What is measured, as powers of length, mass, time, temperature, data, current, angle and money.
+@derive(Copy, Eq)
+struct Dims { l: i64 = 0, m: i64 = 0, t: i64 = 0, k: i64 = 0, b: i64 = 0, i: i64 = 0, a: i64 = 0, c: i64 = 0 }
+
+fn Dims.plus(x: Dims, y: Dims, times: i64) -> Dims {
+    Dims { l: x.l + y.l * times, m: x.m + y.m * times, t: x.t + y.t * times, k: x.k + y.k * times, b: x.b + y.b * times, i: x.i + y.i * times, a: x.a + y.a * times, c: x.c + y.c * times }
+}
+
+const LONG: Dims = Dims { l: 1 }
+const FLAT: Dims = Dims { l: 2 }
+const FULL: Dims = Dims { l: 3 }
+const HEAVY: Dims = Dims { m: 1 }
+const LASTS: Dims = Dims { t: 1 }
+const FAST: Dims = Dims { l: 1, t: -1 }
+const WARM: Dims = Dims { k: 1 }
+const BITS: Dims = Dims { b: 1 }
+const FLOWS: Dims = Dims { b: 1, t: -1 }
+const WORK_D: Dims = Dims { l: 2, m: 1, t: -2 }
+const POWER: Dims = Dims { l: 2, m: 1, t: -3 }
+const PRESS: Dims = Dims { l: -1, m: 1, t: -2 }
+const PUSH: Dims = Dims { l: 1, m: 1, t: -2 }
+const OFTEN: Dims = Dims { t: -1 }
+const TURNS: Dims = Dims { a: 1 }
+const MONEY: Dims = Dims { c: 1 }
+const AMPS: Dims = Dims { i: 1 }
+const VOLTS: Dims = Dims { l: 2, m: 1, t: -3, i: -1 }
+const OHMS: Dims = Dims { l: 2, m: 1, t: -3, i: -2 }
+const PURE: Dims = Dims {}
+
+/// `words` are the names it is typed by, with "*" for any ending. One with a capital letter counts first when typed so.
+/// `twin` is what it is shown in when nothing was asked for.
+struct Unit { sign: str, words: str, dims: Dims, size: f64, twin: str = "" }
+
+const UNITS: [Unit; 119] = [
+    Unit { sign: "km", words: "km kms kilometer* kilometre* км километр* кілометр*", dims: LONG, size: 1000.0, twin: "mi" }
+    Unit { sign: "m", words: "m meter meters metre metres м метр метра метров метры метрах метри метрів метрам", dims: LONG, size: 1.0, twin: "ft" }
+    Unit { sign: "dm", words: "dm decimeter* decimetre* дм дециметр*", dims: LONG, size: 0.1, twin: "in" }
+    Unit { sign: "cm", words: "cm centimeter* centimetre* см сантиметр*", dims: LONG, size: 0.01, twin: "in" }
+    Unit { sign: "mm", words: "mm millimeter* millimetre* мм миллиметр* міліметр*", dims: LONG, size: 0.001, twin: "in" }
+    Unit { sign: "µm", words: "µm μm um micron* micrometer* мкм микрон* мікрон* микрометр* мікрометр*", dims: LONG, size: 0.000001, twin: "mm" }
+    Unit { sign: "nm", words: "nm nanometer* nanometre* нм нанометр*", dims: LONG, size: 0.000000001, twin: "µm" }
+    Unit { sign: "in", words: "in inch inches \" ″ дюйм*", dims: LONG, size: 0.0254, twin: "cm" }
+    Unit { sign: "ft", words: "ft foot feet ' ′ фут фута футов футы футах фути футів", dims: LONG, size: 0.3048, twin: "m" }
+    Unit { sign: "yd", words: "yd yard yards ярд*", dims: LONG, size: 0.9144, twin: "m" }
+    Unit { sign: "mi", words: "mi mile miles миля мили миль миле милях милю милі миль милю", dims: LONG, size: 1609.344, twin: "km" }
+    Unit { sign: "nmi", words: "nmi nauticalmile*", dims: LONG, size: 1852.0, twin: "km" }
+    Unit { sign: "ly", words: "ly lightyear* lightyears", dims: LONG, size: 9460730472580800.0, twin: "km" }
+    Unit { sign: "au", words: "au", dims: LONG, size: 149597870700.0, twin: "km" }
+    Unit { sign: "pc", words: "parsec* парсек*", dims: LONG, size: 30856775814913673.0, twin: "ly" }
+
+    Unit { sign: "kg", words: "kg kgs kilo kilos kilogram* кг килограмм* кілограм* кило кіло", dims: HEAVY, size: 1.0, twin: "lb" }
+    Unit { sign: "g", words: "g gr gram grams gramme* г гр грамм* грам*", dims: HEAVY, size: 0.001, twin: "oz" }
+    Unit { sign: "mg", words: "mg milligram* мг миллиграмм* міліграм*", dims: HEAVY, size: 0.000001, twin: "g" }
+    Unit { sign: "µg", words: "µg μg ug mcg microgram* мкг микрограмм* мікрограм*", dims: HEAVY, size: 0.000000001, twin: "mg" }
+    Unit { sign: "t", words: "t ton tons tonne tonnes т тонн* тон", dims: HEAVY, size: 1000.0, twin: "lb" }
+    Unit { sign: "lb", words: "lb lbs pound pounds фунт фунта фунтов фунты фунтах фунти фунтів", dims: HEAVY, size: 0.45359237, twin: "kg" }
+    Unit { sign: "oz", words: "oz ounce ounces унци* унці*", dims: HEAVY, size: 0.028349523125, twin: "g" }
+    Unit { sign: "st", words: "st stone stones стоун*", dims: HEAVY, size: 6.35029318, twin: "kg" }
+    Unit { sign: "ct", words: "ct carat* карат*", dims: HEAVY, size: 0.0002, twin: "g" }
+    Unit { sign: "ozt", words: "ozt troyounce*", dims: HEAVY, size: 0.0311034768, twin: "g" }
+
+    Unit { sign: "s", words: "s sec secs second seconds с сек секунд*", dims: LASTS, size: 1.0, twin: "min" }
+    Unit { sign: "ms", words: "ms msec millisecond* мс миллисекунд* мілісекунд*", dims: LASTS, size: 0.001, twin: "s" }
+    Unit { sign: "µs", words: "µs μs us microsecond* мкс микросекунд* мікросекунд*", dims: LASTS, size: 0.000001, twin: "ms" }
+    Unit { sign: "ns", words: "ns nanosecond* нс наносекунд*", dims: LASTS, size: 0.000000001, twin: "µs" }
+    Unit { sign: "min", words: "min mins minute minutes мин минут* хв хвилин*", dims: LASTS, size: 60.0, twin: "h" }
+    Unit { sign: "h", words: "h hr hrs hour hours ч час часа часов часы часах год година години годин годинах годину", dims: LASTS, size: 3600.0, twin: "min" }
+    Unit { sign: "d", words: "d day days д дн день дня дней дни днях дні днів", dims: LASTS, size: 86400.0, twin: "h" }
+    Unit { sign: "wk", words: "wk week weeks нед недел* тиж тиждень тижн*", dims: LASTS, size: 604800.0, twin: "d" }
+    Unit { sign: "mo", words: "mo month months мес месяц* міс місяц*", dims: LASTS, size: 2629746.0, twin: "d" }
+    Unit { sign: "yr", words: "y yr yrs year years г. года лет годах годы рік роки років роках року", dims: LASTS, size: 31556952.0, twin: "d" }
+
+    Unit { sign: "ha", words: "ha hectare* га гектар*", dims: FLAT, size: 10000.0, twin: "acre" }
+    Unit { sign: "acre", words: "acre acres акр*", dims: FLAT, size: 4046.8564224, twin: "ha" }
+    Unit { sign: "a", words: "are ares сотка сотки соток сотках сотку", dims: FLAT, size: 100.0, twin: "m²" }
+    Unit { sign: "m²", words: "sqm кв.м", dims: FLAT, size: 1.0, twin: "ft²" }
+    Unit { sign: "ft²", words: "sqft", dims: FLAT, size: 0.09290304, twin: "m²" }
+    Unit { sign: "km²", words: "sqkm", dims: FLAT, size: 1000000.0, twin: "mi²" }
+    Unit { sign: "mi²", words: "sqmi", dims: FLAT, size: 2589988.110336, twin: "km²" }
+
+    Unit { sign: "l", words: "l liter liters litre litres л литр* літр*", dims: FULL, size: 0.001, twin: "gal" }
+    Unit { sign: "ml", words: "ml milliliter* millilitre* мл миллилитр* мілілітр*", dims: FULL, size: 0.000001, twin: "fl oz" }
+    Unit { sign: "cl", words: "cl centiliter* сл", dims: FULL, size: 0.00001, twin: "fl oz" }
+    Unit { sign: "m³", words: "cbm куб кубов кубы кубометр*", dims: FULL, size: 1.0, twin: "l" }
+    Unit { sign: "gal", words: "gal gallon gallons галлон* галон*", dims: FULL, size: 0.003785411784, twin: "l" }
+    Unit { sign: "qt", words: "qt quart quarts кварт*", dims: FULL, size: 0.000946352946, twin: "l" }
+    Unit { sign: "pt", words: "pint pints пинт* пінт*", dims: FULL, size: 0.000473176473, twin: "ml" }
+    Unit { sign: "cup", words: "cup cups чашка чашки чашек чашках чашок", dims: FULL, size: 0.0002365882365, twin: "ml" }
+    Unit { sign: "fl oz", words: "floz fluidounce*", dims: FULL, size: 0.0000295735295625, twin: "ml" }
+    Unit { sign: "tbsp", words: "tbsp tablespoon* ст.л", dims: FULL, size: 0.00001478676478125, twin: "ml" }
+    Unit { sign: "tsp", words: "tsp teaspoon* ч.л", dims: FULL, size: 0.00000492892159375, twin: "ml" }
+    Unit { sign: "bbl", words: "bbl barrel barrels баррел* барел*", dims: FULL, size: 0.158987294928, twin: "l" }
+
+    Unit { sign: "km/h", words: "kmh kph км/ч", dims: FAST, size: 0.2777777777777778, twin: "mph" }
+    Unit { sign: "mph", words: "mph", dims: FAST, size: 0.44704, twin: "km/h" }
+    Unit { sign: "kn", words: "kn knot knots kt узел узла узлов вузол вузла вузлів", dims: FAST, size: 0.5144444444444445, twin: "km/h" }
+    Unit { sign: "m/s", words: "mps", dims: FAST, size: 1.0, twin: "km/h" }
+
+    Unit { sign: "°C", words: "°c ℃ c celsius centigrade цельси* цельсі* °с", dims: WARM, size: 1.0, twin: "°F" }
+    Unit { sign: "°F", words: "°f ℉ f fahrenheit фаренгейт*", dims: WARM, size: 0.5555555555555556, twin: "°C" }
+    Unit { sign: "K", words: "K kelvin* кельвин* кельвін*", dims: WARM, size: 1.0, twin: "°C" }
+
+    Unit { sign: "B", words: "B byte bytes байт*", dims: BITS, size: 8.0, twin: "bit" }
+    Unit { sign: "KB", words: "KB kilobyte* кб килобайт* кілобайт*", dims: BITS, size: 8000.0, twin: "KiB" }
+    Unit { sign: "MB", words: "MB megabyte* мб мегабайт*", dims: BITS, size: 8000000.0, twin: "MiB" }
+    Unit { sign: "GB", words: "GB gig gigs gigabyte* гб гигабайт* гігабайт* гиг* гіг*", dims: BITS, size: 8000000000.0, twin: "GiB" }
+    Unit { sign: "TB", words: "TB terabyte* тб терабайт*", dims: BITS, size: 8000000000000.0, twin: "TiB" }
+    Unit { sign: "PB", words: "PB petabyte* пб петабайт*", dims: BITS, size: 8000000000000000.0, twin: "TB" }
+    Unit { sign: "KiB", words: "KiB kibibyte*", dims: BITS, size: 8192.0, twin: "KB" }
+    Unit { sign: "MiB", words: "MiB mebibyte*", dims: BITS, size: 8388608.0, twin: "MB" }
+    Unit { sign: "GiB", words: "GiB gibibyte*", dims: BITS, size: 8589934592.0, twin: "GB" }
+    Unit { sign: "TiB", words: "TiB tebibyte*", dims: BITS, size: 8796093022208.0, twin: "TB" }
+    Unit { sign: "bit", words: "b bit bits бит бита битов біт біта бітів", dims: BITS, size: 1.0, twin: "B" }
+    Unit { sign: "kbit", words: "Kb kbit* кбит* кбіт*", dims: BITS, size: 1000.0, twin: "KB" }
+    Unit { sign: "Mbit", words: "Mb mbit* мбит* мбіт*", dims: BITS, size: 1000000.0, twin: "MB" }
+    Unit { sign: "Gbit", words: "Gb gbit* гбит* гбіт*", dims: BITS, size: 1000000000.0, twin: "GB" }
+    Unit { sign: "kbps", words: "kbps", dims: FLOWS, size: 1000.0, twin: "KB/s" }
+    Unit { sign: "Mbps", words: "mbps", dims: FLOWS, size: 1000000.0, twin: "MB/s" }
+    Unit { sign: "Gbps", words: "gbps", dims: FLOWS, size: 1000000000.0, twin: "MB/s" }
+    Unit { sign: "KB/s", words: "KBps", dims: FLOWS, size: 8000.0, twin: "Mbps" }
+    Unit { sign: "MB/s", words: "MBps", dims: FLOWS, size: 8000000.0, twin: "Mbps" }
+
+    Unit { sign: "J", words: "J joule* дж джоул*", dims: WORK_D, size: 1.0, twin: "cal" }
+    Unit { sign: "kJ", words: "kJ kilojoule* кдж килоджоул* кілоджоул*", dims: WORK_D, size: 1000.0, twin: "kcal" }
+    Unit { sign: "MJ", words: "MJ megajoule* мдж", dims: WORK_D, size: 1000000.0, twin: "kWh" }
+    Unit { sign: "cal", words: "cal calorie* кал калори* калорі*", dims: WORK_D, size: 4.184, twin: "J" }
+    Unit { sign: "kcal", words: "kcal kilocalorie* ккал килокалори* кілокалорі*", dims: WORK_D, size: 4184.0, twin: "kJ" }
+    Unit { sign: "Wh", words: "Wh втч втг", dims: WORK_D, size: 3600.0, twin: "kJ" }
+    Unit { sign: "kWh", words: "kWh квтч квтг квт⋅ч", dims: WORK_D, size: 3600000.0, twin: "MJ" }
+    Unit { sign: "MWh", words: "MWh мвтч", dims: WORK_D, size: 3600000000.0, twin: "kWh" }
+    Unit { sign: "eV", words: "eV electronvolt* эв ев", dims: WORK_D, size: 0.0000000000000000001602176634, twin: "J" }
+    Unit { sign: "BTU", words: "BTU btus", dims: WORK_D, size: 1055.05585262, twin: "kJ" }
+
+    Unit { sign: "W", words: "W watt watts вт ватт* ват ватів вата", dims: POWER, size: 1.0, twin: "kW" }
+    Unit { sign: "kW", words: "kW kilowatt* квт киловатт* кіловат*", dims: POWER, size: 1000.0, twin: "hp" }
+    Unit { sign: "MW", words: "MW megawatt* мвт мегават*", dims: POWER, size: 1000000.0, twin: "hp" }
+    Unit { sign: "hp", words: "hp horsepower bhp лс л.с к.с кс", dims: POWER, size: 735.49875, twin: "kW" }
+
+    Unit { sign: "Pa", words: "Pa pascal* па паскал*", dims: PRESS, size: 1.0, twin: "bar" }
+    Unit { sign: "hPa", words: "hPa гпа", dims: PRESS, size: 100.0, twin: "mmHg" }
+    Unit { sign: "kPa", words: "kPa кпа", dims: PRESS, size: 1000.0, twin: "psi" }
+    Unit { sign: "MPa", words: "MPa мпа", dims: PRESS, size: 1000000.0, twin: "bar" }
+    Unit { sign: "bar", words: "bar bars бар бара баров барів", dims: PRESS, size: 100000.0, twin: "psi" }
+    Unit { sign: "mbar", words: "mbar мбар", dims: PRESS, size: 100.0, twin: "mmHg" }
+    Unit { sign: "atm", words: "atm atmosphere* атм атмосфер*", dims: PRESS, size: 101325.0, twin: "bar" }
+    Unit { sign: "psi", words: "psi", dims: PRESS, size: 6894.757293168, twin: "bar" }
+    Unit { sign: "mmHg", words: "mmHg торр ммртст", dims: PRESS, size: 133.322387415, twin: "kPa" }
+
+    Unit { sign: "N", words: "N newton* ньютон*", dims: PUSH, size: 1.0, twin: "lbf" }
+    Unit { sign: "kN", words: "kN кн", dims: PUSH, size: 1000.0, twin: "lbf" }
+    Unit { sign: "lbf", words: "lbf", dims: PUSH, size: 4.4482216152605, twin: "N" }
+
+    Unit { sign: "Hz", words: "Hz hertz гц герц*", dims: OFTEN, size: 1.0, twin: "rpm" }
+    Unit { sign: "kHz", words: "kHz кгц", dims: OFTEN, size: 1000.0, twin: "Hz" }
+    Unit { sign: "MHz", words: "MHz мгц мегагерц*", dims: OFTEN, size: 1000000.0, twin: "GHz" }
+    Unit { sign: "GHz", words: "GHz ггц гигагерц* гігагерц*", dims: OFTEN, size: 1000000000.0, twin: "MHz" }
+    Unit { sign: "rpm", words: "rpm об/мин", dims: OFTEN, size: 0.016666666666666666, twin: "Hz" }
+
+    Unit { sign: "A", words: "A amp amps ampere* ампер*", dims: AMPS, size: 1.0, twin: "mA" }
+    Unit { sign: "mA", words: "mA ма", dims: AMPS, size: 0.001, twin: "A" }
+    Unit { sign: "Ah", words: "Ah", dims: Dims { i: 1, t: 1 }, size: 3600.0, twin: "mAh" }
+    Unit { sign: "mAh", words: "mAh мач", dims: Dims { i: 1, t: 1 }, size: 3.6, twin: "Ah" }
+    Unit { sign: "V", words: "V volt volts вольт*", dims: VOLTS, size: 1.0 }
+    Unit { sign: "Ω", words: "ohm ohms Ω ом", dims: OHMS, size: 1.0 }
+
+    Unit { sign: "°", words: "° deg degree* градус*", dims: TURNS, size: 0.017453292519943295, twin: "rad" }
+    Unit { sign: "rad", words: "rad radian* рад радиан* радіан*", dims: TURNS, size: 1.0, twin: "°" }
+]
+
+/// Fuel economy and consumption are each other's inverse.
+const PER_100: Unit = Unit { sign: "l/100km", words: "", dims: FLAT, size: 0.00000001, twin: "mpg" }
+const MPG: Unit = Unit { sign: "mpg", words: "", dims: Dims { l: -2 }, size: 425143.7074302721, twin: "l/100km" }
+
+/// Money with names of its own. All others go by their codes.
+struct Coin { code: str, words: str }
+
+const COINS: [Coin; 44] = [
+    Coin { code: "USD", words: "usd $$ dollar dollars buck bucks доллар* долар* бакс* дол" }
+    Coin { code: "EUR", words: "eur € euro euros евро євро" }
+    Coin { code: "UAH", words: "uah ₴ hryvnia* hryvnya* гривн* гривен* гривень грн" }
+    Coin { code: "RUB", words: "rub ₽ ruble* rouble* рубл* руб" }
+    Coin { code: "GBP", words: "gbp £ sterling quid стерлинг* стерлінг*" }
+    Coin { code: "PLN", words: "pln zł zloty* злот*" }
+    Coin { code: "CHF", words: "chf franc francs франк*" }
+    Coin { code: "JPY", words: "jpy ¥ yen иен* йен* єн єна єни" }
+    Coin { code: "CNY", words: "cny rmb yuan* юан*" }
+    Coin { code: "CZK", words: "czk kč koruna*" }
+    Coin { code: "SEK", words: "sek" }
+    Coin { code: "NOK", words: "nok" }
+    Coin { code: "DKK", words: "dkk" }
+    Coin { code: "CAD", words: "cad c$$" }
+    Coin { code: "AUD", words: "aud a$$" }
+    Coin { code: "NZD", words: "nzd" }
+    Coin { code: "TRY", words: "try ₺ lira* лир лиры лира лірах ліри лір" }
+    Coin { code: "ILS", words: "ils ₪ nis shekel* шекел* шекл*" }
+    Coin { code: "INR", words: "inr ₹ rupee* рупи* рупі*" }
+    Coin { code: "KRW", words: "krw ₩ won вон воны" }
+    Coin { code: "GEL", words: "gel ₾ lari лари ларі" }
+    Coin { code: "KZT", words: "kzt ₸ tenge тенге" }
+    Coin { code: "AED", words: "aed dirham* дирхам*" }
+    Coin { code: "THB", words: "thb ฿ baht бат батов батів" }
+    Coin { code: "VND", words: "vnd ₫ dong донг*" }
+    Coin { code: "BYN", words: "byn" }
+    Coin { code: "MDL", words: "mdl" }
+    Coin { code: "RON", words: "ron" }
+    Coin { code: "HUF", words: "huf forint* форинт*" }
+    Coin { code: "BGN", words: "bgn" }
+    Coin { code: "BRL", words: "brl r$$ real reais" }
+    Coin { code: "MXN", words: "mxn" }
+    Coin { code: "ZAR", words: "zar rand" }
+    Coin { code: "BTC", words: "btc ₿ bitcoin* биткоин* біткоїн* биткойн*" }
+    Coin { code: "ETH", words: "eth ether ethereum эфир* ефір* эфириум*" }
+    Coin { code: "USDT", words: "usdt tether" }
+    Coin { code: "USDC", words: "usdc" }
+    Coin { code: "SOL", words: "sol solana" }
+    Coin { code: "BNB", words: "bnb" }
+    Coin { code: "XRP", words: "xrp" }
+    Coin { code: "DOGE", words: "doge dogecoin" }
+    Coin { code: "LTC", words: "ltc litecoin" }
+    Coin { code: "XAU", words: "xau" }
+    Coin { code: "XAG", words: "xag" }
+]
+const MORE_COINS: str = "AFN ALL AMD ANG AOA ARS AWG AZN BAM BBD BDT BHD BIF BMD BND BOB BSD BTN BWP BZD CDF CLP COP CRC CUP CVE DJF DOP DZD EGP ERN ETB FJD FKP GHS GIP GMD GNF GTQ GYD HKD HNL HTG IDR IQD IRR ISK JMD JOD KES KGS KHR KMF KPW KWD KYD LAK LBP LKR LRD LSL LYD MAD MGA MKD MMK MNT MOP MRU MUR MVR MWK MYR MZN NAD NGN NIO NPR OMR PAB PEN PGK PHP PKR PYG QAR RSD RWF SAR SBD SCR SDG SGD SHP SLE SOS SRD SSP STN SYP SZL TJS TMT TND TOP TTD TWD TZS UGX UYU UZS VES VUV WST XAF XCD XOF XPF YER ZMW"
+
+/// Whether `word` is among `words`, which are apart by spaces. "*" at the end of one stands for any ending.
+/// With `strict` capital letters count, otherwise `word` has to be in small ones.
+fn fits(word: str, words: str, strict: bool) -> bool {
+    let i: u64 = 0
+    while i < words.len() {
+        let k: u64 = 0
+        let same = true
+        let open = false
+        while i < words.len() && words.byte(i) != ' ' {
+            let c = words.byte(i)
+            if !strict && c >= 'A' && c <= 'Z' { c = c + 32 }
+            if c == '*' { open = true }
+            else if same { if k < word.len() && word.byte(k) == c { k = k + 1 } else { same = false } }
+            i = i + 1
+        }
+        if same && k > 0 && (k == word.len() || open) { return true }
+        i = i + 1
+    }
+    false
+}
+
+/// The unit a word names. How it was typed counts first: "Mb" are megabits and "mb" megabytes.
+fn unit_of(word: str) -> Option<u64> {
+    for i in 0..UNITS.len() { if fits(word, UNITS[i].words, true) || UNITS[i].sign == word { return .Some(i) } }
+    let low = std.text.lower(word)
+    for i in 0..UNITS.len() { if fits(low, UNITS[i].words, false) { return .Some(i) } }
+    .None
+}
+
+fn unit_by_sign(sign: str) -> Option<Unit> {
+    if sign == PER_100.sign { return .Some(PER_100.clone()) }
+    if sign == MPG.sign { return .Some(MPG.clone()) }
+    for u in UNITS { if u.sign == sign { return .Some(u.clone()) } }
+    .None
+}
+
+/// The code of the money a word names, in capital letters.
+fn coin_of(word: str) -> Option<str> {
+    let low = std.text.lower(word)
+    for c in COINS { if fits(low, c.words, false) { return .Some(c.code.clone()) } }
+    if low.len() == 3 && fits(low, MORE_COINS, false) { return .Some(std.text.upper(low)) }
+    .None
+}

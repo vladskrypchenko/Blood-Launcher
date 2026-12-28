@@ -241,6 +241,7 @@ fn Config.read(text: str) -> Config {
                 if s.add(tongue) { wrong = take_chord_of(e, SLOT_TARGETS + s.count - 1, mut s); set_at[SLOT_TARGETS + s.count - 1] = e.line } else { wrong = "there can be only $MOST_TARGETS languages" }
             } else { wrong = "Blouncher doesn't translate into \"${e.name}\"" }
         } else if key == "language" { let at = take_one(e, codes(SPOKEN)); wrong = at.1.clone(); s.ui = LANGS[at.0] }
+        else if key == "mini_mode" { wrong = take_flag(e, mut s.mini) }
         else if key == "menu_bar_icon" { wrong = take_flag(e, mut s.icon) }
         else if key == "start_at_login" { wrong = take_flag(e, mut s.login) }
         else if key == "check_for_updates" { wrong = take_flag(e, mut s.updates) }
@@ -293,6 +294,8 @@ fn Config.write(s: Settings, pins: Pins) -> str {
 # The language of the app: \"en\", \"uk\" or \"ru\".
 language = ${quoted(TONGUES[s.ui.code()].code)}
 
+# The panel is only the search field and unfolds as you type. The same as cmd+m in the panel.
+mini_mode = ${s.mini}
 menu_bar_icon = ${s.icon}
 start_at_login = ${s.login}
 
@@ -301,7 +304,7 @@ check_for_updates = ${s.updates}
 
 # On top of the list, opened with cmd+1 to cmd+9. The full path of an app, or a command:
 # clips, voice, voice.en (any language below), text, texts, awake.30, awake.60, awake.120, awake.0 (until turned off),
-# lid.60, lid.120, lid.0 (awake with the lid closed), awake.off, prefs, quit.
+# lid.60, lid.120, lid.0 (awake with the lid closed), awake.off, mini, prefs, quit.
 pins = ["
     for i in 0..pins.list.len() { out.push("${if i == 0 { "\n" } else { "" }}    ${quoted(pins.list[i])},\n") }
     out.push("]

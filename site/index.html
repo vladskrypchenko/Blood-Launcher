@@ -48,7 +48,7 @@
   <section id="install" aria-label="Install" data-tabs>
     <div class="tabs"><button type="button">download</button><button type="button">homebrew</button></div>
     <div class="box" data-tab>
-      <p>Blouncher {{version}} for Apple silicon, 2.8 MB</p>
+      <p>Blouncher {{version}} for Apple silicon, 3.0 MB</p>
       <a class="get" href="/download">download</a>
     </div>
     <div class="box" data-tab>
@@ -72,10 +72,10 @@ brew install --cask vladskrypchenko/blouncher/blouncher</code></pre>
     <p>native code, no garbage collector, no Electron, no web view.</p></div>
   <div class="numbers">
     <p><b>10.5</b><i>ms</i><span>from the shortcut to the panel</span></p>
-    <p><b>2.8</b><i>MB</i><span>to download. speech adds 35</span></p>
+    <p><b>3.0</b><i>MB</i><span>to download. speech adds 35</span></p>
     <p><b>52</b><i>MB</i><span>of memory with the panel open</span></p>
     <p><b>0.1</b><i>%</i><span>of a CPU core while it waits</span></p>
-    <p class="note">the size is that of version 0.3.0, the rest was measured on an M4 with 0.2.0. the first number is the median of 25 openings, the last one an average over five idle minutes.</p>
+    <p class="note">the size is that of version 0.4.0, the rest was measured on an M4 with 0.2.0. the first number is the median of 25 openings, the last one an average over five idle minutes.</p>
   </div>
 </section>
 
@@ -98,6 +98,18 @@ brew install --cask vladskrypchenko/blouncher/blouncher</code></pre>
       <img class="shot" src="{{file launch.webp}}" width="1500" height="950" loading="lazy" alt="The panel with the letters ca typed in. Calendar comes first, then Calculator, then the commands that keep the Mac awake.">
     </div>
   </div>
+</section>
+
+<section class="row" id="calculate">
+  <div class="rail"><h2>calculate</h2>
+    <p>ask in the same field, in English, Ukrainian or Russian. enter copies the answer.</p></div>
+  <dl>
+    <div><dt>(1200 + 350) * 20%</dt><dd>310</dd></div>
+    <div><dt>5 ft 3 in to cm</dt><dd>160.02 cm</dd></div>
+    <div><dt>$20 + €5</dt><dd>at the rates of the day</dd></div>
+    <div><dt>9:15 to 17:45</dt><dd>8 h 30 min</dd></div>
+    <div><dt>time in tokyo</dt><dd>7 h ahead of Kyiv in winter</dd></div>
+  </dl>
 </section>
 
 <section class="row" id="clipboard">
@@ -210,7 +222,7 @@ fn Voice.finish(mut v: Voice) needs { Talk } {
 }
 </pre>
     </div>
-    <p class="said">about 4,800 lines of Blood, and 3,800 of C and Objective-C that call macOS.</p>
+    <p class="said">about 6,900 lines of Blood, and 4,000 of C and Objective-C that call macOS.</p>
   </div>
 </section>
 
@@ -223,6 +235,7 @@ fn Voice.finish(mut v: Voice) needs { Talk } {
     <div><dt>speech with Soniox</dt><dd>the sound goes to Soniox while you record.</dd></div>
     <div><dt>translation</dt><dd>what you said, the name of the app and of its window, and the text before the cursor go to the model you chose, Claude or ChatGPT.</dd></div>
     <div><dt>selected text</dt><dd>only when you press the shortcut: the text, your request and the name of the app go to that model.</dd></div>
+    <div><dt>exchange rates</dt><dd>only when you ask about money, the app downloads the list of the day. what you typed is not sent.</dd></div>
     <div><dt>looking for updates</dt><dd>the app asks GitHub for the number of the latest version, a few times a day at most. you can turn it off.</dd></div>
   </dl>
 </section>

@@ -20,6 +20,8 @@ pub enum Action {
     Prefs(Option<Page>)
     /// Installs the newer version.
     Update
+    /// Switches between the mini mode and the full one.
+    Mini
     Quit
 }
 
@@ -85,6 +87,8 @@ fn commands(lid: bool, s: Settings) -> Vec<Item> {
     command(mut list, l, "texts", "Text history", "Історія текстів", "История текстов", .Texts, "text.bubble.fill", ["ai history", "історія перекладів", "история переводов", "история запросов"])
     command(mut list, l, "prefs", "Settings", "Параметри", "Настройки", .Prefs(.None), "gearshape.fill", ["preferences", "налаштування"])
     for page in PAGES { command(mut list, l, "prefs.${page.id()}", page.title(.En), page.title(.Uk), page.title(.Ru), .Prefs(.Some(page)), page.symbol(), page.words()) }
+    if s.mini { command(mut list, l, "mini", "Full mode", "Повний режим", "Полный режим", .Mini, "rectangle.expand.vertical", ["mini mode", "compact", "міні", "мини режим"]) }
+    else { command(mut list, l, "mini", "Mini mode", "Міні-режим", "Мини-режим", .Mini, "rectangle.compress.vertical", ["compact", "small", "компактний", "компактный", "мини режим"]) }
     command(mut list, l, "quit", "Quit Blouncher", "Завершити Blouncher", "Завершить Blouncher", .Quit, "power", [])
     list
 }

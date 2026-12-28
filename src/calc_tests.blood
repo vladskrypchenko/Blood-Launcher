@@ -1,0 +1,102 @@
+namespace blouncher
+
+priv fn world() -> World {
+    let w = World { money: "UAH", land: "UA", zone: "Europe/Kyiv", day: "28 Dec" }
+    for r in [("USD", 1.0f64), ("UAH", 45.0), ("EUR", 0.9), ("GBP", 0.8), ("RUB", 80.0), ("BTC", 0.00002), ("JPY", 150.0)] { w.rates.insert(r.0.clone(), r.1) }
+    w
+}
+
+/// Checks each question against its answer, and tells all that differ at once.
+priv fn all_right(list: Vec<(str, str)>, w: World) -> bool needs { std.sys.Stdio } {
+    let ok = true
+    for each in list {
+        let got = if worked_out(each.0, w) is .Some(a) { if a.note.len() > 0 { "${a.right} | ${a.note}" } else { a.right.clone() } } else { "-" }
+        got = std.text.replace(got, "\u{a0}", " ")
+        if got != each.1 { ok = false; std.sys.Stdio.eprintln("${each.0}: $got, not ${each.1}") }
+    }
+    ok
+}
+
+test "arithmetic" {
+    provide { std.sys.Host } {
+        assert all_right([
+            ("2+2", "4"), ("2 + 2 * 2", "6"), ("(2+2)*2", "8"), ("-2^2", "-4"), ("2^3^2", "512"), ("2**10", "1,024"), ("0.1+0.2", "0.3"), ("0.3-0.1-0.2", "0"), ("1/3", "0.333333333333 | 1/3"), ("1/3 + 1/4", "0.583333333333 | 7/12")
+            ("10/4", "2.5"), ("12 / 4", "3"), ("7 mod 3", "1"), ("10 % 3", "1"), ("5!", "120"), ("20!", "2,432,902,008,176,640,000"), ("123456789 * 987654321", "121,932,631,112,635,269"), ("2^64", "1.8446744074 × 10¹⁹"), ("1/0", "-"), ("0/5", "0")
+            ("2(3+4)", "14"), ("(1+2)(3+4)", "21"), ("2pi", "6.28318530718"), ("3 × 4 ÷ 2", "6"), ("5²", "25"), ("√16", "4"), ("sqrt 2", "1.41421356237"), ("sqrt(9) + 1", "4"), ("5 x 3", "15"), ("1920x1080", "2,073,600"), ("2 +", "-"), ("2 + 3 *", "5"), ("7 =", "-"), ("7*6=", "42")
+            ("1,000.5 + 1", "1,001.5"), ("1,000 * 2", "2,000"), ("1 000 000 / 4", "250,000"), ("1.000,5 + 1", "1,001.5"), ("1,5 * 2", "3"), ("2.675 * 1", "2.675"), ("10k + 5", "10,005"), ("2.5 million / 2", "1,250,000"), ("3 млн * 2", "6,000,000"), ("2e3 + 1", "2,001")
+        ], world())
+    }
+}
+
+test "functions, bits and number systems" {
+    provide { std.sys.Host } {
+        assert all_right([
+            ("sin(pi)", "0"), ("sin 30°", "0.5"), ("cos(60 deg)", "0.5"), ("tan(90°)", "-"), ("asin(1) to deg", "90°"), ("ln(e)", "1"), ("log 1000", "3"), ("log(8, 2)", "3"), ("log2 1024", "10"), ("exp(0)", "1"), ("abs(-5)", "5"), ("floor(2.7)", "2"), ("ceil 2.1", "3"), ("round(2.567, 2)", "2.57"), ("sqrt(-1)", "-")
+            ("max(1, 5, 3)", "5"), ("min(4,2)", "2"), ("average of 1, 2, 6", "3"), ("median of 3, 1, 2", "2"), ("sum(1,2,3)", "6"), ("среднее 10, 20", "15"), ("gcd(12, 18)", "6"), ("lcm 4, 6", "12"), ("ncr(5, 2)", "10"), ("hypot(3, 4)", "5"), ("stdev(2, 4)", "1.41421356237")
+            ("0xff", "-"), ("0xff + 1", "256"), ("255 to hex", "0xff"), ("0b1010 to dec", "10"), ("10 in binary", "0b1010"), ("255 to base 7", "513"), ("6 & 3", "2"), ("6 | 1", "7"), ("5 xor 1", "4"), ("1 << 10", "1,024"), ("0.75 as fraction", "3/4"), ("1/3 to 2 dp", "0.33"), ("12345 to sci", "1.2345 × 10⁴")
+        ], world())
+    }
+}
+
+test "percent" {
+    provide { std.sys.Host } {
+        assert all_right([
+            ("20% of 150", "30"), ("150 + 20%", "180"), ("150 - 20%", "120"), ("100 + 10% + 10%", "121"), ("200 * 10%", "20"), ("5% + 5%", "10%"), ("20% off 80", "64"), ("15% tip on 80", "92"), ("50 * 2 + 10%", "110"), ("20 процентов от 150", "30"), ("20% от 150", "30"), ("15 відсотків від 200", "30")
+            ("30 is what % of 120", "25%"), ("30 as % of 120", "25%"), ("what % of 120 is 30", "25%"), ("30 это сколько % от 120", "25%"), ("сколько процентов от 120 составляет 30", "25%"), ("30 is 20% of what", "150"), ("30 это 20% от чего", "150"), ("from 100 to 150 in %", "50%"), ("% change from 200 to 150", "-25%"), ("1/4 to %", "25%")
+        ], world())
+    }
+}
+
+test "units" {
+    provide { std.sys.Host } {
+        assert all_right([
+            ("10 km to mi", "6.2137 mi"), ("10 km", "6.2137 mi"), ("5 ft 3 in to cm", "160.02 cm"), ("5'3\" to cm", "160.02 cm"), ("180 cm to ft", "5.9055 ft | 5 ft 10.8661 in"), ("10 in in cm", "25.4 cm"), ("10 in to cm", "25.4 cm"), ("5 км в милях", "3.1069 mi"), ("5 кг у фунтах", "11.0231 lb"), ("100 км/ч в м/с", "27.7778 m/s"), ("90 км в час в м/с", "25 m/s")
+            ("10 kg + 500 g", "10.5 kg"), ("5m * 4m", "20 m²"), ("20 m2 to ft2", "215.2782 ft²"), ("100 km / 2 h", "50 km/h"), ("60 km/h * 30 min", "30 km"), ("150 km / 60 km/h", "2.5 h | 2 h 30 min"), ("10 GB / 100 Mbps", "13.3333 min | 13 min 20 s"), ("2 kW * 3 h", "6 kWh"), ("5 V * 2 A", "10 W")
+            ("20 C to F", "68 °F"), ("-40 F to C", "-40 °C"), ("300 K to C", "26.85 °C"), ("100 °C", "212 °F"), ("20 C + 5 C", "25 °C"), ("1.5 h", "90 min | 1 h 30 min"), ("1h 30m", "1.5 h | 1 h 30 min"), ("5 ft 3 in", "1.6002 m"), ("6 умножить на 7", "42"), ("12 разделить на 4 плюс 1", "4"), ("5 в квадрате", "25"), ("корень из 81", "9"), ("2 plus 2 times 3", "8"), ("2.5 hours to min", "150 min | 2 h 30 min"), ("90 min + 45 min", "135 min | 2 h 15 min")
+            ("8 l/100km to mpg", "29.4018 mpg"), ("30 mpg to l/100km", "7.8405 l/100km"), ("1 cup to ml", "236.5882 ml"), ("6 соток в м2", "600 m²"), ("1 GiB to MB", "1,073.7418 MB"), ("100 Mb to MB", "12.5 MB"), ("how many feet in a mile", "5,280 ft"), ("сколько метров в миле", "1,609.344 m"), ("mile in km", "1.6093 km"), ("5 kg to m", "-"), ("5 kg + 3 m", "-"), ("200 hp in kw", "147.0998 kW"), ("(2 + 3) km to m", "5,000 m"), ("32 square feet to m2", "2.9729 m²"), ("10 km / 2 km", "5"), ("sqrt(16 m2)", "4 m")
+        ], world())
+    }
+}
+
+test "money" {
+    provide { std.sys.Host } {
+        let w = world()
+        assert all_right([
+            ("100 usd to uah", "4,500 UAH | 1 USD = 45 UAH · 28 Dec"), ("100 usd", "4,500 UAH | 1 USD = 45 UAH · 28 Dec"), ("$100", "4,500 UAH | 1 USD = 45 UAH · 28 Dec"), ("450 грн", "10 USD | 1 USD = 45 UAH · 28 Dec"), ("100 долларов в гривнах", "4,500 UAH | 1 USD = 45 UAH · 28 Dec"), ("100 доларів у гривні", "4,500 UAH | 1 USD = 45 UAH · 28 Dec"), ("€9 + $10", "18 EUR | 1 EUR = 1.11 USD · 28 Dec")
+            ("$10 * 3", "30 USD"), ("$45.5 + 20%", "54.60 USD"), ("$120 / 7", "17.14 USD"), ("$50/h * 3 h", "150 USD"), ("0.5 btc to usd", "25,000 USD | 1 BTC = 50,000 USD · 28 Dec"), ("100 pounds to usd", "125 USD | 1 GBP = 1.25 USD · 28 Dec"), ("100 pounds to kg", "45.3592 kg"), ("$5M / 2", "2,500,000 USD"), ("15% of $80", "12 USD"), ("5 usd per gallon to eur per liter", "1.19 EUR/l")
+        ], w)
+        w.rates = Map.new()
+        assert worked_out("100 usd to eur", w) is .Some(a) && a.waits
+        assert worked_out("$10 * 3", w) is .Some(b) && !b.waits && b.right == "30 USD"
+    }
+}
+
+test "numbers as they are written elsewhere" {
+    provide { std.sys.Host } {
+        let w = world()
+        w.comma = true
+        assert all_right([("1,5 * 2", "3"), ("1,25 + 1", "2,25"), ("1.5 + 1", "2,5"), ("1000 * 1000", "1 000 000"), ("1 234,5 * 1", "1 234,5"), ("12 345,5 * 1", "12 345,5"), ("max(1; 2)", "2"), ("1000 + 1", "1 001")], w)
+        assert worked_out("1234567,5 * 2", w) is .Some(a) && a.copy == "2469135"
+        assert worked_out("10000 / 3", w) is .Some(b) && b.copy == "3333,33333333"
+    }
+}
+
+test "names of apps are no questions" {
+    provide { std.sys.Host } {
+        let w = world()
+        for q in ["safari", "1password", "2048", "office 365", "7-zip", "7zip", "c++", "e", "pi", "x", "notes", "word 2019", "final cut", "a b", "time machine", "in", "to do", "3d", "minecraft 2", "mail", "one", "gb", "sun", "e - mail", "100%", "вк", "м", "1", "-", "()", "ин", "half life 2", "dota 2", "i am", "max", "min max", "sum", "photo booth", "10", "vs code"] {
+            if worked_out(q, w) is .Some(a) { std.sys.Stdio.eprintln("$q: ${a.right}"); assert false }
+        }
+    }
+}
+
+test "nothing typed breaks it" {
+    let w = world()
+    let bits: Vec<str> = ["1", "-", "(", ")", "km", "%", "to", "in", "usd", "^", "!", "sqrt", ",", "9999999999", ".", "/", "0", "of", "°", "5", "e", "max", "h", "0x", "<<", "is", "what"]
+    let seed: u64 = 7
+    for _ in 0..4000u64 {
+        let q = ""
+        for _ in 0..(2 + seed % 6) { seed = (seed * 1103515245 + 12345) % 2147483648; q.push(bits[(seed >> 8) % bits.len()]); if seed % 3 > 0 { q.push(" ") } }
+        let _ = worked_out(q, w)
+    }
+}

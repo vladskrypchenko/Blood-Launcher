@@ -24,9 +24,9 @@ def keys(names, x, y):
     return out
 
 
-def window(name, x, y, w, h):
+def window(name, x, y, w, h, r=19):
     data = base64.b64encode((HERE / "shots" / f"{name}.png").read_bytes()).decode()
-    return f'<rect x="{x - 1}" y="{y - 1}" width="{w + 2}" height="{h + 2}" rx="19" fill="none" stroke="#383531"/><image x="{x}" y="{y}" width="{w}" height="{h}" href="data:image/png;base64,{data}"/>'
+    return f'<rect x="{x - 1}" y="{y - 1}" width="{w + 2}" height="{h + 2}" rx="{r}" fill="none" stroke="#383531"/><image x="{x}" y="{y}" width="{w}" height="{h}" href="data:image/png;base64,{data}"/>'
 
 
 def ball(cx, cy, r, seed, w=1280, h=640, color="#dedbd6", gain=1.0, ring=False):
@@ -55,6 +55,15 @@ def launch():
     b += head("launch", ["type a few letters.", "it learns what you", "open for each query."]) + keys(["⌥", "space"], L, 252)
     b += window("launch", R, 60, 796, 504)
     svg("launch.build.svg", 1280, H, b, "Search")
+
+
+def calculate():
+    H = 680
+    b = sky(1280, H, 80, 6, lambda x, y: (x > 400) | (y > 330))
+    b += ball(150, 620, 130, 21, 1280, H)
+    b += head("calculate", ["sums, units, money,", "dates and time zones,", "in the same field.", "in mini mode the field", "is all there is."]) + keys(["⌘", "M"], L, 312)
+    b += window("mini", R, 47, 796, 59.4, 31) + window("money", R, 129, 796, 242, 31) + window("miles", R, 394, 796, 242, 31)
+    svg("calculate.build.svg", 1280, H, b, "Calculator")
 
 
 def clipboard():
@@ -148,12 +157,12 @@ def numbers():
     H = 300
     b = sky(1280, H, 40, 13, lambda x, y: (y < 60) | (y > 250))
     at = L
-    for big, unit, a, c in [("10.5", "ms", "from the shortcut", "to the panel"), ("2.8", "MB", "to download.", "speech adds 35"), ("52", "MB", "of memory with", "the panel open"), ("0.1", "%", "of a CPU core", "while it waits")]:
+    for big, unit, a, c in [("10.5", "ms", "from the shortcut", "to the panel"), ("3.0", "MB", "to download.", "speech adds 35"), ("52", "MB", "of memory with", "the panel open"), ("0.1", "%", "of a CPU core", "while it waits")]:
         b += text(big, at, 158, 92, RED, "anton", 1, more=' filter="url(#ink)"')
         b += text(unit, at + width(big, 92, "anton", 1) + 10, 158, 30, WHITE, "openmono-cond")
         b += text(a, at, 204, 18, SOFT) + text(c, at, 230, 18, SOFT)
         at += 300
-    svg("numbers.svg", 1280, H, b, "10.5 ms from the shortcut to the panel. 2.8 MB to download. 52 MB of memory with the panel open. 0.1% of a CPU core while it waits.")
+    svg("numbers.svg", 1280, H, b, "10.5 ms from the shortcut to the panel. 3.0 MB to download. 52 MB of memory with the panel open. 0.1% of a CPU core while it waits.")
 
 
 def social():
@@ -163,4 +172,4 @@ def social():
     (OUT / "social.build.svg").write_text(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640"><rect width="1280" height="640" fill="{BLACK}"/><image y="20" width="1280" height="600" href="data:image/svg+xml;base64,{data}"/></svg>')
 
 
-for make in (launch, clipboard, settings, voice, awake, numbers, social): make()
+for make in (launch, calculate, clipboard, settings, voice, awake, numbers, social): make()

@@ -14,7 +14,7 @@
 
 // Codes, matched in main.blood. MENU_AWAKE + minutes keeps the Mac awake, 0 minutes until turned off.
 // MENU_LID + minutes does so with the lid closed too.
-enum { MENU_OPEN = 1, MENU_SLEEP = 2, MENU_QUIT = 3, MENU_SETTINGS = 4, MENU_CLIPS = 5, MENU_SETUP = 6, MENU_TEXT = 7, MENU_TEXTS = 8, MENU_DICTATE = 20, MENU_AWAKE = 1000, MENU_LID = 100000 };
+enum { MENU_OPEN = 1, MENU_SLEEP = 2, MENU_QUIT = 3, MENU_SETTINGS = 4, MENU_CLIPS = 5, MENU_SETUP = 6, MENU_TEXT = 7, MENU_TEXTS = 8, MENU_MINI = 9, MENU_DICTATE = 20, MENU_AWAKE = 1000, MENU_LID = 100000 };
 
 static int g_pipe[2] = { -1, -1 };
 static NSStatusItem *g_item;
@@ -39,6 +39,13 @@ uint64_t g_language;
 NSString *say(NSString *en, NSString *uk, NSString *ru) { return g_language == 1 ? uk : g_language == 2 ? ru : en; }
 
 int64_t mac_now(void) { return (int64_t)time(NULL); }
+
+/// Milliseconds, to move things by.
+int64_t mac_ticks(void) { return (int64_t)(CACurrentMediaTime() * 1000); }
+
+/// Whether the menu shows the mini mode as chosen.
+static bool g_mini;
+void mac_set_mini(uint64_t on) { g_mini = on; }
 
 void choose_code(uint32_t code) { (void)!write(g_pipe[1], &code, sizeof(code)); }
 
@@ -104,6 +111,9 @@ static NSString *awake_title(void) {
         [menu addItemWithTitle:say(@"With the Lid Closed", @"Із закритою кришкою", @"С закрытой крышкой") action:nil keyEquivalent:@""].submenu = lid;
     }
     [menu addItem:NSMenuItem.separatorItem];
+    [self add:say(@"Mini Mode", @"Міні-режим", @"Мини-режим") code:MENU_MINI to:menu];
+    menu.itemArray.lastObject.keyEquivalent = @"m";
+    menu.itemArray.lastObject.state = g_mini ? NSControlStateValueOn : NSControlStateValueOff;
     [self add:say(@"Settings…", @"Параметри…", @"Настройки…") code:MENU_SETUP to:menu];
     menu.itemArray.lastObject.keyEquivalent = @",";
     [self add:say(@"Quit Blouncher", @"Завершити Blouncher", @"Завершить Blouncher") code:MENU_QUIT to:menu];

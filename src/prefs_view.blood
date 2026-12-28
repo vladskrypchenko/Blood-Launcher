@@ -12,6 +12,8 @@ enum PrefMsg {
     Step(i64)
     Close
     Ui(Lang)
+    /// The mini mode or the full one.
+    Mini(bool)
     Speech(u64)
     Cloud(bool)
     ByKey(bool)
@@ -213,6 +215,10 @@ priv fn draw_general(mut v: ui.View<Msg>, p: Prefs, s: Settings, f: FileView, n:
     card(mut v, "app", "") { mut v =>
         setting(mut v, "ui", l.say("Language", "Мова", "Язык"), "", false) { mut v => segments(mut v, "ui", own_names(), l.code(), [.Ui(.En), .Ui(.Uk), .Ui(.Ru)]) }
         split_line(mut v, "a")
+        setting(mut v, "mini", l.say("Panel", "Панель", "Панель"), if s.mini { l.say("Only the search field, until you type. ⌘M switches", "Лише поле пошуку, поки не почнеш писати. ⌘M перемикає", "Только поле поиска, пока не начнёшь печатать. ⌘M переключает") } else { l.say("The search field with the list. ⌘M switches", "Поле пошуку зі списком. ⌘M перемикає", "Поле поиска со списком. ⌘M переключает") }, false) { mut v =>
+            segments(mut v, "mini", [l.say("Full", "Повна", "Полная"), l.say("Mini", "Міні", "Мини")], on_off(s.mini), [.Mini(false), .Mini(true)])
+        }
+        split_line(mut v, "a2")
         hotkey(mut v, "open", s.slot_title(0), l.say("Apps and commands", "Програми та команди", "Программы и команды"), p, 0, l)
         split_line(mut v, "b")
         setting(mut v, "icon", l.say("Show in the menu bar", "Показувати в рядку меню", "Показывать в строке меню"), l.say("The drop beside the search field opens the same menu", "Крапля біля поля пошуку відкриває те саме меню", "Капля у поля поиска открывает то же меню"), false) { mut v => toggle(mut v, s.icon, .Icon) }

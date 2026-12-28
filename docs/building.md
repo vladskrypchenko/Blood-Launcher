@@ -19,7 +19,7 @@
 
 `swiftc -O scripts/drive.swift -o build/drive` builds a tool for live checks. It presses real keys, so run it only when nobody is using the Mac.
 
-For checks, `BLOUNCHER_DATA=folder` keeps the data apart, `BLOUNCHER_PASTEBOARD=name` uses another clipboard, `BLOUNCHER_SOUND=file` plays a file instead of the microphone, and `BLOUNCHER_RELEASES=url` looks for updates elsewhere than on GitHub.
+For checks, `BLOUNCHER_DATA=folder` keeps the data apart, `BLOUNCHER_PASTEBOARD=name` uses another clipboard, `BLOUNCHER_SOUND=file` plays a file instead of the microphone, `BLOUNCHER_RELEASES=url` looks for updates elsewhere than on GitHub, and `BLOUNCHER_RATES=url` for exchange rates.
 
 ## Files
 
@@ -27,6 +27,9 @@ For checks, `BLOUNCHER_DATA=folder` keeps the data apart, `BLOUNCHER_PASTEBOARD=
 |---|---|
 | `src/main.blood` | State, windows, messages |
 | `src/items.blood`, `src/usage.blood` | Apps and commands, search, and what was opened for each query |
+| `src/calc.blood`, `src/units.blood` | The calculator: reading a question, units, money |
+| `src/when.blood` | Its other half: dates, time and time zones |
+| `src/calc_view.blood`, `src/calc.m` | How an answer looks, and what macOS and the internet know: rates, places, the region |
 | `src/lang.blood` | Languages. Every text of the app stands where it is used, in all three |
 | `src/pins.blood` | Pinned apps |
 | `src/awake.blood` | When staying awake has to end |

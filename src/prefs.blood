@@ -89,6 +89,8 @@ const DAYS: [u64; 4] = [7, 30, 90, 0]
 struct Settings {
     /// The language of the app.
     ui: Lang = .En
+    /// The panel is only the search field until something is typed.
+    mini: bool = false
     /// The language of speech, an index into TONGUES.
     speech: u64 = 0
     /// Speech goes to Soniox instead of staying on this Mac.
@@ -240,7 +242,7 @@ fn Page.symbol(p: Page) -> str {
 /// What the page is found by among the apps, besides its titles.
 fn Page.words(p: Page) -> Vec<str> {
     match p {
-        .General => ["language", "shortcut", "hotkey", "launch at login", "startup", "menu bar", "icon", "іконка", "иконка", "мова", "сполучення", "автозапуск", "язык", "сочетание", "горячие клавиши"]
+        .General => ["language", "shortcut", "hotkey", "launch at login", "startup", "menu bar", "icon", "mini mode", "compact", "мини", "міні", "іконка", "иконка", "мова", "сполучення", "автозапуск", "язык", "сочетание", "горячие клавиши"]
         .Dictation => ["soniox", "tinyasr", "speech", "volume", "translation", "languages", "model", "мовлення", "звук", "переклад", "мови", "речь", "распознавание", "громкость", "перевод", "языки", "модель"]
         .Texts => ["translation", "prompt", "model", "переклад", "модель", "перевод", "запрос"]
         .Accounts => ["claude", "anthropic", "chatgpt", "openai", "codex", "api key", "subscription", "підписка", "подписка", "ключ"]

@@ -28,6 +28,7 @@ Before macOS 27.3 the pane is called **Accessibility**, and one switch is enough
 | <kbd>⌥</kbd> <kbd>.</kbd> | Speak, get English |
 | <kbd>⌥</kbd> <kbd>,</kbd> | Speak, get Ukrainian |
 | <kbd>⌘</kbd> <kbd>,</kbd> | Settings, while the panel is open |
+| <kbd>⌘</kbd> <kbd>M</kbd> | Mini mode or full mode, while the panel is open |
 
 To change one, click it in the settings and press the new keys. <kbd>⌫</kbd> leaves it without a shortcut, <kbd>Esc</kbd> keeps the old one. Shortcuts that belong to macOS, to Blouncher itself, or exclusively to another app are refused. macOS doesn't tell about the ordinary kind, so then both apps may react.
 
@@ -62,6 +63,28 @@ A build of your own that isn't signed with a certificate opens the download page
 ## Search
 
 Each launch is remembered together with what you typed. For the same letters, or the first of them, that app comes first next time, and unused ones fade. The last 500 queries are kept.
+
+## Mini mode
+
+The panel is only a rounded search field. It unfolds as you type, with as much room as the answer needs, and folds again when the field is empty. <kbd>↓</kbd> shows the list without typing, <kbd>↑</kbd> from its first row puts it away. The keys of pinned apps work while it is folded.
+
+<kbd>⌘</kbd> <kbd>M</kbd> in the panel switches the mode. So do **Settings → General**, the menu of the drop, the command **Mini mode**, and `mini_mode` in the settings file.
+
+## Calculator
+
+The answer stands above the apps while you type. <kbd>↵</kbd> copies it, <kbd>⌘</kbd> <kbd>↵</kbd> pastes it into the app you came from, <kbd>↓</kbd> goes on to the apps. Copied answers are in the clipboard history. It understands English, Ukrainian and Russian, whatever the language of the app.
+
+- **Arithmetic:** `+ - * / ^`, brackets, `mod`, `5!`, `2(3 + 4)`, `10k`, `3 million`. Whole numbers are exact up to 19 digits. A fraction is shown beside a long decimal: `1/3 + 1/4` is also 7/12.
+- **Functions:** `sqrt`, `cbrt`, `sin` and the others, `ln`, `log`, `round`, `min`, `max`, `sum`, `average`, `median`, `gcd`, `lcm`, `ncr`. Angles are in radians, or in degrees with `°`.
+- **Percent:** `20% of 350`, `100 + 20%`, `30 is what % of 120`, `from 100 to 150 in %`.
+- **Number systems:** `255 to hex`, `0xff + 1`, `10 to base 7`, `1/3 to 2 dp`, `0.75 as fraction`.
+- **Units:** length, area, volume, weight, time, speed, temperature, data, fuel, energy, power, pressure, force, frequency, electricity. `5 ft 3 in to cm`, `100 mb / 20 mbps`, `how many feet in a mile`. A unit alone becomes its usual counterpart: `72 f`.
+- **Money:** about 340 currencies, cryptocurrencies among them. `100 usd to uah`, `$20 + €5`. An amount alone becomes the money of your region. Rates are those of the day, shown with the answer. Without internet the last ones stay.
+- **Dates:** `today + 90 days`, `in 2 weeks`, `3 days before christmas`, `next friday`, `25.08.2027`, `days until 25 aug`, `days between 1 mar and 1 apr`, `10 business days from now`, `week number`. Holidays are not counted.
+- **Time:** `9:15 to 17:45`, `now + 90 min`, `1h 30m`, `unix 1735689600`.
+- **Places:** `time in tokyo`, `5pm london in kyiv`, `17:00 to new york`, `time in utc+3`.
+
+Dates, separators and the 12 or 24 hour clock follow the region of macOS.
 
 ## Pinned apps
 

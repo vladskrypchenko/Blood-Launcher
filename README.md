@@ -24,9 +24,9 @@ Homebrew asks for the second line before it installs anything from outside its o
 
 Apple hasn't notarized the app, so macOS blocks the first launch. Allow it in **System Settings → Privacy & Security → Open Anyway**. The menu, the settings and every message are in 🇺🇸 English, 🇺🇦 Українська and ru.
 
-<img src="docs/assets/numbers.svg" alt="10.5 ms from the shortcut to the panel. 2.8 MB to download, and 35 MB more for speech. 52 MB of memory with the panel open. 0.1% of a CPU core while it waits." width="100%">
+<img src="docs/assets/numbers.svg" alt="10.5 ms from the shortcut to the panel. 3.0 MB to download, and 35 MB more for speech. 52 MB of memory with the panel open. 0.1% of a CPU core while it waits." width="100%">
 
-<sub>The size is that of version 0.3.0, the rest was measured on an M4 with 0.2.0. The first number is the median of 25 openings, from macOS reporting the shortcut to the panel on the screen. The last one is an average over five idle minutes.</sub>
+<sub>The size is that of version 0.4.0, the rest was measured on an M4 with 0.2.0. The first number is the median of 25 openings, from macOS reporting the shortcut to the panel on the screen. The last one is an average over five idle minutes.</sub>
 
 ## Launch
 
@@ -35,7 +35,24 @@ Apple hasn't notarized the app, so macOS blocks the first launch. Allow it in **
 - <kbd>⌥</kbd> <kbd>Space</kbd> opens it over any app, full screen ones included.
 - It remembers what you opened for each query and puts it first next time. Old habits fade.
 - Pin up to nine apps with <kbd>⌘</kbd> <kbd>.</kbd>. They stay on top, and <kbd>⌘</kbd> <kbd>1</kbd> to <kbd>⌘</kbd> <kbd>9</kbd> open them.
+- **Mini mode** leaves only a rounded search field, which unfolds as you type. <kbd>⌘</kbd> <kbd>M</kbd> switches between the two.
 - Everything the app does is a command here too: dictation, translation, staying awake, each page of the settings.
+
+## Calculate
+
+<img src="docs/assets/calculate.png" alt="Three panels. The mini mode, which is only the field. 100 usd to eur, 93.24 EUR. 5 miles to km, 8.0467 km." width="100%">
+
+Type a question into the same field. <kbd>↵</kbd> copies the answer, <kbd>⌘</kbd> <kbd>↵</kbd> pastes it into the app you came from.
+
+| | |
+|---|---|
+| `(1200 + 350) * 20%`, `sqrt(2)^3`, `255 to hex` | Arithmetic, functions, percent, number systems |
+| `5 ft 3 in to cm`, `150 km/h to mph`, `72 f` | Units, from inches to gigabytes |
+| `100 usd to uah`, `$20 + €5` | Money, at the rates of the day |
+| `days until christmas`, `25 aug + 3 weeks`, `9:15 to 17:45` | Dates and time |
+| `time in tokyo`, `5pm london in kyiv` | Clocks of other places |
+
+It understands Ukrainian and Russian too: `20% від 350`, `сколько дней до нового года`. [More in the guide](docs/guide.md#calculator).
 
 ## Clipboard
 
@@ -83,7 +100,7 @@ Apple hasn't notarized the app, so macOS blocks the first launch. Allow it in **
 
 [Blood](https://github.com/anomalyco/blood) is a new systems language: memory-safe, compiled to native code, without a garbage collector. Blouncher is a bet that it can already carry a real Mac app.
 
-**What is in Blood:** search and ranking, the clipboard history and its queries, the dictation state machine, settings, and every view, drawn by Blood's own [`ui`](https://github.com/anomalyco/blood/tree/HEAD/pkg/ui) package. **What is in C and Objective-C:** the calls to macOS, such as the menu bar, the microphone, global shortcuts and the Keychain. It is about 4,800 lines of the first and 3,800 of the second. There is no Electron and no web view.
+**What is in Blood:** search and ranking, the calculator, the clipboard history and its queries, the dictation state machine, settings, and every view, drawn by Blood's own [`ui`](https://github.com/anomalyco/blood/tree/HEAD/pkg/ui) package. **What is in C and Objective-C:** the calls to macOS, such as the menu bar, the microphone, global shortcuts and the Keychain. It is about 6,900 lines of the first and 4,000 of the second. There is no Electron and no web view.
 
 Rules are plain functions, so they read like rules:
 
@@ -127,6 +144,7 @@ What we learned on the way, rough spots included, is in [the notes on Blood 0.0.
 | Speech with Soniox | The sound goes to Soniox while you record. |
 | Translation | What you said, the name of the app and of its window, and the text before the cursor go to the model you chose, Claude or ChatGPT. |
 | Selected text | Only when you press the shortcut: the text, your request and the name of the app go to the model you chose. |
+| Exchange rates | Only when you ask about money, twice a day at most, the app downloads the [list of the day](https://github.com/fawazahmed0/exchange-api) from jsDelivr or Cloudflare. What you typed is not sent. |
 | Looking for updates | A few times a day at most, the app asks GitHub for the number of the latest version. It sends nothing about you. You can turn it off. |
 
 There is no account and no analytics.

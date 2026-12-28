@@ -1,0 +1,1034 @@
+/// The calculator: reads what is typed in the search field, in the three languages of the app, and works it out.
+/// Everything is counted in base units, so any two of the same kind can meet: 5 ft + 10 cm, $10 + €5.
+namespace blouncher
+
+/// What an answer depends on besides the question.
+struct World {
+    now: i64 = 0
+    /// What the clock on the wall shows now, in seconds since 1970, and whether it has 12 hours.
+    wall: i64 = 0
+    twelve: bool = false
+    /// The time zone of this Mac, like "Europe/Kyiv", and its region, like "UA".
+    zone: str = "UTC"
+    land: str = "US"
+    /// Whether a comma stands before decimals here.
+    comma: bool = false
+    /// The code of the money used here.
+    money: str = "USD"
+    ui: Lang = .En
+    /// How much of each money one US dollar buys, by code, and the day of these rates.
+    rates: Map<str, f64> = Map.new()
+    day: str = ""
+}
+
+struct Answer {
+    left: str
+    right: str
+    /// A few words under the answer.
+    note: str = ""
+    /// What goes to the clipboard.
+    copy: str
+    /// Whether it has to wait for the rates of money.
+    waits: bool = false
+    /// Whether it is about money.
+    money: bool = false
+}
+
+struct Nope {}
+
+// MARK: Tokens
+
+@derive(Copy, Eq)
+enum TokKind { Num, Word, Sign }
+
+struct Tok { kind: TokKind, text: str = "", n: f64 = 0.0, whole: Option<i64> = .None, glued: bool = false }
+
+fn Tok.is_word(t: Tok, words: str) -> bool { t.kind == .Word && fits(std.text.lower(t.text), words, false) }
+
+fn Tok.is_sign(t: Tok, sign: str) -> bool { t.kind == .Sign && t.text == sign }
+
+/// Phrases and what they mean. The longer ones of the same start come first.
+const PHRASES: [(str, str); 114] = [
+    ("square root of", "√"), ("квадратный корень из", "√"), ("квадратний корінь з", "√"), ("корень из", "√"), ("корінь з", "√"), ("корінь із", "√"), ("cube root of", "cbrt"), ("кубический корень из", "cbrt"), ("кубічний корінь з", "cbrt")
+    ("to the power of", "^"), ("raised to", "^"), ("в степени", "^"), ("у степені", "^"), ("в степені", "^"), ("squared", "^2"), ("в квадрате", "^2"), ("у квадраті", "^2"), ("в квадраті", "^2"), ("cubed", "^3"), ("в кубе", "^3"), ("у кубі", "^3"), ("в кубі", "^3")
+    ("multiplied by", "*"), ("умножить на", "*"), ("умноженное на", "*"), ("помножити на", "*"), ("помножить на", "*"), ("times", "*"), ("divided by", "/"), ("разделить на", "/"), ("поделить на", "/"), ("делить на", "/"), ("поділити на", "/"), ("розділити на", "/"), ("ділити на", "/"), ("plus", "+"), ("плюс", "+"), ("minus", "-"), ("минус", "-"), ("мінус", "-"), ("modulo", "mod"), ("per cent", "%"), ("percent", "%"), ("percents", "%"), ("percentage", "%"), ("процент*", "%"), ("відсот*", "%")
+    ("is what % of", "ratio"), ("as a % of", "ratio"), ("as % of", "ratio"), ("это сколько % от", "ratio"), ("это какой % от", "ratio"), ("в % от", "ratio"), ("сколько % от", "ratio"), ("це скільки % від", "ratio"), ("у % від", "ratio"), ("в % від", "ratio"), ("скільки % від", "ratio")
+    ("of what number", "ofwhat"), ("of what", "ofwhat"), ("от какого числа", "ofwhat"), ("от чего", "ofwhat"), ("від якого числа", "ofwhat"), ("від чого", "ofwhat")
+    ("в час", "/h"), ("за час", "/h"), ("на годину", "/h"), ("за годину", "/h"), ("в секунду", "/s"), ("за секунду", "/s"), ("в минуту", "/min"), ("за минуту", "/min"), ("за хвилину", "/min"), ("на хвилину", "/min"), ("в день", "/d"), ("на день", "/d"), ("в месяц", "/mo"), ("на місяць", "/mo"), ("в год", "/yr"), ("на рік", "/yr"), ("per", "/"), ("an hour", "/h"), ("a day", "/d"), ("a month", "/mo"), ("a year", "/yr")
+    ("nautical mile*", "nmi"), ("морск* мил*", "nmi"), ("морськ* мил*", "nmi"), ("light year*", "ly"), ("светов* год*", "ly"), ("светов* лет", "ly"), ("світлов* рок*", "ly"), ("fl oz", "floz"), ("fluid ounce*", "floz"), ("troy ounce*", "ozt"), ("mm hg", "mmHg"), ("мм рт ст", "mmHg"), ("horse power", "hp"), ("лошадин* сил*", "hp"), ("кінськ* сил*", "hp"), ("сил* л.с", "hp")
+    ("how much is", ""), ("how much", ""), ("what is", ""), ("what's", ""), ("what s", ""), ("calculate", ""), ("сколько будет", ""), ("скільки буде", ""), ("чему равно", ""), ("чому дорівнює", ""), ("посчитай", ""), ("порахуй", ""), ("tip on", "on")
+]
+
+/// The ways to say "to" and "of".
+const TO: str = "to into as в во у на до к як как"
+const OF: str = "of от від из"
+
+/// Functions with one argument, and those that take a list.
+const ONES: str = "sqrt cbrt abs sin cos tan asin acos atan arcsin arccos arctan sinh cosh tanh ln log lg log2 log10 exp floor ceil trunc fact factorial sign корень корінь"
+const LISTS: str = "min max sum avg average mean median gcd lcm hypot round pow ncr npr stdev мин мін макс сумма сума среднее середнє медиана медіана нод нок нск"
+
+priv fn figure(c: u32) -> bool { c >= '0' && c <= '9' }
+
+priv fn blank(c: u32) -> bool { c == ' ' || c == 0xa0 || c == 0x202f || c == 0x2009 || c == '\t' }
+
+/// Signs that are words of their own: money, feet and inches.
+priv fn stands_alone(c: u32) -> bool { c == '$' || c == '\'' || c == '"' || c == 0x2032 || c == 0x2033 || c == 0xa3 || c == 0xa5 || c == 0xe3f || (c >= 0x20a0 && c <= 0x20bf) }
+
+priv fn lettered(c: u32) -> bool {
+    if c < 128 { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+    if c == 0xb0 || c == 0xb5 { return true }
+    !blank(c) && !stands_alone(c) && c != 0xd7 && c != 0xf7 && c != 0xb7 && c != 0xb2 && c != 0xb3 && !(c >= 0x2010 && c <= 0x2015) && !(c >= 0x2190 && c <= 0x22ff && c != 0x2126)
+}
+
+priv fn letters(from: Vec<u32>, a: u64, b: u64) -> str {
+    let out: Vec<u8> = []
+    for i in a..b {
+        let c = from[i]
+        if c < 0x80 { out.push(c.to_u8()) }
+        else if c < 0x800 { out.push((0xc0 | (c >> 6)).to_u8()); out.push((0x80 | (c & 63)).to_u8()) }
+        else if c < 0x10000 { out.push((0xe0 | (c >> 12)).to_u8()); out.push((0x80 | ((c >> 6) & 63)).to_u8()); out.push((0x80 | (c & 63)).to_u8()) }
+        else { out.push((0xf0 | (c >> 18)).to_u8()); out.push((0x80 | ((c >> 12) & 63)).to_u8()); out.push((0x80 | ((c >> 6) & 63)).to_u8()); out.push((0x80 | (c & 63)).to_u8()) }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn digits_from(s: Vec<u32>, at: u64) -> u64 { let n: u64 = 0; while at + n < s.len() && figure(s[at + n]) { n = n + 1 }; n }
+
+/// Reads a number at `at`: 1,000.5 and 1.000,5 and 1 000 and 0xff and 2e5. With `lists` a comma only parts numbers.
+priv fn read_number(s: Vec<u32>, mut at: u64, comma: bool, lists: bool) -> Tok fails { Nope } {
+    if s[at] == '0' && at + 1 < s.len() && (s[at + 1] == 'x' || s[at + 1] == 'b' || s[at + 1] == 'o') {
+        let base: i64 = if s[at + 1] == 'x' { 16 } else if s[at + 1] == 'b' { 2 } else { 8 }
+        let from = at + 2
+        let i = from
+        let n: i64 = 0
+        while i < s.len() {
+            let c = s[i]
+            let d: i64 = if figure(c) { c.to_i64() - 48 } else if c >= 'a' && c <= 'f' { c.to_i64() - 87 } else if c >= 'A' && c <= 'F' { c.to_i64() - 55 } else { 99 }
+            if d >= base { break }
+            if n > 0xffffffffffffff { fail Nope {} }
+            n = n * base + d
+            i = i + 1
+        }
+        if i > from { at = i; return Tok { kind: .Num, n: n.to_f64(), whole: .Some(n) } }
+    }
+    let text = ""
+    let first = digits_from(s, at)
+    text.push(letters(s, at, at + first))
+    at = at + first
+    let exact = true
+    while at < s.len() {
+        let c = s[at]
+        let d = digits_from(s, at + 1)
+        if d == 0 { if c == '.' && !comma { at = at + 1 }; break }
+        let after = if at + 4 < s.len() { s[at + 4] } else { 0u32 }
+        let more = at + 5 < s.len() && figure(s[at + 5])
+        let fits_group = d == 3 && first > 0 && first <= 3 && text != "0"
+        if blank(c) || c == '_' { if fits_group { text.push(letters(s, at + 1, at + 4)); at = at + 4; continue }; break }
+        if c == ',' && !lists && fits_group && (!comma || (after == ',' && more)) || (c == '.' && fits_group && more && (after == '.' || (after == ',' && !lists))) { text.push(letters(s, at + 1, at + 4)); at = at + 4; continue }
+        if c == '.' || (c == ',' && !lists) {
+            if text.len() == 0 { text.push("0") }
+            text.push(".")
+            text.push(letters(s, at + 1, at + 1 + d))
+            at = at + 1 + d
+            exact = false
+        }
+        break
+    }
+    if at + 1 < s.len() && (s[at] == 'e' || s[at] == 'E') {
+        let sign = s[at + 1] == '-' || s[at + 1] == '+'
+        let d = digits_from(s, at + (if sign { 2 } else { 1 }))
+        if d > 0 && d < 4 { let end = at + (if sign { 2 } else { 1 }) + d; text.push(letters(s, at, end)); at = end; exact = false }
+    }
+    let n = std.num.parse_f64(text) catch { _ => { fail Nope {} } }
+    Tok { kind: .Num, n, whole: if exact { (try std.num.parse_i64(text)).ok() } else { .None } }
+}
+
+/// Cuts a question into numbers, words and signs, with the phrases already replaced.
+fn tokens(q: str, comma: bool) -> Vec<Tok> fails { Nope } {
+    let s: Vec<u32> = []
+    for c in q.chars() { let plain: u32 = c; s.push(plain) }
+    let list = false
+    for word in std.text.split(std.text.replace(std.text.lower(q), "(", " "), " ") { if fits(word, LISTS, false) { list = true } }
+    let out: Vec<Tok> = []
+    let i: u64 = 0
+    let glued = false
+    while i < s.len() {
+        let c = s[i]
+        if blank(c) { i = i + 1; glued = false; continue }
+        let t = Tok { kind: .Sign, glued }
+        glued = true
+        if figure(c) || (c == '.' && i + 1 < s.len() && figure(s[i + 1])) { let n = read_number(s, mut i, comma, list)?; n.glued = t.glued; out.push(n); continue }
+        if stands_alone(c) { t.kind = .Word; t.text = letters(s, i, i + 1); i = i + 1; out.push(t); continue }
+        if lettered(c) {
+            let from = i
+            while i < s.len() && (lettered(s[i]) || (s[i] == '.' && i + 1 < s.len() && s[i + 1] > 0x400 && lettered(s[i + 1]))) { i = i + 1 }
+            t.kind = .Word
+            t.text = letters(s, from, i)
+            // "log2" is a name, unlike "m2".
+            if std.text.lower(t.text) == "log" && i < s.len() && figure(s[i]) { let d = digits_from(s, i); let whole = letters(s, i, i + d); if whole == "2" || whole == "10" { t.text = "log$whole"; i = i + d } }
+            // An abbreviation like "ч." or "руб."
+            if i < s.len() && s[i] == '.' && c > 0x400 { i = i + 1 }
+            out.push(t)
+            continue
+        }
+        let next = if i + 1 < s.len() { s[i + 1] } else { 0u32 }
+        i = i + 1
+        if (c == '*' && next == '*') || (c == '<' && next == '<') || (c == '>' && next == '>') || (c == '-' && next == '>') { t.text = if c == '*' { "^" } else if c == '<' { "<<" } else if c == '>' { ">>" } else { "→" }; i = i + 1 }
+        else if c == 0xd7 || c == 0xb7 || c == 0x22c5 { t.text = "*" }
+        else if c == 0xf7 { t.text = "/" }
+        else if c == 0x2212 || (c >= 0x2010 && c <= 0x2015) { t.text = "-" }
+        else if c == 0xb2 || c == 0xb3 { t.text = "^"; out.push(t); out.push(Tok { kind: .Num, n: if c == 0xb2 { 2.0 } else { 3.0 }, whole: .Some(if c == 0xb2 { 2 } else { 3 }), glued: true }); continue }
+        else if c == 0x221a { t.text = "√" }
+        else if c == 0x2192 || c == '=' { t.text = "→" }
+        else if c == '+' || c == '-' || c == '*' || c == '/' || c == '^' || c == '(' || c == ')' || c == '%' || c == '!' || c == ',' || c == ';' || c == '&' || c == '|' || c == '~' { t.text = letters(s, i - 1, i) }
+        else { fail Nope {} }
+        out.push(t)
+    }
+    replaced(out)
+}
+
+priv fn is_op(text: str) -> bool { for op in ["√", "^", "*", "/", "+", "-", "%", "(", "→", ",", "&", "|"] { if op == text { return true } }; false }
+
+/// Whether the words of `phrase` stand at `at`, and how many they are.
+priv fn phrase_at(all: Vec<Tok>, at: u64, phrase: str) -> u64 {
+    let from: u64 = 0
+    let n: u64 = 0
+    for i in 0..(phrase.len() + 1) {
+        if i < phrase.len() && phrase.byte(i) != ' ' { continue }
+        if at + n >= all.len() { return 0 }
+        let word = phrase[from..i]
+        let t = at + n
+        if all[t].kind == .Num || !(if word == "%" { all[t].is_sign("%") } else { all[t].kind == .Word && fits(std.text.lower(all[t].text), word, false) }) { return 0 }
+        n = n + 1
+        from = i + 1
+    }
+    n
+}
+
+priv fn replaced(all: Vec<Tok>) -> Vec<Tok> {
+    let list = all.clone()
+    // Twice, as some phrases have a percent sign that another one makes.
+    for _ in 0..2u64 {
+        let out: Vec<Tok> = []
+        let i: u64 = 0
+        while i < list.len() {
+            let taken: u64 = 0
+            if list[i].kind != .Num {
+                for p in PHRASES {
+                    let n = phrase_at(list, i, p.0)
+                    if n <= taken { continue }
+                    // "5 в час дня" and a bare "a day" are no rates.
+                    if std.text.starts_with(p.1, "/") && out.len() == 0 { continue }
+                    if taken > 0 { continue }
+                    taken = n
+                    let to = p.1
+                    if to.len() == 0 { }
+                    else if to == "^2" || to == "^3" { out.push(Tok { kind: .Sign, text: "^" }); out.push(Tok { kind: .Num, n: if to == "^2" { 2.0 } else { 3.0 }, whole: .Some(if to == "^2" { 2 } else { 3 }) }) }
+                    else if std.text.starts_with(to, "/") { out.push(Tok { kind: .Sign, text: "/" }); if to.len() > 1 { out.push(Tok { kind: .Word, text: to[1..].clone() }) } }
+                    else { out.push(Tok { kind: if is_op(to) { .Sign } else { .Word }, text: to.clone() }) }
+                }
+            }
+            if taken > 0 { i = i + taken } else { out.push(list[i].clone()); i = i + 1 }
+        }
+        list = out
+    }
+    list
+}
+
+// MARK: Values
+
+/// A unit with its power in a value.
+struct Part { unit: Unit, exp: i64 }
+
+/// A number in base units, with the units it is shown in.
+struct Val { n: f64, whole: Option<i64> = .None, parts: Vec<Part> = [], pct: bool = false }
+
+priv fn plain(n: f64) -> Val { Val { n } }
+
+priv fn exact(n: i64) -> Val { Val { n: n.to_f64(), whole: .Some(n) } }
+
+fn Val.dims(v: Val) -> Dims { let d = PURE; for p in v.parts { d = d.plus(p.unit.dims, p.exp) }; d }
+
+/// How much one of the units it is shown in has in base units.
+fn size_of(parts: Vec<Part>) -> f64 { let f: f64 = 1.0; for p in parts { f = f * std.f64.pow(p.unit.size, p.exp.to_f64()) }; f }
+
+priv fn warm(parts: Vec<Part>) -> bool { parts.len() == 1 && parts[0].exp == 1 && parts[0].unit.dims == WARM }
+
+/// What has to be added to degrees of this scale to count from absolute zero.
+priv fn zero_of(sign: str) -> f64 { if sign == "°C" { 273.15 } else if sign == "°F" { 459.67 } else { 0.0 } }
+
+priv fn slim(u: Unit) -> Unit { Unit { sign: u.sign.clone(), words: "", dims: u.dims, size: u.size, twin: u.twin.clone() } }
+
+priv fn one_of(sign: str) -> Vec<Part> { if unit_by_sign(sign) is .Some(u) { [Part { unit: slim(u), exp: 1 }] } else { [] } }
+
+/// The unit a time, a length or an amount of data of this size is best told in.
+priv fn fitting(d: Dims, n: f64, parts: Vec<Part>) -> str {
+    let a = n.abs()
+    if d == LASTS { return if a < 1.0 { "ms" } else if a < 60.0 { "s" } else if a < 3600.0 { "min" } else if a < 172800.0 { "h" } else { "d" } }
+    if d == LONG { return if a < 1000.0 { "m" } else { "km" } }
+    if d == BITS { return if a < 8000000.0 { "KB" } else if a < 8000000000.0 { "MB" } else if a < 8000000000000.0 { "GB" } else { "TB" } }
+    if d == WORK_D { for p in parts { if p.unit.dims == POWER || p.unit.dims == VOLTS { return if a < 3600000.0 { "Wh" } else { "kWh" } } }; return if a < 1000.0 { "J" } else { "kJ" } }
+    if d == POWER { return if a < 1000.0 { "W" } else { "kW" } }
+    if d == PUSH { return "N" }
+    if d == PRESS { return "Pa" }
+    if d == VOLTS { return "V" }
+    if d == OHMS { return "Ω" }
+    if d == AMPS { return "A" }
+    if d == HEAVY { return "kg" }
+    ""
+}
+
+/// `a` times `b`, or divided by it with `times` -1.
+priv fn product_of(a: Val, b: Val, times: i64) -> Val fails { Nope } {
+    if times < 0 && b.n == 0.0 { fail Nope {} }
+    let parts = a.parts.clone()
+    for p in b.parts {
+        let found = false
+        for i in 0..parts.len() { if parts[i].unit.dims == p.unit.dims { parts[i].exp = parts[i].exp + p.exp * times; found = true; break } }
+        if !found { parts.push(Part { unit: slim(p.unit), exp: p.exp * times }) }
+    }
+    let kept: Vec<Part> = []
+    for p in parts { if p.exp != 0 { kept.push(p.clone()) } }
+    let whole: Option<i64> = .None
+    if kept.len() == 0 && a.whole is .Some(x) && b.whole is .Some(y) && a.parts.len() == 0 {
+        if times > 0 { whole = (try x.checked_mul(y)).ok() } else if y != 0 && x % y == 0 { whole = .Some(x / y) }
+    }
+    let out = Val { n: if times > 0 { a.n * b.n } else { a.n / b.n }, whole, parts: kept }
+    if out.parts.len() > 1 {
+        let d = out.dims()
+        if d == PURE { out.parts = [] } else { let sign = fitting(d, out.n, out.parts); if sign.len() > 0 { out.parts = one_of(sign) } }
+    }
+    out
+}
+
+priv fn added(a: Val, b: Val, sign: i64) -> Val fails { Nope } {
+    if b.pct && !a.pct { return Val { n: a.n * (1.0 + sign.to_f64() * b.n), parts: a.parts.clone() } }
+    if a.dims() != b.dims() { fail Nope {} }
+    let whole: Option<i64> = .None
+    if a.whole is .Some(x) && b.whole is .Some(y) { whole = if sign > 0 { (try x.checked_add(y)).ok() } else { (try x.checked_sub(y)).ok() } }
+    let n = a.n + sign.to_f64() * b.n
+    // What is left of 0.3 - 0.1 - 0.2 is nothing.
+    if n.abs() < (a.n.abs() + b.n.abs()) * 1e-15f64 { n = 0.0 }
+    Val { n, whole, parts: a.parts.clone(), pct: a.pct && b.pct }
+}
+
+priv fn whole_pow(base: i64, exp: i64) -> Option<i64> {
+    if exp < 0 || exp > 200 { return .None }
+    let out: i64 = 1
+    for _ in 0..exp.to_u64() { let next = (try out.checked_mul(base)).ok(); let .Some(v) = next else { return .None }; out = v }
+    .Some(out)
+}
+
+priv fn power(a: Val, b: Val) -> Val fails { Nope } {
+    if b.parts.len() > 0 { fail Nope {} }
+    let whole: Option<i64> = .None
+    if a.whole is .Some(x) && b.whole is .Some(y) && a.parts.len() == 0 { whole = whole_pow(x, y) }
+    let parts = a.parts.clone()
+    for i in 0..parts.len() {
+        let e = parts[i].exp.to_f64() * b.n
+        if (e - e.round()).abs() > 0.000001 { fail Nope {} }
+        parts[i].exp = e.round().to_i64()
+    }
+    let n = std.f64.pow(a.n, b.n)
+    if !n.is_finite() { fail Nope {} }
+    Val { n, whole, parts }
+}
+
+/// A number without units. Percent count as their hundredths.
+priv fn bare(v: Val) -> f64 fails { Nope } { if v.parts.len() > 0 { fail Nope {} }; v.n }
+
+priv fn entire(v: Val) -> i64 fails { Nope } {
+    if v.parts.len() > 0 { fail Nope {} }
+    if v.whole is .Some(n) { return n }
+    if v.n != v.n.round() || v.n.abs() > 9000000000000000.0 { fail Nope {} }
+    v.n.to_i64()
+}
+
+priv fn factorial(n: i64) -> Val fails { Nope } {
+    if n < 0 || n > 170 { fail Nope {} }
+    let whole: Option<i64> = .Some(1)
+    let f: f64 = 1.0
+    for i in 1..(n + 1) { f = f * i.to_f64(); if whole is .Some(w) { whole = (try w.checked_mul(i)).ok() } }
+    Val { n: f, whole }
+}
+
+priv fn gcd(a: i64, b: i64) -> i64 { let x = a.abs(); let y = b.abs(); while y != 0 { let r = x % y; x = y; y = r }; x }
+
+/// What is within a hair of a whole number is that number: sin(180°) is 0.
+priv fn neat(n: f64) -> Val fails { Nope } {
+    if !n.is_finite() { fail Nope {} }
+    if (n - n.round()).abs() < 1e-14f64 { plain(n.round() + 0.0) } else { plain(n) }
+}
+
+// MARK: Reading
+
+struct Calc {
+    all: Vec<Tok>
+    at: u64 = 0
+    /// The money met so far, and whether the rate of one is missing.
+    coins: Vec<str> = []
+    lacks: bool = false
+    /// How many times something was worked out, apart from putting a number to its unit.
+    steps: u64 = 0
+    /// Whether "K" after a number is kelvin and not a thousand.
+    kelvin: bool = false
+    /// Whether pounds are money here.
+    pounds: bool = false
+}
+
+fn Calc.word(c: Calc, words: str) -> bool { c.at < c.all.len() && c.all[c.at].is_word(words) }
+
+fn Calc.sign(c: Calc, sign: str) -> bool { c.at < c.all.len() && c.all[c.at].is_sign(sign) }
+
+fn Calc.take(mut c: Calc, sign: str) -> bool { if c.sign(sign) { c.at = c.at + 1; true } else { false } }
+
+/// Whether "to" stands here. After a number "in" is inches, unless a unit follows: "10 in in cm".
+fn Calc.turns(c: Calc) -> bool { c.sign("→") || c.word(TO) || c.word("in") }
+
+priv fn Calc.coin(mut c: Calc, code: str, w: World) -> Unit {
+    if !c.coins.contains(code) { c.coins.push(code.clone()) }
+    let rate = w.rates.lookup(code) ?? 0.0
+    if rate <= 0.0 { c.lacks = true }
+    Unit { sign: code.clone(), words: "", dims: MONEY, size: if rate > 0.0 { 1.0 / rate } else { 1.0 } }
+}
+
+/// The unit or money the word at `at` names.
+priv fn Calc.named(mut c: Calc, w: World) -> Option<Unit> {
+    if c.at >= c.all.len() || c.all[c.at].kind != .Word { return .None }
+    let word = c.all[c.at].text.clone()
+    if std.text.lower(word) == "mpg" { return .Some(MPG.clone()) }
+    if c.pounds && fits(std.text.lower(word), "pound pounds фунт* lb", false) { return .Some(c.coin("GBP", w)) }
+    if unit_of(word) is .Some(i) { return .Some(slim(UNITS[i])) }
+    if coin_of(word) is .Some(code) { return .Some(c.coin(code, w)) }
+    .None
+}
+
+/// Units with powers, like "km/h" or "кв. м".
+priv fn Calc.units(mut c: Calc, w: World) -> Vec<Part> {
+    let out: Vec<Part> = []
+    let from = c.at
+    let times: i64 = 1
+    loop {
+        let exp: i64 = if c.word("square sq кв квадратн*") { 2 } else if c.word("cubic cu куб кубич* кубічн*") && c.at + 1 < c.all.len() && c.all[c.at + 1].kind == .Word && unit_of(c.all[c.at + 1].text) is .Some(_) { 3 } else { 1 }
+        if exp > 1 { c.at = c.at + 1 }
+        let .Some(u) = c.named(w) else { c.at = if out.len() == 0 { from } else { c.at - (if exp > 1 { 2 } else { 1 }) }; return out }
+        c.at = c.at + 1
+        if c.at < c.all.len() && c.all[c.at].kind == .Num && c.all[c.at].glued && !c.all[c.at - 1].is_word("' ′") && (c.all[c.at].whole == .Some(2) || c.all[c.at].whole == .Some(3)) && u.dims == LONG { exp = c.all[c.at].whole ?? 1; c.at = c.at + 1 }
+        else if c.sign("^") && c.at + 1 < c.all.len() && c.all[c.at + 1].whole is .Some(e) && e > 0 && e < 10 { exp = e; c.at = c.at + 2 }
+        // "l/100km" is a unit of its own.
+        if u.sign == "l" && c.sign("/") && c.at + 2 < c.all.len() && c.all[c.at + 1].whole == .Some(100) && c.all[c.at + 2].is_word("km км километр* кілометр*") { c.at = c.at + 3; return [Part { unit: slim(PER_100), exp: 1 }] }
+        let found = false
+        for i in 0..out.len() { if out[i].unit.sign == u.sign { out[i].exp = out[i].exp + exp * times; found = true } }
+        if !found { out.push(Part { unit: u, exp: exp * times }) }
+        if !c.sign("/") || c.at + 1 >= c.all.len() || c.all[c.at + 1].kind != .Word { return out }
+        // What follows may be a unit too, and if not, the loop comes back to here.
+        c.at = c.at + 1
+        times = -1
+    }
+}
+
+priv fn Calc.top(mut c: Calc, w: World) -> Val fails { Nope } {
+    let v = c.bits(w)?
+    while c.turns() { c.at = c.at + 1; v = c.turned(v, w)?; c.steps = c.steps + 1 }
+    v
+}
+
+/// `v` in the units that follow.
+priv fn Calc.turned(mut c: Calc, v: Val, w: World) -> Val fails { Nope } {
+    if c.take("%") { return Val { n: bare(v)?, pct: true } }
+    let to = c.units(w)
+    if to.len() == 0 { fail Nope {} }
+    let d = PURE
+    for p in to { d = d.plus(p.unit.dims, p.exp) }
+    let had = v.dims()
+    if warm(to) && warm(v.parts) {
+        let from = v.parts[0].unit
+        let kelvins = (v.n / from.size + zero_of(from.sign)) * from.size
+        return Val { n: (kelvins / to[0].unit.size - zero_of(to[0].unit.sign)) * to[0].unit.size, parts: to }
+    }
+    if had == d { return Val { n: v.n, parts: to } }
+    if (had == PURE && d == TURNS) || (had == TURNS && d == PURE) { return Val { n: v.n, parts: to } }
+    if had.l == -d.l && (had == FLAT || d == FLAT) && v.n != 0.0 && had.plus(d, 1) == PURE { return Val { n: 1.0 / v.n, parts: to } }
+    fail Nope {}
+}
+
+priv fn Calc.bits(mut c: Calc, w: World) -> Val fails { Nope } {
+    let a = c.sum(w)?
+    loop {
+        let how: u64 = if c.sign("&") { 1 } else if c.sign("|") { 2 } else if c.word("xor") { 3 } else if c.sign("<<") { 4 } else if c.sign(">>") { 5 } else { 0 }
+        if how == 0 { return a }
+        c.at = c.at + 1
+        c.steps = c.steps + 1
+        let x = entire(a)?
+        let y = entire(c.sum(w)?)?
+        if x < 0 || y < 0 || (how > 3 && y > 62) { fail Nope {} }
+        if how == 4 { let two = whole_pow(2, y) ?? 0; a = exact(x.checked_mul(two) catch { _ => { fail Nope {} } }); continue }
+        let p = x.to_u64()
+        let q = y.to_u64()
+        a = exact((match how { 1 => p & q, 2 => p | q, 3 => p ^ q, _ => p >> q }).to_i64())
+    }
+}
+
+priv fn Calc.sum(mut c: Calc, w: World) -> Val fails { Nope } {
+    let a = c.product(w)?
+    loop {
+        let sign: i64 = if c.sign("+") { 1 } else if c.sign("-") { -1 } else { return a }
+        c.at = c.at + 1
+        c.steps = c.steps + 1
+        a = added(a, c.product(w)?, sign)?
+    }
+}
+
+priv fn Calc.opens(c: Calc) -> bool {
+    if c.at >= c.all.len() { return false }
+    c.sign("(") || c.sign("√") || c.word(ONES) || c.word(LISTS) || c.word("pi пи пі π e tau phi")
+}
+
+priv fn Calc.product(mut c: Calc, w: World) -> Val fails { Nope } {
+    let a = c.signed(w)?
+    loop {
+        let steps = c.steps
+        c.steps = c.steps + 1
+        if c.take("*") || (c.word("x х") && c.at + 1 < c.all.len() && c.all[c.at + 1].kind == .Num && { c.at = c.at + 1; true }) { a = product_of(a, c.signed(w)?, 1)? }
+        else if c.take("/") { a = product_of(a, c.signed(w)?, -1)? }
+        else if c.word("mod") || (c.sign("%") && a.parts.len() == 0) {
+            c.at = c.at + 1
+            let b = c.signed(w)?
+            if a.whole is .Some(x) && b.whole is .Some(y) && y != 0 && !(y == -1) { a = exact(x % y) }
+            else { let m = bare(b)?; if m == 0.0 { fail Nope {} }; let n = bare(a)?; a = plain(n - m * (n / m).trunc()) }
+        }
+        else if c.word(OF) { c.at = c.at + 1; a = product_of(c.signed(w)?, Val { n: bare(a)?, whole: a.whole }, 1)? }
+        else if a.pct && c.word("off on") { let on = c.word("on"); c.at = c.at + 1; let b = c.signed(w)?; a = Val { n: b.n * (1.0 + (if on { a.n } else { -a.n })), parts: b.parts } }
+        else if c.opens() { a = product_of(a, c.raised(w)?, 1)? }
+        // "(2 + 3) km"
+        else if c.at > 0 && c.all[c.at - 1].is_sign(")") && c.at < c.all.len() && c.all[c.at].kind == .Word && !c.turns() {
+            let parts = c.units(w)
+            if parts.len() == 0 { c.steps = steps; return a }
+            a = product_of(a, Val { n: size_of(parts), parts }, 1)?
+        }
+        else { c.steps = steps; return a }
+    }
+}
+
+priv fn Calc.signed(mut c: Calc, w: World) -> Val fails { Nope } {
+    if c.take("-") { let v = c.signed(w)?; return Val { n: 0.0 - v.n, whole: if v.whole is .Some(n) { (try n.checked_neg()).ok() } else { .None }, parts: v.parts, pct: v.pct } }
+    if c.take("+") { return c.signed(w)? }
+    if c.take("~") { return exact(-1 - entire(c.signed(w)?)?) }
+    c.raised(w)?
+}
+
+priv fn Calc.raised(mut c: Calc, w: World) -> Val fails { Nope } {
+    let a = c.marked(w)?
+    if c.take("^") { c.steps = c.steps + 1; return power(a, c.signed(w)?)? }
+    a
+}
+
+/// Whether what follows can be the second number of "10 % 3".
+priv fn Calc.divides(c: Calc) -> bool { c.at + 1 < c.all.len() && (c.all[c.at + 1].kind == .Num || c.all[c.at + 1].is_sign("(")) }
+
+priv fn Calc.marked(mut c: Calc, w: World) -> Val fails { Nope } {
+    let a = c.first(w)?
+    loop {
+        if c.take("!") { a = factorial(entire(a)?)?; c.steps = c.steps + 1 }
+        else if c.sign("%") && !c.divides() { c.at = c.at + 1; a = Val { n: bare(a)? / 100.0, pct: true } }
+        else { return a }
+    }
+}
+
+/// A thousand, a million and so on, right after a number.
+priv fn Calc.scale(mut c: Calc) -> Option<i64> {
+    if c.at >= c.all.len() || c.all[c.at].kind != .Word { return .None }
+    let t = c.all[c.at].clone()
+    let out: i64 = if t.is_word("thousand тыс тис тысяч* тисяч*") || (t.glued && !c.kelvin && (t.text == "k" || t.text == "K" || t.text == "к" || t.text == "К")) { 1000 }
+        else if t.is_word("million* mln млн миллион* мільйон*") || (t.glued && t.text == "M") { 1000000 }
+        else if t.is_word("billion* bn bln млрд миллиард* мільярд*") { 1000000000 }
+        else if t.is_word("trillion* trn трлн триллион* трильйон*") { 1000000000000 }
+        else { return .None }
+    c.at = c.at + 1
+    .Some(out)
+}
+
+priv fn Calc.first(mut c: Calc, w: World) -> Val fails { Nope } {
+    if c.at >= c.all.len() { fail Nope {} }
+    let t = c.all[c.at].clone()
+    if t.kind == .Num {
+        c.at = c.at + 1
+        let v = Val { n: t.n, whole: t.whole }
+        if c.scale() is .Some(k) { v = product_of(v, exact(k), 1)? }
+        return c.measured(move v, w)?
+    }
+    if c.take("(") {
+        let v = c.top(w)?
+        if !c.take(")") && c.at < c.all.len() { fail Nope {} }
+        return v
+    }
+    if c.take("√") { c.steps = c.steps + 1; return power(c.marked(w)?, plain(0.5))? }
+    if t.kind != .Word { fail Nope {} }
+    if t.is_word("half половин*") { c.at = c.at + 1; return plain(0.5) }
+    if t.is_word("a an one") && c.at + 1 < c.all.len() && c.all[c.at + 1].kind == .Word { c.at = c.at + 1; return c.measured(move exact(1), w)? }
+    if t.is_word("pi пи пі π") { c.at = c.at + 1; return plain(std.f64.PI) }
+    if t.is_word("tau") { c.at = c.at + 1; return plain(std.f64.TAU) }
+    if t.is_word("phi") { c.at = c.at + 1; return plain(1.618033988749895) }
+    if t.text == "e" { c.at = c.at + 1; return plain(std.f64.E) }
+    if t.is_word(LISTS) { c.at = c.at + 1; c.steps = c.steps + 1; return c.listed(std.text.lower(t.text), w)? }
+    if t.is_word(ONES) { c.at = c.at + 1; c.steps = c.steps + 1; return c.called(std.text.lower(t.text), w)? }
+    // "$20" and "USD 20"
+    if coin_of(t.text) is .Some(code) && c.at + 1 < c.all.len() && c.all[c.at + 1].kind == .Num {
+        let u = c.coin(code, w)
+        let n = c.all[c.at + 1].n
+        c.at = c.at + 2
+        if c.scale() is .Some(k) { n = n * k.to_f64() }
+        let parts: Vec<Part> = [Part { unit: u, exp: 1 }]
+        if c.sign("/") && c.at + 1 < c.all.len() && c.all[c.at + 1].kind == .Word { c.at = c.at + 1; let more = c.units(w); if more.len() == 0 { fail Nope {} }; for p in more { parts.push(Part { unit: slim(p.unit), exp: -p.exp }) } }
+        return Val { n: n * size_of(parts), parts }
+    }
+    // A unit alone is one of it: "mile in km".
+    let parts = c.units(w)
+    if parts.len() == 0 { fail Nope {} }
+    Val { n: size_of(parts), parts }
+}
+
+/// Whether the "in" here is inches: "5 ft 3 in" and "10 in in cm", but not "5 in cm".
+priv fn Calc.inches(c: Calc) -> bool {
+    if !c.word("in") { return false }
+    if c.at + 1 >= c.all.len() { return true }
+    let next = c.all[c.at + 1].clone()
+    next.kind == .Sign && !next.is_sign("(") && !next.is_sign("%") || next.is_word(TO) || next.is_word("in x by")
+}
+
+/// Puts the units that follow to a number, and smaller ones with their numbers: "5 ft 3 in", "1h 30m".
+priv fn Calc.measured(mut c: Calc, move v: Val, w: World) -> Val fails { Nope } {
+    if c.at >= c.all.len() || c.all[c.at].kind != .Word { return v }
+    if c.word("in") && !c.inches() { return v }
+    // "5 в км" asks for a unit, "5 с" has one.
+    if c.word(TO) || c.word(OF) || c.word("x х mod off on") { return v }
+    if c.word("e pi π") { return v }
+    let parts = c.units(w)
+    if parts.len() == 0 { return v }
+    let out = Val { n: v.n * size_of(parts), parts }
+    while out.parts.len() == 1 && c.at + 1 < c.all.len() {
+        let skip: u64 = if c.word("and и та й i і") { 1 } else { 0 }
+        if c.at + skip + 1 >= c.all.len() || c.all[c.at + skip].kind != .Num || c.all[c.at + skip + 1].kind != .Word { break }
+        let back = c.at
+        let n = c.all[c.at + skip].n
+        c.at = c.at + skip + 1
+        // Minutes, not meters, stand after hours.
+        if out.parts[0].unit.sign == "h" && c.word("m м") { c.all[c.at].text = "min" }
+        if c.word("in") && !c.inches() { c.at = back; break }
+        let more = c.units(w)
+        if more.len() != 1 || more[0].exp != 1 || more[0].unit.dims != out.parts[0].unit.dims || more[0].unit.size >= out.parts[0].unit.size || out.parts[0].exp != 1 || warm(more) { c.at = back; break }
+        out.n = out.n + (if out.n < 0.0 { -1.0f64 } else { 1.0f64 }) * n * more[0].unit.size
+    }
+    out
+}
+
+/// A function with one argument, with or without brackets.
+priv fn Calc.called(mut c: Calc, name: str, w: World) -> Val fails { Nope } {
+    let log_base: Option<f64> = .None
+    if c.word(OF) { c.at = c.at + 1 }
+    let v = Val { n: 0.0 }
+    if c.take("(") {
+        v = c.top(w)?
+        if (c.take(",") || c.take(";")) && name == "log" { log_base = .Some(bare(c.top(w)?)?) }
+        if !c.take(")") && c.at < c.all.len() { fail Nope {} }
+    } else { v = c.raised(w)? }
+    if name == "sqrt" || name == "корень" || name == "корінь" { return if v.whole is .Some(n) && n >= 0 && v.parts.len() == 0 && n.to_f64().sqrt() == n.to_f64().sqrt().round() && n < 4000000000000000 { exact(n.to_f64().sqrt().to_i64()) } else { power(v, plain(0.5))? } }
+    if name == "abs" { return Val { n: v.n.abs(), whole: if v.whole is .Some(n) { .Some(if n < 0 { -n } else { n }) } else { .None }, parts: v.parts } }
+    if name == "floor" || name == "ceil" || name == "trunc" {
+        let size = size_of(v.parts)
+        let x = v.n / size
+        return Val { n: (if name == "floor" { x.floor() } else if name == "ceil" { x.ceil() } else { x.trunc() }) * size, parts: v.parts }
+    }
+    if name == "fact" || name == "factorial" { return factorial(entire(v)?)? }
+    let turned = v.dims() == TURNS
+    if v.parts.len() > 0 && !turned { fail Nope {} }
+    let x = v.n
+    match name {
+        "sin" => neat(x.sin())?
+        "cos" => neat(x.cos())?
+        "tan" => if neat(x.cos())?.n == 0.0 { fail Nope {} } else { neat(x.tan())? }
+        "asin" | "arcsin" => neat(x.asin())?
+        "acos" | "arccos" => neat(x.acos())?
+        "atan" | "arctan" => neat(x.atan())?
+        "sinh" => neat(x.sinh())?
+        "cosh" => neat(x.cosh())?
+        "tanh" => neat(x.tanh())?
+        "exp" => neat(x.exp())?
+        "cbrt" => neat(x.cbrt())?
+        "ln" => if x <= 0.0 { fail Nope {} } else { neat(x.ln())? }
+        "log2" => if x <= 0.0 { fail Nope {} } else { neat(x.log2())? }
+        "sign" => plain(if x > 0.0 { 1.0 } else if x < 0.0 { -1.0f64 } else { 0.0 })
+        _ => {
+            if x <= 0.0 { fail Nope {} }
+            if log_base is .Some(b) { if b <= 0.0 || b == 1.0 { fail Nope {} }; return neat(x.ln() / b.ln())? }
+            neat(x.log10())?
+        }
+    }
+}
+
+/// A function of a list: "max(1, 2)", "average of 3, 4, 5".
+priv fn Calc.listed(mut c: Calc, name: str, w: World) -> Val fails { Nope } {
+    if c.word(OF) { c.at = c.at + 1 }
+    let closed = c.take("(")
+    let list: Vec<Val> = [c.bits(w)?]
+    while c.take(",") || c.take(";") || (!closed && c.word("and и та й і") && { c.at = c.at + 1; true }) { list.push(c.bits(w)?) }
+    if closed && !c.take(")") && c.at < c.all.len() { fail Nope {} }
+    let d = list[0].dims()
+    let entirely = true
+    for v in list { if v.dims() != d { fail Nope {} }; if v.whole is .None { entirely = false } }
+    let n = list.len()
+    if fits(name, "round", false) {
+        if n > 2 { fail Nope {} }
+        let places = if n == 2 { entire(list[1])? } else { 0 }
+        if places < 0 || places > 12 { fail Nope {} }
+        let k = std.f64.pow(10.0, places.to_f64()) / size_of(list[0].parts)
+        return Val { n: (list[0].n * k).round() / k, parts: list[0].parts.clone() }
+    }
+    if fits(name, "pow", false) { if n != 2 { fail Nope {} }; return power(list[0], list[1])? }
+    if fits(name, "ncr npr", false) {
+        if n != 2 { fail Nope {} }
+        let all = entire(list[0])?
+        let some = entire(list[1])?
+        if some < 0 || all < some || all > 1000 { fail Nope {} }
+        let out: f64 = 1.0
+        for i in 0..some { out = out * (all - i).to_f64() / (if name == "ncr" { (i + 1).to_f64() } else { 1.0 }) }
+        return if out < 9000000000000000.0 { exact(out.round().to_i64()) } else { plain(out) }
+    }
+    if fits(name, "gcd lcm нод нок нск", false) {
+        let out = entire(list[0])?
+        for i in 1..n { let next = entire(list[i])?; let g = gcd(out, next); if g == 0 { fail Nope {} }; out = if fits(name, "gcd нод", false) { g } else { (out / g).checked_mul(next) catch { _ => { fail Nope {} } } } }
+        return exact(out.abs())
+    }
+    let parts = list[0].parts.clone()
+    if fits(name, "min max мин мін макс", false) {
+        let best: u64 = 0
+        for i in 1..n { if (if fits(name, "min мин мін", false) { list[i].n < list[best].n } else { list[i].n > list[best].n }) { best = i } }
+        return list[best].clone()
+    }
+    let sum = exact(0)
+    sum.parts = parts.clone()
+    for v in list { sum = added(sum, v, 1)? }
+    if fits(name, "sum сумма сума", false) { return sum }
+    let mean = sum.n / n.to_f64()
+    if fits(name, "median медиана медіана", false) {
+        let sorted: Vec<f64> = []
+        for v in list { sorted.push(v.n) }
+        sorted.sort_by { a, b => if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } }
+        return Val { n: if n % 2 == 1 { sorted[n / 2] } else { (sorted[n / 2] + sorted[n / 2 - 1]) / 2.0 }, parts }
+    }
+    if fits(name, "hypot stdev", false) {
+        let squares: f64 = 0.0
+        for v in list { let x = if name == "hypot" { v.n } else { v.n - mean }; squares = squares + x * x }
+        if name == "stdev" { if n < 2 { fail Nope {} }; squares = squares / (n - 1).to_f64() }
+        return Val { n: squares.sqrt(), parts }
+    }
+    Val { n: mean, parts }
+}
+
+// MARK: Showing
+
+/// Digits in groups of three, and the sign for decimals of this region.
+priv fn grouped(digits: str, comma: bool, group: bool) -> str {
+    let minus = std.text.starts_with(digits, "-")
+    let from: u64 = if minus { 1 } else { 0 }
+    let dot = digits.len()
+    for i in 0..digits.len() { if digits.byte(i) == '.' { dot = i } }
+    let out = if minus { "-" } else { "" }
+    for i in from..dot {
+        if group && i > from && (dot - i) % 3 == 0 { out.push(if comma { "\u{a0}" } else { "," }) }
+        out.push(digits[i..(i + 1)])
+    }
+    if dot < digits.len() { out.push(if comma { "," } else { "." }); out.push(digits[(dot + 1)..]) }
+    out
+}
+
+/// `n` with at most `places` decimals and no zeros at the end.
+priv fn trimmed(n: f64, places: u64) -> str {
+    // A hair more, so that 2.675 doesn't become 2.67.
+    let text = std.text.fmt_f64_fixed(n * 1.00000000000001, places)
+    if std.text.contains(text, ".") {
+        let end = text.len()
+        while text.byte(end - 1) == '0' { end = end - 1 }
+        if text.byte(end - 1) == '.' { end = end - 1 }
+        text = text[..end].clone()
+    }
+    if text == "-0" { "0" } else { text }
+}
+
+/// How many decimals show `digits` digits that matter.
+priv fn places_for(n: f64, digits: u64) -> u64 {
+    if n == 0.0 { return 0 }
+    let first = n.abs().log10().floor().to_i64() + 1
+    std.num.clamp<i64>(digits.to_i64() - first, 0, 18).to_u64()
+}
+
+/// 1.5 × 10²³, for the eye or for the clipboard.
+priv fn scientific(n: f64, comma: bool, digits: u64, copied: bool) -> str {
+    let e = n.abs().log10().floor()
+    let m = trimmed(n / std.f64.pow(10.0, e), digits)
+    if copied { return "${grouped(m, comma, false)}e${e.to_i64()}" }
+    let power = ""
+    for c in "${e.to_i64()}".chars() { power.push(if c == '-' { "⁻" } else { ["⁰", "¹", "²", "³", "⁴", "⁵", "⁶", "⁷", "⁸", "⁹"][(c - '0').to_u64()] }) }
+    "${grouped(m, comma, false)} × 10$power"
+}
+
+/// A number as it is shown, and as it is copied. `how` is 0 for plain ones, 1 with units and 2 for money.
+fn figures(n: f64, whole: Option<i64>, how: u64, comma: bool) -> (str, str) {
+    let text = ""
+    if whole is .Some(i) { text = "$i" }
+    else {
+        let a = n.abs()
+        if a >= 1e15f64 || (a > 0.0 && a < 1e-9f64) { return (scientific(n, comma, 10, false), scientific(n, comma, 10, true)) }
+        let near = (a - a.round()).abs() < 1e-9f64 * std.f64.max(a, 1.0) && a >= 1.0
+        text = trimmed(n, if near && how > 0 { 0 } else if how == 2 { if a >= 1.0 { 2 } else { places_for(n, 4) } } else if how == 1 { if a >= 1.0 { 4 } else { places_for(n, 5) } } else { std.num.min<u64>(places_for(n, 12), 15) })
+        if how == 2 && std.text.contains(text, ".") && text.byte(text.len() - 2) == '.' && a >= 1.0 { text.push("0") }
+    }
+    (grouped(text, comma, true), grouped(text, comma, false))
+}
+
+priv fn powered(exp: i64) -> str { match exp { 1 => "", 2 => "²", 3 => "³", _ => "^$exp" } }
+
+/// How units are written: "km/h", "m²", "1/s".
+priv fn signs(parts: Vec<Part>) -> str {
+    let over = ""
+    let under = ""
+    for p in parts { if p.exp > 0 { if over.len() > 0 { over.push("·") }; over.push("${p.unit.sign}${powered(p.exp)}") } else { under.push("/${p.unit.sign}${powered(-p.exp)}") } }
+    if over.len() == 0 { "1$under" } else { "$over$under" }
+}
+
+priv fn is_money(parts: Vec<Part>) -> bool { for p in parts { if p.unit.dims == MONEY { return true } }; false }
+
+/// A value with its units, for the eye and for the clipboard.
+priv fn told(v: Val, comma: bool) -> (str, str) {
+    if v.pct { let p = figures(v.n * 100.0, .None, 0, comma); return ("${p.0}%", "${p.1}%") }
+    if v.parts.len() == 0 { return figures(v.n, v.whole, 0, comma) }
+    let sign = signs(v.parts)
+    let n = figures(v.n / size_of(v.parts), .None, if is_money(v.parts) { 2 } else { 1 }, comma)
+    let gap = if sign == "°" { "" } else { " " }
+    ("${n.0}$gap$sign", "${n.1}$gap$sign")
+}
+
+/// "1 h 30 min", down to seconds.
+fn span_text(seconds: f64, l: Lang) -> str {
+    let left = seconds.abs().round().to_i64()
+    let out = if seconds < 0.0 { "-" } else { "" }
+    let days = l.say("d", "д", "д")
+    let hours = l.say("h", "год", "ч")
+    let minutes = l.say("min", "хв", "мин")
+    let secs = l.say("s", "с", "с")
+    for step in [(86400i64, days), (3600, hours), (60, minutes), (1, secs)] {
+        let n = left / step.0
+        left = left % step.0
+        if n > 0 { if out.len() > 1 { out.push(" ") }; out.push("$n ${step.1}") }
+    }
+    out
+}
+
+/// A fraction with a small denominator that is exactly `n`, as far as can be told.
+priv fn fraction(n: f64) -> Option<(i64, i64)> {
+    if n.abs() > 1000000.0 { return .None }
+    for d in 1..1000i64 { let up = n * d.to_f64(); if (up - up.round()).abs() < 1e-10f64 { return .Some((up.round().to_i64(), d)) } }
+    .None
+}
+
+/// A few words that make the answer clearer.
+priv fn remark(v: Val, c: Calc, w: World) -> str {
+    let l = w.ui
+    if c.coins.len() > 1 && v.parts.len() == 1 && v.dims() == MONEY {
+        let to = v.parts[0].unit.sign.clone()
+        for code in c.coins {
+            if code == to { continue }
+            // The one worth more stands first.
+            let rate = (w.rates.lookup(to) ?? 1.0) / (w.rates.lookup(code) ?? 1.0)
+            let line = if rate >= 1.0 { "1 $code = ${figures(rate, .None, 2, w.comma).0} $to" } else { "1 $to = ${figures(1.0 / rate, .None, 2, w.comma).0} $code" }
+            return if w.day.len() > 0 { "$line · ${w.day}" } else { line }
+        }
+    }
+    if v.parts.len() == 1 && v.parts[0].exp == 1 {
+        let sign = v.parts[0].unit.sign.clone()
+        let n = v.n / v.parts[0].unit.size
+        let uneven = (n - n.round()).abs() > 0.000001
+        if v.parts[0].unit.dims == LASTS && uneven && v.n.abs() >= 60.0 && v.n.abs() < 86400.0 * 3660.0 { return span_text(v.n, l) }
+        if sign == "min" && v.n.abs() > 3600.0 || sign == "s" && v.n.abs() > 60.0 && v.n.abs() < 86400.0 * 3660.0 { return span_text(v.n, l) }
+        if sign == "ft" && uneven && n > 0.0 { return "${n.floor().to_i64()} ft ${figures((n - n.floor()) * 12.0, .None, 1, w.comma).0} in" }
+    }
+    if v.parts.len() == 0 && v.whole is .None && !v.pct {
+        let asked = false
+        for t in c.all { if t.is_sign("/") { asked = true } }
+        if asked && fraction(v.n) is .Some(f) && f.1 > 1 && trimmed(v.n, 12).len() > 7 { return "${f.0}/${f.1}" }
+    }
+    ""
+}
+
+/// `n` in the number system with this base.
+priv fn in_base(n: i64, base: i64) -> str {
+    let digits: Vec<u8> = []
+    let left = if n < 0 { 0 - n } else { n }
+    while left > 0 || digits.len() == 0 { let d = (left % base).to_u8(); digits.push(if d < 10 { d + 48 } else { d + 87 }); left = left / base }
+    let out: Vec<u8> = []
+    for i in 0..digits.len() { out.push(digits[digits.len() - 1 - i]) }
+    "${if n < 0 { "-" } else { "" }}${match base { 16 => "0x", 2 => "0b", 8 => "0o", _ => "" }}${std.text.from_utf8_lossy(out.view_of())}"
+}
+
+priv fn is_to(t: Tok) -> bool { t.is_sign("→") || t.is_word(TO) || t.is_word("in") }
+
+/// A question that ends with a form to put the number in: "255 to hex", "0.75 as fraction", "1/3 to 2 dp".
+priv fn formed(all: Vec<Tok>, w: World) -> Option<str> {
+    let n = all.len()
+    if n < 3 { return .None }
+    let last = all[n - 1].clone()
+    let cut: u64 = 0
+    let how: u64 = 0
+    let arg: i64 = 0
+    if is_to(all[n - 2]) {
+        cut = n - 2
+        if last.is_word("hex hexadecimal шестнадцатерич* шістнадцятков* хекс") { how = 1; arg = 16 }
+        if last.is_word("bin binary двоичн* двійков* бинарн*") { how = 1; arg = 2 }
+        if last.is_word("oct octal восьмерич* вісімков*") { how = 1; arg = 8 }
+        if last.is_word("dec decimal десятич* десятков*") { how = 1; arg = 10 }
+        if last.is_word("fraction дроб* дріб") { how = 2 }
+        if last.is_word("sci scientific") { how = 3 }
+    } else if n > 3 && is_to(all[n - 3]) {
+        cut = n - 3
+        if all[n - 2].is_word("base") && last.whole is .Some(b) && b > 1 && b < 37 { how = 1; arg = b }
+        if last.is_word("dp decimal* place* digit* знак*") && all[n - 2].whole is .Some(p) && p >= 0 && p < 16 { how = 4; arg = p }
+    }
+    if how == 0 { return .None }
+    let c = Calc { all: [all[i].clone() for i in 0..cut] }
+    let v = (try c.top(w)).ok()
+    let .Some(got) = v else { return .None }
+    if c.at < c.all.len() || got.parts.len() > 0 { return .None }
+    if how == 1 { let whole = (try entire(got)).ok(); return if whole is .Some(i) { .Some(in_base(i, arg)) } else { .None } }
+    if how == 2 { return if fraction(got.n) is .Some(f) { .Some(if f.1 == 1 { "${f.0}" } else { "${f.0}/${f.1}" }) } else { .None } }
+    if how == 3 { return if got.n == 0.0 { .None } else { .Some(scientific(got.n, w.comma, 10, false)) } }
+    .Some(grouped(std.text.fmt_f64_fixed(got.n * 1.00000000000001, arg.to_u64()), w.comma, true))
+}
+
+// MARK: Answering
+
+/// Works out all of `all`, or fails.
+priv fn worked(mut c: Calc, w: World) -> Val fails { Nope } {
+    for t in c.all { if t.kind == .Word && !t.is_word("pound pounds фунт*") && coin_of(t.text) is .Some(_) && unit_of(t.text) is .None { c.pounds = true } }
+    let v = c.top(w)?
+    if c.at < c.all.len() { fail Nope {} }
+    if !v.n.is_finite() { fail Nope {} }
+    v
+}
+
+priv fn part_of(all: Vec<Tok>, a: u64, b: u64) -> Calc { Calc { all: [all[i].clone() for i in a..b] } }
+
+/// What part of `y` is `x`.
+priv fn share(move x: Calc, move y: Calc, w: World) -> Option<Val> {
+    let a = (try worked(mut x, w)).ok()
+    let b = (try worked(mut y, w)).ok()
+    let .Some(u) = a else { return .None }
+    let .Some(v) = b else { return .None }
+    if v.n == 0.0 || u.dims() != v.dims() { return .None }
+    .Some(Val { n: u.n / v.n, pct: true })
+}
+
+/// Questions about percent that aren't written as sums: "30 is what % of 120", "30 is 20% of what".
+priv fn shares(all: Vec<Tok>, w: World) -> Option<Val> {
+    let n = all.len()
+    if n < 3 { return .None }
+    let ratio: Option<u64> = .None
+    let is_at: Option<u64> = .None
+    let to_at: Option<u64> = .None
+    for i in 0..n {
+        if all[i].is_word("ratio") { ratio = .Some(i) }
+        if all[i].is_word("is это це составляет складає становить") { is_at = .Some(i) }
+        if all[i].is_word(TO) && to_at is .None { to_at = .Some(i) }
+    }
+    if ratio is .Some(at) {
+        if at > 0 { return share(part_of(all, 0, at), part_of(all, at + 1, n), w) }
+        // "сколько % от 120 составляет 30"
+        if is_at is .Some(i) && i > 1 && i + 1 < n { return share(part_of(all, i + 1, n), part_of(all, 1, i), w) }
+        return .None
+    }
+    // "what % of 120 is 30"
+    if all[0].is_word("what which какой який") && all[1].is_sign("%") && all[2].is_word(OF) && is_at is .Some(i) && i > 3 && i + 1 < n { return share(part_of(all, i + 1, n), part_of(all, 3, i), w) }
+    if all[n - 1].is_word("ofwhat") && is_at is .Some(i) && i > 0 && i + 1 < n - 1 {
+        let x = part_of(all, 0, i)
+        let y = part_of(all, i + 1, n - 1)
+        let a = (try worked(mut x, w)).ok()
+        let b = (try worked(mut y, w)).ok()
+        if a is .Some(u) && b is .Some(v) && v.pct && v.n != 0.0 { return .Some(Val { n: u.n / v.n, parts: u.parts.clone() }) }
+        return .None
+    }
+    // "from 100 to 150 in %" and "% change from 100 to 150"
+    let from: u64 = if all[0].is_word("from от с від з") { 1 } else if n > 4 && all[0].is_sign("%") && all[1].is_word("change difference изменен* зміна разниц* різниц*") && all[2].is_word("from от с від з") { 3 } else { 0 }
+    if from > 0 && to_at is .Some(at) && at > from {
+        let end = if from == 3 { n } else if all[n - 1].is_sign("%") && (all[n - 2].is_word(TO) || all[n - 2].is_word("in")) { n - 2 } else { return .None }
+        if end <= at + 1 { return .None }
+        if share(part_of(all, at + 1, end), part_of(all, from, at), w) is .Some(v) { return .Some(Val { n: v.n - 1.0, pct: true }) }
+    }
+    .None
+}
+
+/// "how many feet in a mile" is "a mile in feet".
+priv fn turned_round(all: Vec<Tok>) -> Vec<Tok> {
+    let n = all.len()
+    let from: u64 = if n > 4 && all[0].is_word("how") && all[1].is_word("many") { 2 } else if n > 2 && all[0].is_word("сколько скільки") { 1 } else { return all.clone() }
+    if from == 1 && all[1].kind == .Num { return [all[i].clone() for i in 1..n] }
+    for i in from..n {
+        if i > from && i + 1 < n && (all[i].is_word(TO) || all[i].is_word("in are")) {
+            let out: Vec<Tok> = [all[k].clone() for k in (i + 1)..n]
+            out.push(Tok { kind: .Sign, text: "→" })
+            for k in from..i { if !all[k].is_word("are is") { out.push(all[k].clone()) } }
+            return out
+        }
+    }
+    all.clone()
+}
+
+/// The answer to what is typed, when it is something to work out. Names of apps have none.
+fn worked_out(query: str, w: World) -> Option<Answer> {
+    let q = std.text.trim(query).clone()
+    while q.len() > 1 && (std.text.ends_with(q, "=") || std.text.ends_with(q, "?")) { q = std.text.trim(q[..(q.len() - 1)]).clone() }
+    if q.len() < 2 || q.len() > 300 { return .None }
+    let cut = (try tokens(q, w.comma)).ok()
+    let .Some(found) = cut else { return .None }
+    let all = turned_round(found)
+    // An operator just typed waits for its second number, and until then the answer stays.
+    while all.len() > 2 && all[all.len() - 1].kind == .Sign && is_op(all[all.len() - 1].text) && !all[all.len() - 1].is_sign("%") { let _ = try all.pop() }
+    if all.len() < 2 { return .None }
+    let digits = false
+    for t in all { if t.kind == .Num { digits = true } }
+    if formed(all, w) is .Some(text) { return .Some(Answer { left: q, copy: std.text.replace(text, "\u{a0}", ""), right: text }) }
+    let v = Val { n: 0.0 }
+    let c = Calc { all: all.clone() }
+    if shares(all, w) is .Some(got) { v = got }
+    else {
+        let got = (try worked(mut c, w)).ok()
+        if got is .None { c = Calc { all: all.clone(), kelvin: true }; got = (try worked(mut c, w)).ok() }
+        let .Some(value) = got else { return .None }
+        v = value
+        // Without digits only what has a function or a unit turned into another is a question: "sin(pi)", "mile in km".
+        if !digits && c.steps == 0 { return .None }
+        if c.steps == 0 {
+            if v.parts.len() == 0 && !v.pct && c.all.len() < 3 { return .None }
+            if v.pct { return .None }
+            // More likely the start of a name than three days.
+            if c.all.len() == 2 && c.all[1].glued && c.all[1].is_word("d") { return .None }
+            if v.parts.len() == 1 && v.parts[0].exp == 1 {
+                let u = v.parts[0].unit.clone()
+                if u.dims == MONEY {
+                    let to = if u.sign != w.money { w.money.clone() } else if u.sign == "USD" { "EUR" } else { "USD" }
+                    v = Val { n: v.n, parts: [Part { unit: c.coin(to, w), exp: 1 }] }
+                } else if c.all.len() < 4 || u.dims != LASTS {
+                    if u.twin.len() == 0 { return .None }
+                    let to = one_of(u.twin)
+                    if to.len() == 0 { let two = std.text.replace(u.twin, "²", ""); to = one_of(two); if to.len() == 1 { to[0].exp = 2 } }
+                    if to.len() == 0 { return .None }
+                    if warm(to) { let from = u.clone(); let kelvins = (v.n / from.size + zero_of(from.sign)) * from.size; v = Val { n: (kelvins / to[0].unit.size - zero_of(to[0].unit.sign)) * to[0].unit.size, parts: to } }
+                    else if v.dims() != to[0].unit.dims && to[0].exp == 1 { v = Val { n: 1.0 / v.n, parts: to } }
+                    else { v = Val { n: v.n, parts: to } }
+                }
+            } else if v.dims() == FAST { v = Val { n: v.n, parts: one_of(if signs(v.parts) == "km/h" { "mph" } else { "km/h" }) } }
+            else if v.parts.len() == 1 && v.dims() == FLAT { let to = one_of(if v.parts[0].unit.sign == "m" { "ft" } else { "m" }); to[0].exp = 2; v = Val { n: v.n, parts: to } }
+        }
+    }
+    if c.lacks && c.coins.len() > 1 { return .Some(Answer { left: q, right: "…", copy: "", waits: true, money: true }) }
+    let text = told(v, w.comma)
+    .Some(Answer { left: q, right: text.0, note: remark(v, c, w), copy: text.1, money: c.coins.len() > 0 })
+}

@@ -1,0 +1,35 @@
+/// The answer of the calculator, on top of the list.
+namespace blouncher
+
+const CARD_H: f32 = 118.0
+/// How many rows of the list the answer takes the place of.
+const CARD_ROWS: u64 = 3
+
+/// The answer to `query`, about time or about numbers. Rates of money are looked up only for a question that needs them.
+fn answered(query: str, mut w: World, mut fresh_rates: bool) -> Option<Answer> needs { Place, Clip } {
+    if time_answer(query, w) is .Some(a) { return .Some(a) }
+    let out = worked_out(query, w)
+    let .Some(first) = out.clone() else { return .None }
+    if !first.money { return out }
+    if !fresh_rates { fresh_rates = true; w.learn_rates(); out = worked_out(query, w) }
+    let .Some(a) = out else { return .None }
+    if a.waits { a.note = if Place.rates_failed() == 1 { w.ui.say("No exchange rates. Check the internet", "Немає курсів валют. Перевір інтернет", "Нет курсов валют. Проверь интернет") } else { w.ui.say("Getting the exchange rates…", "Отримую курси валют…", "Получаю курсы валют…") } }
+    .Some(a)
+}
+
+fn draw_answer(a: Answer, moves: bool, mut v: ui.View<Msg>) {
+    let white = ui.Color.from_rgb(0xffffffu32, 1.0)
+    let size: f32 = if a.right.len() < 18 { 26.0 } else if a.right.len() < 30 { 20.0 } else { 15.0 }
+    let asked = v.style(ui.Style { font: ui.Font.sized(if a.left.len() < 30 { 17.0 } else { 14.0 }, ui.FACE_REGULAR), color: .Some(white.with_alpha(0.4)) })
+    let big = v.style(ui.Style { font: ui.Font.sized(size, ui.FACE_MEDIUM), color: .Some(white) })
+    let dim = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(white.with_alpha(0.3)) })
+    let whole = v.style(ui.Style { fade_enter: moves, enter_dy: 6.0, pad: ui.Insets { left: 12.0, right: 16.0 } })
+    v.row("answer", ui.Box { h: .Fixed(CARD_H), gap: 16.0, align: .Center, style: whole }) { mut v =>
+        v.system_symbol("icon", "equal", 28.0, 17.0, 0u8, .Color { color: white.with_alpha(0.5) })
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+            v.text_box("asked", a.left, .Fill, .Fixed(22.0), asked)
+            v.text_box("told", a.right, .Fill, .Fixed(34.0), big)
+            if a.note.len() > 0 { v.text_box("note", a.note, .Fill, .Fixed(16.0), dim) }
+        }
+    }
+}
