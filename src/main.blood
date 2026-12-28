@@ -127,6 +127,7 @@ struct State {
     picking: Picking = .Target
     picked: str = ""
     voice: Voice = Voice {}
+    codex: Codex = Codex {}
     settings: Settings = Settings {}
     prefs: Prefs = Prefs {}
     /// Files of the entries in view, for their pictures.
@@ -277,8 +278,10 @@ fn take_selected(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac, 
     cmds.focus(field_id())
 }
 
-/// Takes the answer about selected text as it comes, and keeps a finished one.
-fn take_answer(mut s: State) needs { std.sys.Fs, Mac, Place, Clip, Db, Talk, Ask } {
+/// Takes what the models have said. A finished text is kept.
+fn take_answer(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Db, Talk, Host, Ask } {
+    s.voice.take_answer()
+    if s.codex.listen() && s.prefs.open { s.prefs.refresh(s.settings, s.codex) }
     let now = Mac.now()
     if s.work.take(s.settings, s.folder, now) is .Some(done) {
         s.texts.log.add(done)
@@ -306,8 +309,8 @@ fn show_prefs(mut s: State, page: Option<Page>) needs { std.sys.Fs, Mac, Place, 
         for line in std.text.lines(reply(Host.steps())) { s.prefs.steps.push(line.clone()) }
     }
     if page is .Some(at) { s.prefs.page = at }
-    Ask.look(raw("${s.folder}/claude").view_of())
-    s.prefs.refresh(s.settings)
+    s.codex.look("${s.folder}/claude")
+    s.prefs.refresh(s.settings, s.codex)
     Host.front()
 }
 
@@ -407,7 +410,7 @@ fn take_config(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip
         }
         tell_note(note)
     }
-    if s.prefs.open { s.prefs.refresh(s.settings) }
+    if s.prefs.open { s.prefs.refresh(s.settings, s.codex) }
 }
 
 /// Lets go of the entries that are older than the settings allow.
@@ -465,7 +468,7 @@ fn take_chord(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip,
         next = old
     }
     apply(mut s, next)
-    s.prefs.refresh(s.settings)
+    s.prefs.refresh(s.settings, s.codex)
 }
 
 /// Waits for a new hotkey for `slot`.
@@ -495,7 +498,7 @@ fn take_pick(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, 
     match s.picking {
         .Target => { add_target(mut s, at); return }
         .Model | .Writer => {
-            let all = offers(reply(Ask.models()))
+            let all = offers(s.codex.models)
             if at >= all.len() { return }
             let .Some(m) = model_of(all[at].id) else { return }
             if s.picking == .Model { next.model = m } else { next.writer = m }
@@ -513,7 +516,7 @@ fn take_pick(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, 
             return
         }
     }
-    if next != s.settings { apply(mut s, next); s.prefs.refresh(s.settings) }
+    if next != s.settings { apply(mut s, next); s.prefs.refresh(s.settings, s.codex) }
 }
 
 /// Adds the language picked in the menu and asks for its hotkey at once.
@@ -524,7 +527,7 @@ fn add_target(mut s: State, at: u64) needs { std.sys.Fs, std.sys.Stdio, Mac, Pla
     let _ = next.add(can[at])
     apply(mut s, next)
     record(mut s, SLOT_TARGETS + next.count - 1)
-    s.prefs.refresh(s.settings)
+    s.prefs.refresh(s.settings, s.codex)
 }
 
 fn on_pref(mut s: State, msg: PrefMsg) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Db, Host, Ask, Upd } {
@@ -567,11 +570,11 @@ fn on_pref(mut s: State, msg: PrefMsg) needs { std.sys.Fs, std.sys.Stdio, Mac, P
         .Record(slot) => if waited != .Some(slot) { record(mut s, slot) }
         .Icon => next.icon = !next.icon
         .AtOnce => next.at_once = !next.at_once
-        .SignIn => Ask.login(raw("${s.folder}/claude").view_of())
+        .SignIn => if !s.codex.login("${s.folder}/claude") { Host.site(raw("codex").view_of()) }
         .Choose(what) => {
             let lines = match what {
-                .Model => model_menu(offers(reply(Ask.models())), s.settings.model)
-                .Writer => model_menu(offers(reply(Ask.models())), s.settings.writer)
+                .Model => model_menu(offers(s.codex.models), s.settings.model)
+                .Writer => model_menu(offers(s.codex.models), s.settings.writer)
                 .Into => tongue_menu(.Some(s.settings.into))
                 _ => { let names = ""; for at in s.settings.addable() { names.push("${TONGUES[at].name}\n") }; names }
             }
@@ -598,7 +601,7 @@ fn on_pref(mut s: State, msg: PrefMsg) needs { std.sys.Fs, std.sys.Stdio, Mac, P
         .Reveal => Host.reveal()
     }
     if next != s.settings { apply(mut s, next) }
-    s.prefs.refresh(s.settings)
+    s.prefs.refresh(s.settings, s.codex)
 }
 
 fn run(mut s: State, row: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Db, Talk, Host, Ask, Upd } {
@@ -635,7 +638,7 @@ fn switch_mode(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip
     next.mini = !next.mini
     apply(mut s, next)
     s.unfolded = false
-    if s.prefs.open { s.prefs.refresh(s.settings) }
+    if s.prefs.open { s.prefs.refresh(s.settings, s.codex) }
     reload(mut s)
     if s.visible && s.screen == .Apps { refresh(mut s) }
 }
@@ -765,7 +768,7 @@ fn on_pipe(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Std
         else if code == CODE_CONFIG { take_config(mut s) }
         else if code == CODE_UPDATE { take_news(mut s) }
         else if code == CODE_CHORD { take_chord(mut s) }
-        else if code == CODE_SETUP { if s.prefs.open { s.prefs.refresh(s.settings) } }
+        else if code == CODE_SETUP { if s.prefs.open { s.prefs.refresh(s.settings, s.codex) } }
         else if code >= CODE_PICK && code < MENU_AWAKE { take_pick(mut s, (code - CODE_PICK).to_u64(), mut cmds) }
         else if code == MENU_SLEEP { set_awake(mut s, .Off) }
         else if code == MENU_QUIT { cmds.quit() }
@@ -871,7 +874,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
         .Tick => {
             if s.awake.has_to_end(Mac.now(), Mac.battery()) { set_awake(mut s, .Off) }
             s.lid_waits = Mac.lid_waits() == 1
-            if s.prefs.open { s.prefs.refresh(s.settings) }
+            if s.prefs.open { s.prefs.refresh(s.settings, s.codex) }
         }
         .Quit => cmds.quit()
     }

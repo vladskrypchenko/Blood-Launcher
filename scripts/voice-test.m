@@ -1,21 +1,17 @@
 // Checks of dictation without a microphone: sound files, stand-ins for the servers and a clipboard of its own.
-// Usage: voice-check PART FOLDER [SONIOX_PORT CLAUDE_PORT]
+// Usage: voice-check PART FOLDER [SONIOX_PORT]
 #import <AppKit/AppKit.h>
 #include <libproc.h>
 #include "../src/mac.h"
 
 extern uint64_t g_model_idle_s;
-extern NSString *g_ear_path, *g_soniox_url, *g_claude_url, *g_codex_path;
+extern NSString *g_ear_path, *g_soniox_url;
 int32_t mac_start(void);
-void voice_start(void), voice_finish(void), voice_cancel(void), ask_cancel(uint64_t);
-uint32_t voice_next(void), ask_next(void);
+void voice_start(void), voice_finish(void), voice_cancel(void);
+uint32_t voice_next(void);
 uint64_t voice_field(uint64_t at), voice_has_model(const uint8_t *, size_t);
 void clip_reply(uint8_t *out, size_t len), clip_start(const uint8_t *, size_t), clip_aim(void), clip_type(const uint8_t *, size_t);
 void voice_fetch_model(const uint8_t *, size_t), voice_hear_file(NSString *, bool, NSString *, NSString *);
-void ask_prepare(uint64_t, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t), ask_send(uint64_t, const uint8_t *, size_t), ask_look(const uint8_t *, size_t);
-uint64_t ask_field(void), ask_codex(void), ask_codex_plan(void), ask_codex_models(void);
-// Matched in ask.m.
-enum { FOR_VOICE = 0, FOR_TEXT = 1, BY_CLAUDE_KEY = 1, BY_CODEX = 2 };
 #define BYTES(s) (const uint8_t *)(s).UTF8String, strlen((s).UTF8String)
 
 static int g_bad;
@@ -44,9 +40,9 @@ static void await(double seconds) {
             g_last = event;
             g_why = field(1);
             if (event == VOICE_HEARD) [g_guesses addObject:field(2)];
-            if (event == VOICE_HEARD || event == VOICE_SAID) [all appendString:g_why];
+            if (event == VOICE_HEARD) [all appendString:g_why];
             g_all = all;
-            if (event == VOICE_OVER || event == VOICE_FAILED || event == VOICE_SAID_ALL || event == VOICE_PLACED || event == VOICE_LEFT || (event == VOICE_LOADED && [g_why isEqual:@"100"])) return;
+            if (event == VOICE_OVER || event == VOICE_FAILED || event == VOICE_PLACED || event == VOICE_LEFT || (event == VOICE_LOADED && [g_why isEqual:@"100"])) return;
         }
     }
     g_last = 0;
@@ -134,68 +130,6 @@ static void check_soniox(NSString *folder) {
     check(g_last == VOICE_FAILED && [g_why isEqual:@"Soniox did not answer"], g_why);
 }
 
-static void ask(NSString *key, NSString *folder) {
-    setenv("BLOUNCHER_KEY_ANTHROPIC", key.UTF8String, 1);
-    ask_prepare(FOR_VOICE, BY_CLAUDE_KEY, BYTES(@"claude-haiku-5-5"), BYTES(@"rules"), BYTES(folder));
-    ask_send(FOR_VOICE, BYTES(@"<dictation>привет</dictation>"));
-    await(5);
-}
-
-static void check_claude(NSString *folder) {
-    ask(@"good", folder);
-    check(g_last == VOICE_SAID_ALL && [g_all isEqual:@"Hello, “world”.\nПривіт 👋"], [@"Claude says: " stringByAppendingString:g_all]);
-    ask(@"bad", folder);
-    check(g_last == VOICE_FAILED && [g_why isEqual:@"Claude did not accept the key"], g_why);
-    ask(@"refuse", folder);
-    check(g_last == VOICE_FAILED && [g_why isEqual:@"Claude refused to do this"], g_why);
-    ask(@"cut", folder);
-    check(g_last == VOICE_FAILED && [g_why isEqual:@"Claude broke off"], g_why);
-    ask_prepare(FOR_VOICE, BY_CLAUDE_KEY, BYTES(@"claude-haiku-5-5"), BYTES(@"rules"), BYTES(folder));
-    ask_send(FOR_VOICE, BYTES(@"<dictation>привет</dictation>"));
-    ask_cancel(FOR_VOICE);
-    await(1);
-    check(g_last == 0, @"a cancelled request says nothing");
-    g_claude_url = @"http://127.0.0.1:9/";
-    ask(@"good", folder);
-    check(g_last == VOICE_FAILED && [g_why isEqual:@"No connection to Claude"], g_why);
-}
-
-/// Asks about selected text, and waits for the end. What is said meanwhile to dictation stays where it is.
-static void ask_text(NSString *model, NSString *folder) {
-    ask_prepare(FOR_TEXT, BY_CODEX, BYTES(model), BYTES(@"rules"), BYTES(folder));
-    ask_send(FOR_TEXT, BYTES(@"<text>привет</text>"));
-    NSMutableString *all = [NSMutableString new];
-    g_last = 0; g_all = all;
-    for (double until = now() + 8; now() < until && g_last != VOICE_FAILED && g_last != VOICE_SAID_ALL;) {
-        turn(0.01);
-        for (uint32_t event; (event = ask_next());) {
-            g_last = event;
-            g_why = taken(ask_field());
-            if (event == VOICE_SAID) [all appendString:g_why];
-        }
-    }
-}
-
-static void check_chatgpt(NSString *folder) {
-    g_codex_path = [NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:@"scripts/codex-stand-in.py"];
-    setenv("BLOUNCHER_KEY_ANTHROPIC", "good", 1);
-    ask_prepare(FOR_VOICE, BY_CLAUDE_KEY, BYTES(@"claude-haiku-5-5"), BYTES(@"rules"), BYTES(folder));
-    ask_send(FOR_VOICE, BYTES(@"<dictation>привет</dictation>"));
-    ask_text(@"gpt-6-luna", folder);
-    check(g_last == VOICE_SAID_ALL && [g_all isEqual:@"Hello, світе 👋"], [@"ChatGPT says: " stringByAppendingString:g_all]);
-    await(5);
-    check(g_last == VOICE_SAID_ALL && [g_all isEqual:@"Hello, “world”.\nПривіт 👋"], @"dictation has its own answer meanwhile");
-    ask_text(@"old", folder);
-    check(g_last == VOICE_SAID_ALL && [g_all isEqual:@"Hello, світе 👋"], @"an older Codex answers too");
-    ask_text(@"limit", folder);
-    check(g_last == VOICE_FAILED && [g_why isEqual:@"The ChatGPT limit is used up, try later"], g_why);
-    ask_text(@"quit", folder);
-    check(g_last == VOICE_FAILED && [g_why isEqual:@"Codex quit without an answer"], g_why);
-    ask_look(BYTES(folder));
-    for (double until = now() + 8; now() < until && ask_codex() != 1;) turn(0.01);
-    check(ask_codex() == 1 && [taken(ask_codex_plan()) isEqual:@"plus"] && [taken(ask_codex_models()) isEqual:@"gpt-6-luna\tGPT-6 Luna"], @"the plan and the models of the account");
-}
-
 static void check_typing(NSString *folder) {
     setenv("BLOUNCHER_PASTEBOARD", "dev.blouncher.voice-test", 1);
     NSPasteboard *board = [NSPasteboard pasteboardWithName:@"dev.blouncher.voice-test"];
@@ -227,14 +161,9 @@ int main(int count, char **arguments) {
         [NSApplication sharedApplication];
         voice_start();
         g_ear_path = @"build/blouncher-ear";
-        if (count > 4) {
-            g_soniox_url = [NSString stringWithFormat:@"ws://127.0.0.1:%s/", arguments[3]];
-            g_claude_url = [NSString stringWithFormat:@"http://127.0.0.1:%s/v1/messages", arguments[4]];
-        }
+        if (count > 3) g_soniox_url = [NSString stringWithFormat:@"ws://127.0.0.1:%s/", arguments[3]];
         if ([part isEqual:@"local"]) check_local(folder);
         if ([part isEqual:@"soniox"]) check_soniox(folder);
-        if ([part isEqual:@"claude"]) check_claude(folder);
-        if ([part isEqual:@"chatgpt"]) check_chatgpt(folder);
         if ([part isEqual:@"typing"]) check_typing(folder);
         return g_bad > 0;
     }

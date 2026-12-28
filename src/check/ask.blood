@@ -1,0 +1,68 @@
+/// Asks stand-ins for the models the way the app does, for scripts/test-voice.sh. The app itself has none of this.
+/// Usage: ask-check claude URL | code TOOL FOLDER | codex TOOL FOLDER MODEL | both URL TOOL FOLDER | look TOOL FOLDER
+namespace blouncher.check
+
+extern service Turn { fn run(mode: blouncher.Obj, seconds: f64, once: bool) -> i32 = "CFRunLoopRunInMode"; }
+
+const RULES: str = "rules"
+
+/// Lets macOS work for a moment.
+priv fn turn() needs { Turn, blouncher.Place } {
+    let pool = blouncher.Place.pool()
+    defer blouncher.Place.drain(pool)
+    let _ = Turn.run(blouncher.ns("kCFRunLoopDefaultMode"), 0.01, false)
+}
+
+/// Everything said until the end, and the end.
+priv fn hear(mut a: blouncher.Asker, seconds: f64) -> str needs { Turn, blouncher.Place, blouncher.Ask, std.sys.Stdio } {
+    let all = ""
+    let until = blouncher.Ask.now() + seconds
+    while blouncher.Ask.now() < until {
+        turn()
+        for said in a.listen() {
+            match said { .Piece(piece) => all.push(piece), .Done => { return "$all|done" }, .Failed(why) => { return "$all|failed: $why" } }
+        }
+    }
+    "$all|nothing"
+}
+
+priv fn answer(way: blouncher.Way, stand_in: str, model: str, message: str, folder: str) -> str needs { Turn, blouncher.Place, blouncher.Ask, std.sys.Stdio } {
+    let a = blouncher.Asker { who: blouncher.FOR_TEXT, stand_in: stand_in.clone() }
+    a.prepare(way, model, RULES, folder, .En)
+    a.send(message)
+    hear(mut a, 8.0)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Turn, blouncher.Ask, blouncher.Place } {
+        let word: Vec<str> = []
+        for i in 0..4 { word.push(std.sys.Env.arg(i) ?? "") }
+        let out = ""
+        if word[0] == "claude" { out = answer(.ClaudeKey, word[1], "claude-haiku-5-5", "<dictation>привет</dictation>", "") }
+        else if word[0] == "codex" { out = answer(.Codex, word[1], word[3], "<text>привет</text>", word[2]) }
+        else if word[0] == "code" { out = answer(.ClaudeCode, word[1], "claude-haiku-5-5", "<text>привет</text>", word[2]) }
+        else if word[0] == "both" {
+            // Dictation and selected text ask at the same time, and a dropped request says nothing.
+            let voice = blouncher.Asker { who: blouncher.FOR_VOICE, stand_in: word[1].clone() }
+            voice.prepare(.ClaudeKey, "claude-haiku-5-5", RULES, "", .En)
+            voice.send("<dictation>привет</dictation>")
+            out = answer(.Codex, word[2], "gpt-6-luna", "<text>привет</text>", word[3])
+            out.push("+${hear(mut voice, 8.0)}")
+            voice.prepare(.ClaudeKey, "claude-haiku-5-5", RULES, "", .En)
+            voice.send("<dictation>привет</dictation>")
+            voice.drop()
+            out.push("+${hear(mut voice, 1.0)}")
+        }
+        else if word[0] == "look" {
+            let c = blouncher.Codex { stand_in: word[1].clone() }
+            // After signing in it looks by itself.
+            let _ = c.login(word[2])
+            let until = blouncher.Ask.now() + 8.0
+            while blouncher.Ask.now() < until && c.state != blouncher.CODEX_GOOD { turn(); let _ = c.listen() }
+            out = "${c.state} ${c.plan} ${c.models}"
+        }
+        else { return 2 }
+        std.sys.Stdio.write_out("$out\n") catch { _ => {} }
+        0
+    }
+}

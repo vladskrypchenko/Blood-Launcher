@@ -1,9 +1,23 @@
 #!/usr/bin/python3
-# Stands in for `codex app-server`, for test-voice.sh. The model decides how it behaves.
-import json, sys
+# Stands in for Claude Code and Codex, for test-voice.sh. The model decides how Codex behaves.
+import json, os, sys
 
 def tell(**line):
     print(json.dumps(line), flush=True)
+
+if "login" in sys.argv: sys.exit()
+if "-p" in sys.argv:
+    # The message comes in one line, and then the input is closed.
+    asked = [json.loads(line) for line in sys.stdin]
+    option = lambda name: sys.argv[sys.argv.index(name) + 1]
+    good = len(asked) == 1 and "<text>" in asked[0]["message"]["content"] and option("--system-prompt") == "rules" and option("--model") == "claude-haiku-5-5" and option("--tools") == "" == option("--setting-sources")
+    good = good and os.environ.get("MAX_THINKING_TOKENS") == "0" and not any("KEY" in name for name in os.environ)
+    tell(type="system", subtype="init")
+    for piece in (["Hel", "lo, ", "світе 👋"] if good else ["the request is wrong"]):
+        tell(type="stream_event", event={"type": "content_block_delta", "delta": {"type": "text_delta", "text": piece}})
+    tell(type="stream_event", event={"type": "message_stop"})
+    tell(type="result", is_error=False, result="")
+    sys.exit()
 
 how = {}
 hello = False

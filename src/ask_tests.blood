@@ -1,0 +1,132 @@
+namespace blouncher
+
+priv fn asking(way: Way) -> Asker { Asker { way, model: "claude-haiku-5-5", rules: "Say \"hi\"\n", asked: true } }
+
+priv fn heard_from(way: Way, lines: str) -> Vec<Said> { let a = asking(way); a.hear(raw(lines).view_of()); a.news.clone() }
+
+test "lines are cut out of pieces that end in the middle of a letter" {
+    let l = Lines {}
+    let all = raw("Привіт\n\nсвіте 👋\nrest")
+    let out: Vec<str> = []
+    for c in all { let one: Vec<u8> = [c]; for line in l.cut(one.view_of()) { out.push(line.clone()) } }
+    assert out.len() == 3 && out[0] == "Привіт" && out[1] == "" && out[2] == "світе 👋" && l.rest.len() == 4
+}
+
+test "JSON that isn't what it should be gives nothing" {
+    let j = json("{\"a\":{\"b\":\"x\\n\\u0439\"},\"n\":4,\"t\":true,\"z\":null,\"l\":[1,\"q\"]}")
+    assert j.at("a").at("b").words() == "x\nй" && j.at("n").number() == 4 && j.at("t").is_true() && j.at("l").all().len() == 2 && j.at("l").all()[1].words() == "q"
+    assert !j.at("z").is_there() && !j.at("no").at("way").is_there() && j.at("n").words() == "" && j.at("a").number() == 0 && j.at("a").all().len() == 0
+    assert j.at("n").any() == "4" && j.at("a").is_object() && !j.at("l").is_object()
+    assert !json("{torn").is_there() && !json("").is_there()
+}
+
+test "the request to the API of Claude" {
+    let a = asking(.ClaudeKey)
+    let j = json(a.body("<text>\n\"Привіт\" \\ 👋\t</text>"))
+    assert j.at("model").words() == "claude-haiku-5-5" && j.at("max_tokens").number() == 16000 && j.at("stream").is_true() && j.at("system").words() == "Say \"hi\"\n"
+    assert j.at("output_config").at("effort").words() == "low" && j.at("thinking").at("type").words() == "disabled"
+    let messages = j.at("messages").all()
+    assert messages.len() == 1 && messages[0].at("role").words() == "user" && messages[0].at("content").words() == "<text>\n\"Привіт\" \\ 👋\t</text>"
+    a.model = "claude-sonnet-5-6"
+    assert json(a.body("x")).is_object() && !json(a.body("x")).at("thinking").is_there()
+}
+
+test "an answer of Claude, by key and by Claude Code" {
+    let start = "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"При\"}}\n\n"
+    let thinks = "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"hm\"}}\n"
+    assert heard_from(.ClaudeKey, "$start${thinks}data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\ndata: {\"type\":\"message_stop\"}\n$start") == [.Piece("При"), .Done]
+    let wrapped = "{\"type\":\"system\",\"subtype\":\"init\"}\n{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Hi\"}}}\nnot JSON\n{\"type\":\"stream_event\",\"event\":{\"type\":\"message_stop\"}}\n{\"type\":\"result\",\"is_error\":false,\"result\":\"Hi\"}\n"
+    assert heard_from(.ClaudeCode, wrapped) == [.Piece("Hi"), .Done]
+}
+
+test "what goes wrong with Claude" {
+    assert heard_from(.ClaudeKey, "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\"}}\ndata: {\"type\":\"message_stop\"}\n") == [.Failed("Claude refused to do this")]
+    assert heard_from(.ClaudeKey, "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}\n") == [.Failed("The answer came out too long")]
+    for each in [("authentication_error", "", "Claude did not accept the key"), ("permission_error", "", "Claude did not accept the key"), ("invalid_request_error", "Your credit balance is too low", "The Claude API account is out of money")
+        ("rate_limit_error", "", "The Claude limit is used up, try later"), ("overloaded_error", "", "Claude is overloaded, try again"), ("api_error", "", "Claude answered with an error")] {
+        assert heard_from(.ClaudeKey, "{\"type\":\"error\",\"error\":{\"type\":\"${each.0}\",\"message\":\"${each.1}\"}}\n") == [.Failed(each.2.clone())]
+    }
+    for each in [("Please run /login", "Claude Code is not signed in. Run claude in Terminal"), ("You've hit your session Limit", "The Claude limit is used up, try later"), ("boom", "Claude did not answer")] {
+        assert heard_from(.ClaudeCode, "{\"type\":\"result\",\"is_error\":true,\"result\":\"${each.0}\"}\n") == [.Failed(each.1.clone())]
+    }
+}
+
+test "an answer that breaks off" {
+    // An error of the API has no line end.
+    let a = asking(.ClaudeKey)
+    a.hear(raw("{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"\"}}").view_of())
+    assert a.news.len() == 0
+    a.hang_up(false)
+    assert a.news == [.Failed("Claude is overloaded, try again")]
+    for each in [(false, "Claude broke off"), (true, "No connection to Claude")] { let b = asking(.ClaudeKey); b.hang_up(each.0); assert b.news == [.Failed(each.1.clone())] }
+    let c = asking(.Codex)
+    c.hang_up(false)
+    c.hang_up(false)
+    assert c.news == [.Failed("Codex quit without an answer")]
+}
+
+test "what goes wrong before the question is told with it" {
+    let a = asking(.ClaudeCode)
+    a.asked = false
+    a.hear(raw("{\"type\":\"result\",\"is_error\":true,\"result\":\"Please run /login\"}\n").view_of())
+    a.hang_up(false)
+    assert a.news.len() == 0 && a.why == .Some("Claude Code is not signed in. Run claude in Terminal")
+}
+
+test "a talk with Codex" {
+    let a = asking(.Codex)
+    a.model = "gpt-6-luna"
+    a.start_thread()
+    let ask = json(a.out[0])
+    assert ask.at("id").number() == 2 && ask.at("method").words() == "thread/start" && ask.at("params").at("model").words() == "gpt-6-luna" && ask.at("params").at("baseInstructions").words() == "Say \"hi\"\n"
+    assert ask.at("params").at("isolatedDynamicTools").is_true() && ask.at("params").at("sandbox").words() == "read-only" && ask.at("params").at("developerInstructions").is_there()
+    a.message = .Some("a \"b\"\nc")
+    a.start_turn()
+    assert a.out.len() == 1
+    // An older one doesn't know how to leave the user's own tools out.
+    a.hear(raw("{\"id\":1,\"result\":{}}\n{\"id\":2,\"error\":{\"message\":\"unknown field\"}}\n").view_of())
+    assert a.out.len() == 2 && json(a.out[1]).at("id").number() == 3 && json(a.out[1]).at("params").is_object() && !json(a.out[1]).at("params").at("isolatedDynamicTools").is_there()
+    a.hear(raw("{\"id\":3,\"result\":{\"thread\":{\"id\":\"t1\"}}}\n").view_of())
+    let turn = json(a.out[2])
+    assert turn.at("id").number() == 4 && turn.at("params").at("threadId").words() == "t1" && turn.at("params").at("input").all()[0].at("text").words() == "a \"b\"\nc"
+    a.hear(raw("{\"id\":4,\"result\":{}}\n{\"method\":\"item/agentMessage/delta\",\"params\":{\"delta\":\"Hi\"}}\n{\"method\":\"turn/completed\",\"params\":{\"turn\":{\"status\":\"completed\",\"error\":null}}}\n").view_of())
+    assert a.out.len() == 3 && a.news == [.Piece("Hi"), .Done]
+    for line in a.out { assert !std.text.contains(line, "\n") }
+    for line in codex_hello("0.4.1") { assert json(line).is_object() && !std.text.contains(line, "\n") }
+}
+
+test "what goes wrong with Codex" {
+    for each in [("\"usageLimitExceeded\"", "", "The ChatGPT limit is used up, try later"), ("null", "Not Logged In", "Codex is not signed in to ChatGPT. Settings → AI Accounts"), ("\"modelNotFound\"", "", "This model is no longer there. Choose another in Settings")
+        ("{\"httpConnectionFailed\":{\"httpStatusCode\":502}}", "", "No connection to ChatGPT"), ("\"serverOverloaded\"", "", "ChatGPT is overloaded, try again"), ("\"other\"", "boom", "ChatGPT answered with an error")] {
+        assert heard_from(.Codex, "{\"method\":\"turn/completed\",\"params\":{\"turn\":{\"status\":\"failed\",\"error\":{\"message\":\"${each.1}\",\"codexErrorInfo\":${each.0}}}}}\n") == [.Failed(each.2.clone())]
+    }
+    assert heard_from(.Codex, "{\"method\":\"turn/completed\",\"params\":{\"turn\":{\"status\":\"interrupted\"}}}\n") == [.Failed("Codex quit without an answer")]
+    assert heard_from(.Codex, "{\"id\":4,\"error\":{\"message\":\"usage limit\"}}\n") == [.Failed("The ChatGPT limit is used up, try later")]
+}
+
+test "a long silence ends the wait" {
+    let a = asking(.ClaudeKey)
+    a.heard_at = 100.0
+    a.wakes_at = 145.0
+    assert a.mind(120.0) == .None && a.news.len() == 0
+    a.heard_at = 130.0
+    let again = a.mind(145.1) ?? 0.0
+    assert again > 29.9 && again < 30.1 && a.news.len() == 0
+    assert a.mind(150.0) == .None && a.news.len() == 0
+    assert a.mind(175.1) == .None && a.news == [.Failed("Claude did not answer")]
+    assert a.mind(300.0) == .None && a.news.len() == 1
+}
+
+test "the plan and the models of a ChatGPT account" {
+    let c = Codex { left: 2, models: "old\tOld" }
+    c.hear("{\"id\":1,\"result\":{}}")
+    c.hear("{\"method\":\"account/updated\",\"id\":2}")
+    assert c.left == 2 && !c.good
+    c.hear("{\"id\":2,\"result\":{\"account\":{\"type\":\"chatgpt\",\"planType\":\"plus\"}}}")
+    c.hear("{\"id\":3,\"result\":{\"data\":[{\"model\":\"gpt-6-luna\",\"displayName\":\"GPT-6 Luna\"},{\"model\":\"secret\",\"hidden\":true},{\"model\":\"gpt-6-sol\"}]}}")
+    assert c.left == 0 && c.good && c.plan == "plus" && c.models == "gpt-6-luna\tGPT-6 Luna\ngpt-6-sol\tgpt-6-sol"
+    let out = Codex { left: 2, models: "old\tOld" }
+    out.hear("{\"id\":2,\"result\":{\"account\":null}}")
+    out.hear("{\"id\":3,\"error\":{\"message\":\"no\"}}")
+    assert out.left == 0 && !out.good && out.plan == "" && out.models == "old\tOld"
+}

@@ -31,8 +31,6 @@ enum {
     VOICE_OVER = 7,      // everything said has been heard
     VOICE_FAILED = 8,    // why
     VOICE_LOADED = 9,    // percent of the model downloaded, 100 when it is ready
-    VOICE_SAID = 10,     // the next piece of the answer
-    VOICE_SAID_ALL = 11,
     VOICE_PLACED = 12,   // the app in front took the text
     VOICE_LEFT = 13,     // it didn't, so the text stays on the clipboard
     VOICE_LIMIT = 14,    // the recording is as long as it may be
@@ -47,9 +45,6 @@ bool has_secret(NSString *name);
 bool keep_secret(NSString *name, NSString *value);
 
 #define CLAUDE_VERSION @"2026-10-21"
-/// Where the command line tools of Claude and of ChatGPT are, or nil.
-NSString *claude_tool(void);
-NSString *codex_tool(void);
 
 /// The text on the clipboard, or nil.
 NSString *clip_text(void);

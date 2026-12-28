@@ -31,6 +31,7 @@ struct Work {
     recalled: u64 = 0
     /// Whether the panel is gone and the answer goes only to the history.
     away: bool = false
+    asker: Asker = Asker { who: FOR_TEXT }
 }
 
 /// What the model is told once. The answer goes between tags for the same reason as in `rules`.
@@ -78,23 +79,21 @@ fn Work.message(w: Work) -> str {
 priv fn Work.tag(w: Work) -> str { if w.into is .Some(to) { TONGUES[to].english.clone() } else { "result" } }
 
 /// Gets a model ready for a request that is likely to come.
-fn Work.expect(mut w: Work, m: Model, s: Settings, folder: str) needs { Ask } {
+fn Work.expect(mut w: Work, m: Model, s: Settings, folder: str) needs { Ask, Place } {
     w.ready = .Some(m)
-    get_ready(FOR_TEXT, m, s, text_rules(), folder)
+    w.asker.get_ready(m, s, text_rules(), folder)
 }
 
 /// Sends what `asked` or `into` say. An answer still on its way is given up.
-priv fn Work.send(mut w: Work, s: Settings, folder: str) needs { Ask } {
+priv fn Work.send(mut w: Work, s: Settings, folder: str) needs { Ask, Place } {
     w.model = if w.into is .Some(_) { s.model } else { s.writer }
     if w.ready != .Some(w.model) { w.expect(w.model, s, folder) }
-    // What is still said about the request before belongs to nobody now.
-    while Ask.next() != 0 {}
     w.ready = .None
     w.stage = .Asking
     w.said = ""
     w.answer = ""
     w.why = ""
-    Ask.send(FOR_TEXT, raw(w.message()).view_of())
+    w.asker.send(w.message())
 }
 
 /// Keeps the last answer for the next request to be about.
@@ -105,7 +104,7 @@ fn Work.remember(mut w: Work) {
     if w.into is .None { w.base = w.answer.clone() }
 }
 
-fn Work.translate(mut w: Work, to: u64, s: Settings, folder: str) needs { Ask } {
+fn Work.translate(mut w: Work, to: u64, s: Settings, folder: str) needs { Ask, Place } {
     if w.base.len() == 0 && w.stage != .Done { return }
     w.remember()
     w.into = .Some(to)
@@ -114,7 +113,7 @@ fn Work.translate(mut w: Work, to: u64, s: Settings, folder: str) needs { Ask } 
 }
 
 /// Does what is written in the field.
-fn Work.ask(mut w: Work, s: Settings, folder: str) needs { Ask } {
+fn Work.ask(mut w: Work, s: Settings, folder: str) needs { Ask, Place } {
     w.remember()
     w.asked = std.text.trim(w.prompt).clone()
     w.into = .None
@@ -124,10 +123,10 @@ fn Work.ask(mut w: Work, s: Settings, folder: str) needs { Ask } {
 }
 
 /// Asks once more after a failure.
-fn Work.again(mut w: Work, s: Settings, folder: str) needs { Ask } { w.send(s, folder) }
+fn Work.again(mut w: Work, s: Settings, folder: str) needs { Ask, Place } { w.send(s, folder) }
 
 /// Starts with `source`, taken from `app`. `code` is the language it is in, or "".
-fn Work.start(source: str, app: str, code: str, s: Settings, recent: Vec<str>, folder: str) -> Work needs { Ask } {
+fn Work.start(source: str, app: str, code: str, s: Settings, recent: Vec<str>, folder: str) -> Work needs { Ask, Place } {
     let w = Work { ui: s.ui, app: app.clone(), source: source.clone(), base: source.clone(), recent: recent.clone() }
     let to: Option<u64> = if source.len() > 0 { at_once_into(code, s) } else { .None }
     if to is .Some(at) { w.translate(at, s, folder) } else { w.expect(s.writer, s, folder) }
@@ -135,7 +134,7 @@ fn Work.start(source: str, app: str, code: str, s: Settings, recent: Vec<str>, f
 }
 
 /// Goes on with something from the history.
-fn Work.resume(t: Text, s: Settings, recent: Vec<str>, folder: str) -> Work needs { Ask } {
+fn Work.resume(t: Text, s: Settings, recent: Vec<str>, folder: str) -> Work needs { Ask, Place } {
     let w = Work {
         ui: s.ui, app: t.app.clone(), source: t.source.clone(), base: t.source.clone(), recent: recent.clone()
         asked: t.asked.clone(), into: tongue_of(t.tongue), stage: .Done, answer: t.answer.clone(), model: model_of(t.model) ?? s.writer
@@ -145,21 +144,18 @@ fn Work.resume(t: Text, s: Settings, recent: Vec<str>, folder: str) -> Work need
 }
 
 /// Takes what the model has said. Returns what was finished, for the history.
-fn Work.take(mut w: Work, s: Settings, folder: str, now: i64) -> Option<Text> needs { Clip, Ask } {
+fn Work.take(mut w: Work, s: Settings, folder: str, now: i64) -> Option<Text> needs { Ask, Place, std.sys.Stdio } {
     let done: Option<Text> = .None
-    while true {
-        let event = Ask.next()
-        if event == 0 { break }
-        let first = reply(Ask.field())
+    for said in w.asker.listen() {
         if w.stage != .Asking { continue }
-        if event == VOICE_SAID { w.said.push(first); w.answer = within(w.said, w.tag()) }
-        else if event == VOICE_FAILED || w.answer.len() == 0 {
+        if said is .Piece(piece) { w.said.push(piece); w.answer = within(w.said, w.tag()) }
+        else if said != .Done || w.answer.len() == 0 {
             w.stage = .Failed
-            w.why = if event == VOICE_FAILED { first } else { w.ui.say("The answer came back empty", "Повернулася порожня відповідь", "Вернулся пустой ответ") }
+            w.why = if said is .Failed(why) { why.clone() } else { w.ui.say("The answer came back empty", "Повернулася порожня відповідь", "Вернулся пустой ответ") }
             // To be sent again, or changed first.
             if w.prompt.len() == 0 { w.prompt = w.asked.clone() }
         }
-        else if event == VOICE_SAID_ALL {
+        else {
             w.stage = .Done
             let from = if w.into is .Some(_) { w.base.clone() } else { w.source.clone() }
             done = .Some(Text { at: now, app: w.app.clone(), source: from, asked: w.asked.clone(), tongue: if w.into is .Some(to) { TONGUES[to].code.clone() } else { "" }, answer: w.answer.clone(), model: w.model.id() })
@@ -183,6 +179,6 @@ fn Work.leave(mut w: Work) needs { Ask } {
 }
 
 fn Work.drop(mut w: Work) needs { Ask } {
-    Ask.cancel(FOR_TEXT)
+    w.asker.drop()
     w = Work {}
 }

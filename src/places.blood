@@ -100,7 +100,7 @@ const MORE_PLACES: [str; 59] = [
 const UTF8: u64 = 4
 
 /// `text` for macOS, until the pool is drained.
-priv fn ns(text: str) -> Obj needs { Place } { let bytes = std.bytes.of_str(text); Place.soon(Place.string(Place.blank(Place.strings()), bytes, bytes.len(), UTF8)) }
+fn ns(text: str) -> Obj needs { Place } { let bytes = std.bytes.of_str(text); Place.soon(Place.string(Place.blank(Place.strings()), bytes, bytes.len(), UTF8)) }
 
 priv fn text_of(o: Option<Obj>) -> str needs { Place } { if o is .Some(text) { Place.utf8(text) ?? "" } else { "" } }
 

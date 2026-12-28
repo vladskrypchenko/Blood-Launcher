@@ -36,7 +36,6 @@ const FACT_MIC: u64 = 0
 const FACT_ACCESS: u64 = 1
 const FACT_LID: u64 = 2
 const FACT_LOGIN: u64 = 3
-const FACT_TOOL: u64 = 4
 const KEY_NONE: u64 = 0
 const KEY_KEPT: u64 = 1
 const KEY_CHECKING: u64 = 2
@@ -255,10 +254,10 @@ fn Page.words(p: Page) -> Vec<str> {
 @derive(Copy, Eq)
 struct Known { mic: u64 = 1, access: u64 = 1, lid: u64 = 3, login: u64 = 0, tool: u64 = 1, soniox: u64 = 0, claude: u64 = 0, codex: u64 = 1, taken: u64 = 0 }
 
-fn Known.look() -> Known needs { Host, Ask } {
+fn Known.look(codex: Codex) -> Known needs { Host, Ask, Place } {
     Known {
-        mic: Host.fact(FACT_MIC), access: Host.fact(FACT_ACCESS), lid: Host.fact(FACT_LID), login: Host.fact(FACT_LOGIN), tool: Host.fact(FACT_TOOL)
-        soniox: Host.key(raw("soniox").view_of()), claude: Host.key(raw("anthropic").view_of()), codex: Ask.codex(), taken: Host.hold_keys()
+        mic: Host.fact(FACT_MIC), access: Host.fact(FACT_ACCESS), lid: Host.fact(FACT_LID), login: Host.fact(FACT_LOGIN), tool: if claude_tool().len() > 0 { 1 } else { 0 }
+        soniox: Host.key(raw("soniox").view_of()), claude: Host.key(raw("anthropic").view_of()), codex: codex.now(), taken: Host.hold_keys()
     }
 }
 
@@ -332,9 +331,9 @@ What I want: "
 fn key_name(c: Chord) -> str needs { Host, Clip } { if c.is_set() { reply(Host.name(c.code.to_u64(), c.mods.to_u64())) } else { "" } }
 
 /// Asks again what macOS says and how the keys are called.
-fn Prefs.refresh(mut p: Prefs, s: Settings) needs { Host, Clip, Ask } {
-    if p.recording is .None { p.known = Known.look() }
-    p.plan = reply(Ask.plan())
+fn Prefs.refresh(mut p: Prefs, s: Settings, codex: Codex) needs { Host, Clip, Ask, Place } {
+    if p.recording is .None { p.known = Known.look(codex) }
+    p.plan = codex.plan.clone()
     p.names = []
     for i in 0..(SLOT_TARGETS + s.count) { p.names.push(key_name(s.chord(i))) }
     let service: Option<Service> = if p.page == .Dictation && s.cloud { .Some(.Soniox) } else if p.page == .Accounts && s.by_key { .Some(.Claude) } else { .None }

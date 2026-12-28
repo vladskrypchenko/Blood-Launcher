@@ -8,7 +8,7 @@
 
 // Matched in prefs.blood. MAY_SOME is for some apps only.
 enum { MAY_NOT = 0, MAY = 1, MAY_WAITS = 2, MAY_NO_USE = 3, MAY_SOME = 4 };
-enum { FACT_MIC = 0, FACT_ACCESS = 1, FACT_LID = 2, FACT_LOGIN = 3, FACT_CLAUDE_TOOL = 4 };
+enum { FACT_MIC = 0, FACT_ACCESS = 1, FACT_LID = 2, FACT_LOGIN = 3 };
 
 static uint64_t service_state(SMAppService *service) {
     if (service.status == SMAppServiceStatusEnabled) return MAY;
@@ -49,7 +49,6 @@ uint64_t setup_fact(uint64_t fact) {
             }
             case FACT_LID: return power_has_lid() ? service_state(lid_service()) : MAY_NO_USE;
             case FACT_LOGIN: return service_state(SMAppService.mainAppService);
-            case FACT_CLAUDE_TOOL: return claude_tool() != nil;
         }
         return MAY_NOT;
     }
@@ -258,9 +257,10 @@ uint64_t setup_keep_key(const uint8_t *bytes, size_t len, const uint8_t *key, si
     }
 }
 
-/// Opens the page where the service gives keys out.
+/// Opens the page where the service gives keys out, or where Codex is to be had.
 void setup_key_site(const uint8_t *bytes, size_t len) {
     @autoreleasepool {
-        [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:[text(bytes, len) isEqual:@"anthropic"] ? @"https://platform.claude.com/settings/keys" : @"https://console.soniox.com"]];
+        NSString *name = text(bytes, len);
+        [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:[name isEqual:@"codex"] ? @"https://chatgpt.com/download" : [name isEqual:@"anthropic"] ? @"https://platform.claude.com/settings/keys" : @"https://console.soniox.com"]];
     }
 }

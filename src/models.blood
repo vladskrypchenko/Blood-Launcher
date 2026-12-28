@@ -1,32 +1,9 @@
 /// The language models that translate and work with text: which there are and how each is reached.
 namespace blouncher
 
-extern service Ask {
-    fn prepare(who: u64, way: u64, model: [u8], rules: [u8], folder: [u8]) = "ask_prepare";
-    fn send(who: u64, message: [u8]) = "ask_send";
-    fn cancel(who: u64) = "ask_cancel";
-    fn next() -> u32 = "ask_next";
-    fn field() -> u64 = "ask_field";
-    fn look(folder: [u8]) = "ask_look";
-    fn codex() -> u64 = "ask_codex";
-    fn plan() -> u64 = "ask_codex_plan";
-    fn models() -> u64 = "ask_codex_models";
-    fn login(folder: [u8]) = "ask_codex_login";
-}
-
-// Matched in ask.m.
-const FOR_VOICE: u64 = 0
-const FOR_TEXT: u64 = 1
-const CODEX_NONE: u64 = 0
-const CODEX_GOOD: u64 = 1
-const CODEX_LOOKING: u64 = 2
-const CODEX_OUT: u64 = 3
-
-/// How a model is reached: Claude by subscription or by key, ChatGPT by subscription. In the order of ask.m.
+/// How a model is reached: Claude by subscription or by key, ChatGPT by subscription.
 @derive(Copy, Eq)
 enum Way { ClaudeCode, ClaudeKey, Codex }
-
-fn Way.code(w: Way) -> u64 { match w { .ClaudeCode => 0, .ClaudeKey => 1, .Codex => 2 } }
 
 /// A model's id, like "claude-haiku-5-5". Of a fixed size, so that the settings stay plain values.
 @derive(Copy, Eq)
@@ -80,9 +57,7 @@ fn Model.name(m: Model) -> str {
 fn Settings.way(s: Settings, m: Model) -> Way { if !m.is_claude() { .Codex } else if s.by_key { .ClaudeKey } else { .ClaudeCode } }
 
 /// Gets the model ready while the user still speaks or types, for one request under `rules`.
-fn get_ready(who: u64, m: Model, s: Settings, rules: str, folder: str) needs { Ask } {
-    Ask.prepare(who, s.way(m).code(), raw(m.id()).view_of(), raw(rules).view_of(), raw("$folder/claude").view_of())
-}
+fn Asker.get_ready(mut a: Asker, m: Model, s: Settings, rules: str, folder: str) needs { Ask, Place } { a.prepare(s.way(m), m.id(), rules, "$folder/claude", s.ui) }
 
 /// A choice of the menu of models.
 struct Offer { id: str, name: str }
