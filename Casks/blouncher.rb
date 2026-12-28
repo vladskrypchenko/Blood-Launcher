@@ -1,6 +1,6 @@
 cask "blouncher" do
-  version "0.3.1"
-  sha256 "58eab8a5673e08655959a8302b5e37591c3317b686a6128971778abb5b51d847"
+  version "0.4.0"
+  sha256 "f1ce2b30e260dbb55d2d5fe7df0618fdeb63099d3323ac29fd2addea0f42f211"
 
   url "https://github.com/vladskrypchenko/blouncher/releases/download/v#{version}/Blouncher-#{version}-arm64.zip"
   name "Blouncher"
