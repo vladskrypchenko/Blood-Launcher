@@ -100,7 +100,7 @@ It understands Ukrainian and Russian too: `20% від 350`, `сколько дн
 
 [Blood](https://github.com/anomalyco/blood) is a new systems language: memory-safe, compiled to native code, without a garbage collector. Blouncher is a bet that it can already carry a real Mac app.
 
-**What is in Blood:** search and ranking, the calculator, the clipboard history and its queries, the dictation state machine, settings, and every view, drawn by Blood's own [`ui`](https://github.com/anomalyco/blood/tree/HEAD/pkg/ui) package. **What is in C and Objective-C:** what macOS wants classes and callbacks for, such as the menu bar, the microphone, global shortcuts and the Keychain. It is about 7,400 lines of the first and 3,600 of the second. There is no Electron and no web view.
+**What is in Blood:** search and ranking, the calculator, the clipboard history and what gets into it, talking to Claude and Codex, the dictation state machine, settings, and every view, drawn by Blood's own [`ui`](https://github.com/anomalyco/blood/tree/HEAD/pkg/ui) package. **What is in C and Objective-C:** what macOS wants classes and callbacks for, such as the menu bar, the microphone, global shortcuts and the Keychain. It is about 8,400 lines of the first and 2,900 of the second. There is no Electron and no web view.
 
 Rules are plain functions, so they read like rules:
 

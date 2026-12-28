@@ -9,12 +9,16 @@ Package {
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
     ]
     ffi: Ffi {
-        symbols: ["mac_*", "power_*", "time", "read", "CACurrentMediaTime", "CFRunLoopRunInMode", "sqlite3_*", "memcpy", "rename", "unlink", "write", "clip_*", "voice_*", "ask_*", "capsule_*", "keys_*", "setup_*", "update_*", "choose_code",
+        symbols: ["mac_*", "power_*", "time", "read", "CACurrentMediaTime", "CFRunLoopRunInMode", "sqlite3_*", "memcpy", "rename", "unlink", "write", "clip_*", "voice_*", "ask_*", "capsule_*", "keys_*", "setup_*", "update_*", "choose_code", "CGImageSource*", "CFRelease", "CFAutorelease", "CFGetTypeID", "CFStringGetTypeID", "AX*",
             // Classes and messages of macOS that Blood calls itself.
             "objc_autoreleasePoolPush", "objc_autoreleasePoolPop", "_Block_copy", "NS*", "objc_autorelease", "objc_retain", "objc_release", "alloc", "initWithBytes:length:encoding:", "UTF8String", "timeZoneWithName:", "secondsFromGMTForDate:", "resetSystemTimeZone", "systemTimeZone", "name", "dateWithTimeIntervalSince1970:"
             "currentLocale", "countryCode", "decimalSeparator", "currencyCode", "dateFormatFromTemplate:options:locale:"
             "URLWithString:", "ephemeralSessionConfiguration", "setURLCache:", "setTimeoutIntervalForRequest:", "mainQueue", "sessionWithConfiguration:delegate:delegateQueue:", "dataTaskWithURL:completionHandler:", "resume", "finishTasksAndInvalidate", "isKindOfClass:", "statusCode", "writeToFile:atomically:"
             "sharedWorkspace", "accessibilityDisplayShouldReduceMotion", "configuration", "openApplicationAtURL:configuration:completionHandler:", "fileURLWithPath:", "defaultManager", "isExecutableFileAtPath:", "stringByExpandingTildeInPath", "mainBundle", "objectForInfoDictionaryKey:"
+            "componentsSeparatedByString:", "availableTypeFromArray:", "pasteboardItems", "stringForType:", "propertyListForType:", "filePathURL", "path", "precomposedStringWithCanonicalMapping", "frontmostApplication", "bundleIdentifier", "length", "dataUsingEncoding:", "getBytes:length:"
+            "displayNameAtPath:", "arrayWithObject:", "resourceValuesForKeys:error:", "objectForKey:", "integerValue", "stringFromByteCount:countStyle:", "URLForApplicationWithBundleIdentifier:", "activateFileViewerSelectingURLs:", "openURL:"
+            "date", "timeIntervalSince1970", "currentCalendar", "startOfDayForDate:", "dateByAddingUnit:value:toDate:options:", "components:fromDate:", "dateFromComponents:", "new", "localeWithLocaleIdentifier:", "setLocale:", "setDoesRelativeDateFormatting:", "setDateStyle:", "setTimeStyle:", "stringFromDate:", "NLLanguageRecognizer", "dominantLanguageForString:"
+            "runningApplicationWithProcessIdentifier:", "localizedName"
             "mouseLocation", "screens", "mainScreen", "count", "objectAtIndex:", "frame", "visibleFrame"
         ]
         macos: Link {

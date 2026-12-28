@@ -1,0 +1,176 @@
+/// The place of the cursor in another app: the field it is in, the text around it and what is selected there.
+namespace blouncher
+
+extern service Ax {
+    fn trusted() -> bool = "AXIsProcessTrusted";
+    // Elements and values of Accessibility are ours to let go. 0 is none, and so is any answer but 0.
+    fn app(pid: i32) -> u64 = "AXUIElementCreateApplication";
+    fn patience(element: u64, seconds: f32) -> i32 = "AXUIElementSetMessagingTimeout";
+    fn get(element: u64, what: Obj, @ptr mut out: [u64]) -> i32 = "AXUIElementCopyAttributeValue";
+    fn get_for(element: u64, what: Obj, which: u64, @ptr mut out: [u64]) -> i32 = "AXUIElementCopyParameterizedAttributeValue";
+    fn kind(o: u64) -> u64 = "CFGetTypeID";
+    fn value_kind() -> u64 = "AXValueGetTypeID";
+    fn text_kind() -> u64 = "CFStringGetTypeID";
+    fn read(value: u64, kind: u32, @ptr mut out: [u64]) -> bool = "AXValueGetValue";
+    fn value(kind: u32, @ptr from: [u64]) -> u64 = "AXValueCreate";
+    fn let_go(o: u64) = "CFRelease";
+    /// Lets go of it later, with the pool.
+    fn lent(o: u64) -> Obj = "CFAutorelease";
+    @objc_class("NSRunningApplication") fn apps() -> Obj
+    @objc("runningApplicationWithProcessIdentifier:") fn running(c: Obj, pid: i32) -> Option<Obj>
+    @objc("localizedName") fn name(app: Obj) -> Option<Obj>
+}
+
+// Kinds of AXValue.
+const AX_AREA: u32 = 3
+const AX_RANGE: u32 = 4
+/// An app that hangs must not hang this one.
+const PATIENCE_S: f32 = 0.15
+/// How much of the text before the cursor is worth knowing.
+const BEFORE: i64 = 1000
+
+/// Something in the window of another app. Has to be let go.
+struct Field { priv raw: u64 }
+
+/// Where the cursor is: the app and its window, up to 1000 characters before it, or nothing for a password field.
+struct Cursor { secret: bool = false, app: str = "", window: str = "", before: str = "" }
+
+/// The field with the keyboard in the app `pid`, when it tells.
+fn Field.focused(pid: i32) -> Option<Field> needs { Ax, Place } {
+    if !Ax.trusted() { return .None }
+    let app = Field { raw: Ax.app(pid) }
+    if app.raw == 0 { return .None }
+    let _ = Ax.patience(app.raw, PATIENCE_S)
+    let found = app.part("AXFocusedUIElement")
+    app.let_go()
+    if found is .Some(f) { let _ = Ax.patience(f.raw, PATIENCE_S) }
+    found
+}
+
+fn Field.let_go(f: Field) needs { Ax } { Ax.let_go(f.raw) }
+
+priv fn Field.part(f: Field, what: str) -> Option<Field> needs { Ax, Place } {
+    let out: Vec<u64> = [0u64]
+    if Ax.get(f.raw, ns(what), mut out) != 0 || out[0] == 0 { .None } else { .Some(Field { raw: out[0] }) }
+}
+
+/// A text that is ours to let go, or "" when it is something else.
+priv fn taken_text(raw: u64) -> str needs { Ax, Board } {
+    if raw == 0 { return "" }
+    let is_text = Ax.kind(raw) == Ax.text_kind()
+    let o = Ax.lent(raw)
+    if is_text { whole_text(o) } else { "" }
+}
+
+/// What the field says about itself, or "".
+fn Field.text(f: Field, what: str) -> str needs { Ax, Place, Board } { if f.part(what) is .Some(t) { taken_text(t.raw) } else { "" } }
+
+/// Which range to ask for to have the text before a cursor at `at`.
+fn before_range(at: i64) -> (i64, i64) { if at > BEFORE { (at - BEFORE, BEFORE) } else { (0, at) } }
+
+/// The text before the cursor, or "" when the app doesn't tell.
+priv fn Field.before(f: Field) -> str needs { Ax, Place, Board } {
+    let .Some(chosen) = f.part("AXSelectedTextRange") else { return "" }
+    let range: Vec<u64> = [0u64, 0u64]
+    let known = Ax.kind(chosen.raw) == Ax.value_kind() && Ax.read(chosen.raw, AX_RANGE, mut range)
+    chosen.let_go()
+    if !known || range[0].to_i64() <= 0 { return "" }
+    let wanted = before_range(range[0].to_i64())
+    let parts: Vec<u64> = [wanted.0.to_u64(), wanted.1.to_u64()]
+    let ask = Ax.value(AX_RANGE, parts)
+    let out: Vec<u64> = [0u64]
+    let code = Ax.get_for(f.raw, ns("AXStringForRange"), ask, mut out)
+    Ax.let_go(ask)
+    if code == 0 { taken_text(out[0]) } else { "" }
+}
+
+/// Where the selected text is, from the top left corner of the first screen down, when the app tells.
+fn Field.selected_area(f: Field) -> Option<Area> needs { Ax, Place } {
+    let .Some(chosen) = f.part("AXSelectedTextRange") else { return .None }
+    let out: Vec<u64> = [0u64]
+    let code = Ax.get_for(f.raw, ns("AXBoundsForRange"), chosen.raw, mut out)
+    chosen.let_go()
+    if out[0] == 0 { return .None }
+    let four: Vec<u64> = [0u64, 0u64, 0u64, 0u64]
+    let known = code == 0 && Ax.kind(out[0]) == Ax.value_kind() && Ax.read(out[0], AX_AREA, mut four)
+    Ax.let_go(out[0])
+    let a = Area { x: std.f64.from_bits(four[0]), y: std.f64.from_bits(four[1]), w: std.f64.from_bits(four[2]), h: std.f64.from_bits(four[3]) }
+    if known && a.w >= 1.0 && a.h >= 1.0 { .Some(a) } else { .None }
+}
+
+fn app_name(pid: i32) -> str needs { Ax, Place } {
+    let pool = Place.pool()
+    defer Place.drain(pool)
+    if Ax.running(Ax.apps(), pid) is .Some(app) { text_of(Ax.name(app)) } else { "" }
+}
+
+/// Looks where the cursor is in the app `pid`.
+fn Cursor.look(pid: i32) -> Cursor needs { Ax, Place, Board } {
+    let pool = Place.pool()
+    defer Place.drain(pool)
+    let c = Cursor { app: app_name(pid) }
+    let .Some(field) = Field.focused(pid) else { return c }
+    c.secret = field.text("AXSubrole") == "AXSecureTextField"
+    if field.part("AXWindow") is .Some(window) { c.window = window.text("AXTitle"); window.let_go() }
+    if !c.secret { c.before = field.before() }
+    field.let_go()
+    c
+}
+
+// MARK: The selected text
+
+/// Why there is no text.
+@derive(Copy, Eq)
+enum Refusal { None, Rights, Secret }
+
+/// The text selected in the app in front.
+struct Grab {
+    text: str = ""
+    why: Refusal = .None
+    app: str = ""
+    /// Where it is, when the app tells.
+    area: Option<Area> = .None
+    /// Whether clip.m presses ⌘C now.
+    copies: bool = false
+}
+
+/// The first `most` characters of `text`.
+fn cut(text: str, most: u64) -> str {
+    if text.len() <= most { return text.clone() }
+    let count: u64 = 0
+    for each in std.text.char_indices(text) { if count == most { return text[..each.0].clone() }; count = count + 1 }
+    text.clone()
+}
+
+/// Takes the selected text: asks the app, and when it doesn't tell, has ⌘C pressed there and the clipboard put back.
+/// CODE_GRABBED comes when it is known, and then Grab.settle.
+fn Grab.take(mut g: Grab) needs { Ax, Place, Board, Clip } {
+    if g.copies { return }
+    g = Grab {}
+    // Tests have a clipboard of their own, and the app in front is none of their business.
+    if Clip.is_real() == 1 {
+        let pool = Place.pool()
+        defer Place.drain(pool)
+        Clip.aim()
+        let pid = Clip.target()
+        g.app = app_name(pid)
+        let field = Field.focused(pid)
+        if field is .Some(f) { if f.text("AXSubrole") == "AXSecureTextField" { g.why = .Secret } }
+        if g.why == .None && Clip.may_paste() != 1 { g.why = .Rights }
+        if field is .Some(f) {
+            if g.why == .None { g.text = f.text("AXSelectedText"); g.area = f.selected_area() }
+            f.let_go()
+        }
+        if g.why != .None || !is_blank(g.text) { Board.tell(CODE_GRABBED); return }
+    }
+    g.copies = true
+    Clip.copy_selected()
+}
+
+/// Takes what ⌘C has brought, if it was pressed.
+fn Grab.settle(mut g: Grab) needs { Clip } {
+    if g.copies { g.text = reply(Clip.grabbed()) }
+    g.copies = false
+    // Longer than this it would take the model too long, and the end would be lost anyway.
+    g.text = if is_blank(g.text) { "" } else { cut(g.text, MAX_TEXT) }
+}

@@ -81,10 +81,9 @@ struct Texts {
     facts: Vec<Fact> = []
 }
 
-fn Texts.refresh(mut t: Texts, query: str, keep: i64) needs { Clip, Db } {
+fn Texts.refresh(mut t: Texts, query: str, keep: i64) needs { Facts, Place, Db } {
     t.list = t.log.list(query)
-    let days = Days { today: 0, yesterday: 0, week: 0, month: 0 }
-    Clip.days(mut days.today, mut days.yesterday, mut days.week, mut days.month)
+    let days = Days.now()
     let sections: Vec<str> = []
     for e in t.list { sections.push(days.section(e.at, false, t.ui)) }
     t.rows = rows_of(sections)
@@ -94,7 +93,7 @@ fn Texts.refresh(mut t: Texts, query: str, keep: i64) needs { Clip, Db } {
     t.select(at)
 }
 
-fn Texts.select(mut t: Texts, at: u64) needs { Clip, Db } {
+fn Texts.select(mut t: Texts, at: u64) needs { Facts, Place, Db } {
     t.facts = []
     if at >= t.list.len() { t.shown = Text {}; return }
     t.selected = at
@@ -106,7 +105,7 @@ fn Texts.select(mut t: Texts, at: u64) needs { Clip, Db } {
     else { facts.push(Fact { label: l.say("Request", "Запит", "Запрос"), value: one_line(x.asked) }) }
     if x.app.len() > 0 { facts.push(Fact { label: l.say("Source", "Джерело", "Источник"), value: x.app.clone() }) }
     if model_of(x.model) is .Some(m) { facts.push(Fact { label: l.say("Model", "Модель", "Модель"), value: m.name() }) }
-    facts.push(Fact { label: l.say("When", "Коли", "Когда"), value: reply(Clip.date(x.at)) })
+    facts.push(Fact { label: l.say("When", "Коли", "Когда"), value: date_text(x.at, l) })
     t.shown = x
     t.facts = facts
 }

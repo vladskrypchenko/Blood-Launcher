@@ -3,19 +3,11 @@ namespace blouncher
 
 extern service Clip {
     fn start(folder: [u8]) = "clip_start";
-    fn next() -> i32 = "clip_next";
-    fn field(at: u64) -> u64 = "clip_field";
     fn reply(mut out: [u8]) = "clip_reply";
     fn write(kind: u64, plain: u64, content: [u8]) -> u64 = "clip_write";
     fn aim() = "clip_aim";
     fn may_paste() -> u64 = "clip_may_paste";
     fn paste(stay: u64) = "clip_paste";
-    fn file_facts(path: [u8]) -> u64 = "clip_file_facts";
-    fn app(id: [u8]) -> u64 = "clip_app";
-    fn date(at: i64) -> u64 = "clip_date";
-    fn days(mut today: i64, mut yesterday: i64, mut week: i64, mut month: i64) = "clip_days";
-    fn reveal(path: [u8]) = "clip_reveal";
-    fn open(is_file: u64, what: [u8]) -> u64 = "clip_open";
     fn draw(request: u64, side: u64, path: [u8]) = "clip_draw";
     fn picture(mut w: u32, mut h: u32) -> u64 = "clip_picture";
     fn pixels(mut out: [u8]) = "clip_pixels";
@@ -23,10 +15,10 @@ extern service Clip {
     fn words() -> u64 = "clip_words";
     fn edit(id: i64, content: [u8]) = "clip_edit";
     fn edited() -> i64 = "clip_edited";
-    fn grab() = "clip_grab";
-    fn grabbed(at: u64) -> u64 = "clip_grabbed";
-    fn beside(width: f32, height: f32, mut x: f32, mut y: f32) -> u64 = "clip_beside";
-    fn language(text: [u8]) -> u64 = "clip_language";
+    fn copy_selected() = "clip_copy_selected";
+    fn grabbed() -> u64 = "clip_grabbed";
+    fn is_real() -> u64 = "clip_is_real";
+    fn target() -> i32 = "clip_target";
 }
 
 const DAY_S: i64 = 86400
@@ -51,6 +43,8 @@ struct Detail { id: i64 = 0, text: str = "", facts: Vec<Fact> = [], app: str = "
 struct Clips {
     ui: Lang = .En
     history: History
+    /// Copies that aren't in the history yet.
+    copies: Copies = Copies {}
     list: Vec<Entry> = []
     rows: Rows
     selected: u64 = 0
@@ -76,17 +70,9 @@ priv fn remove_files(paths: Vec<str>) needs { std.sys.Fs } {
 }
 
 /// Stores what was copied. Returns whether the history changed.
-fn Clips.take(mut c: Clips, now: i64) -> bool needs { Clip, Db, std.sys.Fs } {
+fn Clips.take(mut c: Clips, now: i64) -> bool needs { Clip, Board, Facts, Place, Db, std.sys.Fs } {
     let changed = false
-    while true {
-        let code = Clip.next()
-        if code < 0 { break }
-        let text = reply(Clip.field(1))
-        let note = reply(Clip.field(2))
-        let app = reply(Clip.field(3))
-        let kind = if code == 0 { kind_of(text) } else { Kind.from_code(code.to_i64()) }
-        if c.history.add(kind, text, note, app, now) { changed = true }
-    }
+    for each in c.copies.take() { if c.history.add(each.kind, each.text, each.note, each.app, now) { changed = true } }
     if now - c.tidied > TIDY_S { c.tidy(now) }
     changed
 }
@@ -101,10 +87,9 @@ fn Clips.entry(c: Clips) -> Option<Entry> {
 }
 
 /// Lists what matches `query`. Selects the entry `keep`, or the newest unpinned one, or the first match.
-fn Clips.refresh(mut c: Clips, query: str, keep: i64) needs { Clip, Db } {
+fn Clips.refresh(mut c: Clips, query: str, keep: i64) needs { Clip, Facts, Place, Db, std.sys.Fs } {
     c.list = c.history.list(query, c.only)
-    let days = Days { today: 0, yesterday: 0, week: 0, month: 0 }
-    Clip.days(mut days.today, mut days.yesterday, mut days.week, mut days.month)
+    let days = Days.now()
     let sections: Vec<str> = []
     for e in c.list { sections.push(days.section(e.at, e.pinned, c.ui)) }
     c.rows = rows_of(sections)
@@ -118,20 +103,16 @@ fn Clips.refresh(mut c: Clips, query: str, keep: i64) needs { Clip, Db } {
 }
 
 /// Reads the selected entry in full for the right side.
-priv fn Clips.look(mut c: Clips) needs { Clip, Db } {
+priv fn Clips.look(mut c: Clips) needs { Clip, Facts, Place, Db, std.sys.Fs } {
     let .Some(e) = c.entry() else { c.detail = Detail {}; return }
     if c.detail.id == e.id && c.detail.text.len() > 0 { return }
     let text = c.history.text(e.id)
     let facts: Vec<Fact> = []
-    let app = reply(Clip.app(raw(e.app).view_of()))
-    let parts = std.text.split(app, "\t")
-    if parts.len() == 2 { facts.push(Fact { label: c.ui.say("Source", "Джерело", "Источник"), value: parts[0].clone() }) }
+    let app = app_of(e.app)
+    if app is .Some(a) { facts.push(Fact { label: c.ui.say("Source", "Джерело", "Источник"), value: a.0.clone() }) }
     if e.kind == .Image || e.kind == .File {
-        let known = reply(Clip.file_facts(raw(text).view_of()))
-        for line in std.text.lines(known) {
-            let pair = std.text.split(line, "\t")
-            if pair.len() == 2 { facts.push(Fact { label: pair[0].clone(), value: pair[1].clone() }) }
-        }
+        let known = file_facts(text, c.ui)
+        for each in known { facts.push(each.clone()) }
         if known.len() == 0 { facts.push(Fact { label: c.ui.say("Type", "Тип", "Тип"), value: c.ui.say("The file is no longer on the disk", "Файлу більше немає на диску", "Файла больше нет на диске") }) }
         if e.kind == .File { facts.push(Fact { label: c.ui.say("Path", "Шлях", "Путь"), value: text.clone() }) }
     } else {
@@ -139,11 +120,11 @@ priv fn Clips.look(mut c: Clips) needs { Clip, Db } {
         facts.push(Fact { label: c.ui.say("Characters", "Символів", "Символов"), value: "${std.text.char_count(text)}" })
         facts.push(Fact { label: c.ui.say("Words", "Слів", "Слов"), value: "${std.text.split_whitespace(text).len()}" })
     }
-    facts.push(Fact { label: c.ui.say("Copied", "Скопійовано", "Скопировано"), value: reply(Clip.date(e.at)) })
-    c.detail = Detail { id: e.id, text, facts, app: if parts.len() == 2 { parts[1].clone() } else { "" } }
+    facts.push(Fact { label: c.ui.say("Copied", "Скопійовано", "Скопировано"), value: date_text(e.at, c.ui) })
+    c.detail = Detail { id: e.id, text, facts, app: if app is .Some(a) { a.1.clone() } else { "" } }
 }
 
-fn Clips.select(mut c: Clips, at: u64) needs { Clip, Db } {
+fn Clips.select(mut c: Clips, at: u64) needs { Clip, Facts, Place, Db, std.sys.Fs } {
     if at >= c.list.len() { return }
     c.selected = at
     c.note = ""
@@ -218,7 +199,7 @@ fn Clips.open_popup(mut c: Clips, popup: Popup) {
 enum After { Nothing, Hide, Copied }
 
 /// Puts the selected entry on the clipboard, then pastes it unless only copying.
-priv fn Clips.use_entry(mut c: Clips, e: Entry, plain: bool, paste: bool, stay: bool, now: i64) -> After needs { Clip, Db } {
+priv fn Clips.use_entry(mut c: Clips, e: Entry, plain: bool, paste: bool, stay: bool, now: i64) -> After needs { Clip, Facts, Place, Db, std.sys.Fs } {
     let text = c.history.text(e.id)
     let kind = if e.kind == .Image { 1u64 } else if e.kind == .File { 2u64 } else { 0u64 }
     if Clip.write(kind, if plain { 1 } else { 0 }, raw(text).view_of()) != 1 { c.note = c.ui.say("The file is no longer on the disk", "Файлу більше немає на диску", "Файла больше нет на диске"); return .Nothing }
@@ -232,7 +213,7 @@ priv fn Clips.use_entry(mut c: Clips, e: Entry, plain: bool, paste: bool, stay: 
     if stay { .Nothing } else { .Hide }
 }
 
-fn Clips.perform(mut c: Clips, act: Act, query: str, now: i64) -> After needs { Clip, Db, std.sys.Fs } {
+fn Clips.perform(mut c: Clips, act: Act, query: str, now: i64) -> After needs { Clip, Facts, Place, Db, std.sys.Fs } {
     c.popup = .None
     let .Some(e) = c.entry() else { return .Nothing }
     let is_file = e.kind == .Image || e.kind == .File
@@ -248,9 +229,9 @@ fn Clips.perform(mut c: Clips, act: Act, query: str, now: i64) -> After needs { 
             c.refresh(query, e.id)
         }
         .Words => if e.kind == .Image { c.note = c.ui.say("Reading the text… The first time may take a minute", "Читаю текст… Перший раз може тривати до хвилини", "Читаю текст… Первый раз может занять до минуты"); Clip.read_words(raw(c.history.text(e.id)).view_of()) }
-        .Reveal => if is_file { Clip.reveal(raw(c.history.text(e.id)).view_of()); return .Hide }
+        .Reveal => if is_file { reveal(c.history.text(e.id)); return .Hide }
         .Open => if is_file || e.kind == .Link || e.kind == .Email {
-            if Clip.open(if is_file { 1 } else { 0 }, raw(c.history.text(e.id)).view_of()) == 1 { return .Hide }
+            if open_entry(c.history.text(e.id), is_file) { return .Hide }
             c.note = c.ui.say("It could not be opened", "Не вдалося відкрити", "Открыть не получилось")
         }
         .Delete => {
@@ -264,7 +245,7 @@ fn Clips.perform(mut c: Clips, act: Act, query: str, now: i64) -> After needs { 
 }
 
 /// Runs the popup's row at `at`.
-fn Clips.choose(mut c: Clips, at: u64, query: str, now: i64) -> After needs { Clip, Db, std.sys.Fs } {
+fn Clips.choose(mut c: Clips, at: u64, query: str, now: i64) -> After needs { Clip, Facts, Place, Db, std.sys.Fs } {
     let all = c.choices()
     let popup = c.popup
     c.popup = .None
@@ -281,7 +262,7 @@ fn Clips.choose(mut c: Clips, at: u64, query: str, now: i64) -> After needs { Cl
 }
 
 /// Puts the text found in a picture on the clipboard, where it is recorded like any copy.
-fn Clips.take_words(mut c: Clips, listed: bool, query: str, now: i64) needs { Clip, Db } {
+fn Clips.take_words(mut c: Clips, listed: bool, query: str, now: i64) needs { Clip, Facts, Place, Db, std.sys.Fs } {
     let words = reply(Clip.words())
     if std.text.trim(words).len() == 0 { c.note = c.ui.say("No text in this image", "На зображенні немає тексту", "На картинке нет текста"); return }
     let _ = Clip.write(0, 0, raw(words).view_of())
@@ -292,7 +273,7 @@ fn Clips.take_words(mut c: Clips, listed: bool, query: str, now: i64) needs { Cl
 }
 
 /// Stores an edited text, puts it on the clipboard and returns its entry, or 0 when editing was cancelled.
-fn Clips.take_edit(mut c: Clips, now: i64) -> i64 needs { Clip, Db } {
+fn Clips.take_edit(mut c: Clips, now: i64) -> i64 needs { Clip, Facts, Place, Db, std.sys.Fs } {
     let id = Clip.edited()
     if id == 0 { return 0 }
     let text = reply(Clip.words())

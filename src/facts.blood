@@ -1,0 +1,168 @@
+/// What macOS knows about an entry of a history: its file, its app, its day and its language. And opening it.
+namespace blouncher
+
+extern service Facts {
+    @objc_class("NSFileManager") fn managers() -> Obj
+    @objc("defaultManager") fn files(c: Obj) -> Obj
+    @objc("displayNameAtPath:") fn display_name(files: Obj, path: Obj) -> Obj
+    @objc_class("NSURL") fn urls() -> Obj
+    @objc("fileURLWithPath:") fn file(c: Obj, path: Obj) -> Obj
+    @objc("URLWithString:") fn url(c: Obj, text: Obj) -> Option<Obj>
+    @objc("path") fn path(url: Obj) -> Option<Obj>
+    @objc_class("NSArray") fn arrays() -> Obj
+    @objc("arrayWithObject:") fn only(c: Obj, o: Obj) -> Obj
+    @objc("resourceValuesForKeys:error:") fn resources(url: Obj, keys: Obj, error: u64) -> Option<Obj>
+    @objc("objectForKey:") fn value(all: Obj, key: Obj) -> Option<Obj>
+    @objc("integerValue") fn number(o: Obj) -> i64
+    @objc_class("NSByteCountFormatter") fn sizes() -> Obj
+    @objc("stringFromByteCount:countStyle:") fn size(c: Obj, bytes: i64, style: i64) -> Obj
+
+    // The source and the facts are ours to let go. 0 is none.
+    fn picture(url: Obj, how: u64) -> u64 = "CGImageSourceCreateWithURL";
+    fn picture_facts(source: u64, at: u64, how: u64) -> u64 = "CGImageSourceCopyPropertiesAtIndex";
+    fn let_go(o: u64) = "CFRelease";
+    /// Lets go of it later, with the pool.
+    fn lent(o: u64) -> Obj = "CFAutorelease";
+
+    @objc_class("NSWorkspace") fn workspaces() -> Obj
+    @objc("sharedWorkspace") fn workspace(c: Obj) -> Obj
+    @objc("URLForApplicationWithBundleIdentifier:") fn app(workspace: Obj, id: Obj) -> Option<Obj>
+    @objc("activateFileViewerSelectingURLs:") fn reveal(workspace: Obj, urls: Obj)
+    @objc("openURL:") fn open(workspace: Obj, url: Obj) -> bool
+
+    @objc_class("NSDate") fn dates() -> Obj
+    @objc("date") fn now(c: Obj) -> Obj
+    @objc("timeIntervalSince1970") fn seconds(date: Obj) -> f64
+    @objc_class("NSCalendar") fn calendars() -> Obj
+    @objc("currentCalendar") fn calendar(c: Obj) -> Obj
+    @objc("startOfDayForDate:") fn day(calendar: Obj, date: Obj) -> Obj
+    @objc("dateByAddingUnit:value:toDate:options:") fn later(calendar: Obj, unit: u64, count: i64, date: Obj, options: u64) -> Option<Obj>
+    @objc("components:fromDate:") fn parts(calendar: Obj, units: u64, date: Obj) -> Obj
+    @objc("dateFromComponents:") fn date_of(calendar: Obj, parts: Obj) -> Option<Obj>
+    @objc_class("NSDateFormatter") fn formatters() -> Obj
+    @objc("new") fn formatter(c: Obj) -> Obj
+    @objc_class("NSLocale") fn locales() -> Obj
+    @objc("localeWithLocaleIdentifier:") fn locale(c: Obj, id: Obj) -> Obj
+    @objc("setLocale:") fn set_locale(f: Obj, locale: Obj)
+    @objc("setDoesRelativeDateFormatting:") fn set_relative(f: Obj, on: bool)
+    @objc("setDateStyle:") fn set_date(f: Obj, style: u64)
+    @objc("setTimeStyle:") fn set_time(f: Obj, style: u64)
+    @objc("stringFromDate:") fn written(f: Obj, date: Obj) -> Obj
+
+    @objc_class("NLLanguageRecognizer") fn recognizers() -> Obj
+    @objc("dominantLanguageForString:") fn language(c: Obj, text: Obj) -> Option<Obj>
+}
+
+// Parts of a date, as NSCalendar numbers them: the era, the month, the day, the weekday-based year and its week.
+const ERA: u64 = 2
+const YEAR: u64 = 4
+const MONTH: u64 = 8
+const DAY: u64 = 16
+const WEEK: u64 = 8192
+const WEEK_YEAR: u64 = 16384
+
+/// "640 × 480" as the picture is seen, or "" when there is no picture at `path`.
+fn image_size(path: str) -> str needs { Facts, Place } {
+    let pool = Place.pool()
+    defer Place.drain(pool)
+    let source = Facts.picture(Facts.file(Facts.urls(), ns(path)), 0)
+    if source == 0 { return "" }
+    let known = Facts.picture_facts(source, 0, 0)
+    Facts.let_go(source)
+    if known == 0 { return "" }
+    let all = Facts.lent(known)
+    let .Some(w) = Facts.value(all, ns("PixelWidth")) else { return "" }
+    let .Some(h) = Facts.value(all, ns("PixelHeight")) else { return "" }
+    // From 5 on it lies on its side.
+    let turned = if Facts.value(all, ns("Orientation")) is .Some(o) { Facts.number(o) >= 5 } else { false }
+    if turned { "${Facts.number(h)} × ${Facts.number(w)}" } else { "${Facts.number(w)} × ${Facts.number(h)}" }
+}
+
+/// What there is to know about a file, or nothing when it is gone.
+fn file_facts(path: str, l: Lang) -> Vec<Fact> needs { Facts, Place, std.sys.Fs } {
+    let there = std.sys.Fs.exists(path) catch { _ => false }
+    if !there { return [] }
+    let pool = Place.pool()
+    defer Place.drain(pool)
+    let key = ns("NSURLLocalizedTypeDescriptionKey")
+    let kind = if Facts.resources(Facts.file(Facts.urls(), ns(path)), Facts.only(Facts.arrays(), key), 0) is .Some(all) { text_of(Facts.value(all, key)) } else { "" }
+    let out: Vec<Fact> = [Fact { label: l.say("Type", "Тип", "Тип"), value: if kind.len() > 0 { kind } else { l.say("File", "Файл", "Файл") } }]
+    let pixels = image_size(path)
+    if pixels.len() > 0 { out.push(Fact { label: l.say("Dimensions", "Розміри", "Размеры"), value: pixels }) }
+    // Folders have no size of their own.
+    let stat = std.sys.Fs.stat(path) catch { _ => { return out } }
+    if stat.kind != .Dir { out.push(Fact { label: l.say("Size", "Розмір", "Размер"), value: text_of(.Some(Facts.size(Facts.sizes(), stat.len.to_i64(), 0))) }) }
+    out
+}
+
+/// The name of the app `id` and its path, or nothing when it isn't installed.
+fn app_of(id: str) -> Option<(str, str)> needs { Facts, Place } {
+    if id.len() == 0 { return .None }
+    let pool = Place.pool()
+    defer Place.drain(pool)
+    let .Some(url) = Facts.app(Facts.workspace(Facts.workspaces()), ns(id)) else { return .None }
+    let path = text_of(Facts.path(url))
+    let name = text_of(.Some(Facts.display_name(Facts.files(Facts.managers()), ns(path))))
+    .Some((if std.text.ends_with(name, ".app") { name[..name.len() - 4].clone() } else { name }, path))
+}
+
+/// "Today at 14:05"
+fn date_text(at: i64, l: Lang) -> str needs { Facts, Place } {
+    let pool = Place.pool()
+    defer Place.drain(pool)
+    let f = Place.soon(Facts.formatter(Facts.formatters()))
+    Facts.set_locale(f, Facts.locale(Facts.locales(), ns(l.say("en_GB", "uk", "ru"))))
+    Facts.set_relative(f, true)
+    Facts.set_date(f, 2)
+    Facts.set_time(f, 1)
+    let text = text_of(.Some(Facts.written(f, Place.date(Place.dates(), at.to_f64()))))
+    let first = text.len()
+    for each in std.text.char_indices(text) { if each.0 > 0 { first = each.0; break } }
+    "${std.text.upper(text[..first])}${text[first..]}"
+}
+
+/// Where today, yesterday, this week and this month start.
+fn Days.now() -> Days needs { Facts, Place } {
+    let pool = Place.pool()
+    defer Place.drain(pool)
+    let calendar = Facts.calendar(Facts.calendars())
+    let now = Facts.now(Facts.dates())
+    let today = Facts.day(calendar, now)
+    let start = Facts.seconds(today).to_i64()
+    let yesterday = if Facts.later(calendar, DAY, -1, today, 0) is .Some(d) { Facts.seconds(d).to_i64() } else { start - DAY_S }
+    Days { today: start, yesterday, week: start_of(calendar, WEEK_YEAR | WEEK, now) ?? start, month: start_of(calendar, ERA | YEAR | MONTH, now) ?? start }
+}
+
+/// When the week or the month that `units` name began.
+priv fn start_of(calendar: Obj, units: u64, now: Obj) -> Option<i64> needs { Facts } {
+    if Facts.date_of(calendar, Facts.parts(calendar, units, now)) is .Some(d) { .Some(Facts.seconds(d).to_i64()) } else { .None }
+}
+
+fn reveal(path: str) needs { Facts, Place } {
+    let pool = Place.pool()
+    defer Place.drain(pool)
+    Facts.reveal(Facts.workspace(Facts.workspaces()), Facts.only(Facts.arrays(), Facts.file(Facts.urls(), ns(path))))
+}
+
+/// The address behind a link or an email as it was copied.
+fn address(what: str) -> str {
+    let text = std.text.trim(what).clone()
+    if std.text.contains(text, ":") { text } else if std.text.contains(text, "@") { "mailto:$text" } else { "https://$text" }
+}
+
+/// Opens a link, an address or a file in its app. Returns whether there was something to open.
+fn open_entry(what: str, is_file: bool) -> bool needs { Facts, Place, std.sys.Fs } {
+    let pool = Place.pool()
+    defer Place.drain(pool)
+    let mac = Facts.workspace(Facts.workspaces())
+    if is_file { let there = std.sys.Fs.exists(what) catch { _ => false }; return there && Facts.open(mac, Facts.file(Facts.urls(), ns(what))) }
+    if Facts.url(Facts.urls(), ns(address(what))) is .Some(url) { Facts.open(mac, url) } else { false }
+}
+
+/// The language `text` is most likely in, by its code: "en", "uk", or "" when it is hard to say.
+fn language_of(text: str) -> str needs { Facts, Place } {
+    let pool = Place.pool()
+    defer Place.drain(pool)
+    let code = text_of(Facts.language(Facts.recognizers(), ns(text)))
+    if code == "und" { "" } else if code == "nb" { "no" } else { std.text.split(code, "-")[0].clone() }
+}

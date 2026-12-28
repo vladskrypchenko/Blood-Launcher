@@ -15,8 +15,6 @@ extern service Talk {
     fn stop_fetch() = "voice_stop_fetch";
     fn show(look: u64, text: [u8], sure: u64) = "capsule_show";
     fn hide() = "capsule_hide";
-    fn place() -> u64 = "clip_place";
-    fn place_text(at: u64) -> u64 = "clip_place_text";
     fn type_text(text: [u8]) = "clip_type";
     fn copy(text: [u8]) = "clip_copy";
 }
@@ -151,12 +149,13 @@ fn Voice.stop(mut v: Voice, note: str) needs { Talk, Ask } {
 }
 
 /// Starts to listen. `to` is 0 to dictate or the language to translate into.
-fn Voice.begin(mut v: Voice, to: u64, settings: Settings, folder: str) needs { Talk, Ask, Clip, Place } {
+fn Voice.begin(mut v: Voice, to: u64, settings: Settings, folder: str) needs { Talk, Ask, Clip, Place, Ax, Board } {
     if v.phase != .Off && v.phase != .Placing { return }
     let l = settings.ui
     v.ui = l
-    let secret = Talk.place() == 1
-    if secret { tell(LOOK_NOTE, l.say("No dictation in password fields", "У поле пароля не диктую", "В поле пароля не диктую")); return }
+    Clip.aim()
+    let cursor = Cursor.look(Clip.target())
+    if cursor.secret { tell(LOOK_NOTE, l.say("No dictation in password fields", "У поле пароля не диктую", "В поле пароля не диктую")); return }
     let model = "$folder/speech/en-ru-uk"
     if !settings.cloud && Talk.has_model(raw(model).view_of()) != 1 {
         v.phase = .Loading
@@ -170,9 +169,9 @@ fn Voice.begin(mut v: Voice, to: u64, settings: Settings, folder: str) needs { T
     v.heard = ""
     v.guess = ""
     v.said = ""
-    v.app = reply(Talk.place_text(0))
-    v.window = reply(Talk.place_text(1))
-    v.before = reply(Talk.place_text(2))
+    v.app = cursor.app.clone()
+    v.window = cursor.window.clone()
+    v.before = cursor.before.clone()
     Talk.hold(1, 1)
     tell(LOOK_LISTEN, "")
     Talk.listen(if settings.cloud { 1 } else { 0 }, raw(model).view_of(), raw(expected(settings)).view_of())
@@ -189,7 +188,7 @@ fn Voice.finish(mut v: Voice) needs { Talk } {
 }
 
 /// What a key, a menu item and a command do: start, or end what is being said.
-fn Voice.press(mut v: Voice, to: u64, settings: Settings, folder: str) needs { Talk, Ask, Clip, Place } {
+fn Voice.press(mut v: Voice, to: u64, settings: Settings, folder: str) needs { Talk, Ask, Clip, Place, Ax, Board } {
     if v.phase == .Opening || v.phase == .Hearing { v.finish() } else { v.begin(to, settings, folder) }
 }
 
@@ -218,7 +217,7 @@ priv fn Voice.fail(mut v: Voice, why: str) needs { Talk, Ask } {
 }
 
 /// Takes the events that came. Returns whether dictation has just begun.
-fn Voice.take(mut v: Voice, settings: Settings, folder: str) -> bool needs { Talk, Ask, Clip, Place } {
+fn Voice.take(mut v: Voice, settings: Settings, folder: str) -> bool needs { Talk, Ask, Clip, Place, Ax, Board } {
     let began = false
     while true {
         let event = Talk.next()

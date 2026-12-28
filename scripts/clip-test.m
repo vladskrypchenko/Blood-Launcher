@@ -1,18 +1,16 @@
-// Checks src/clip.m on a clipboard of its own. The user's clipboard is never read or written.
+// Checks src/clip.m, and through build/copies-check src/copies.blood, on clipboards of its own. The user's clipboard is never read or written.
 #import "../src/mac.h"
 
 void clip_start(const uint8_t *folder, size_t len);
-int32_t clip_next(void);
-uint64_t clip_field(uint64_t at);
+uint64_t clip_changed(void);
 void clip_reply(uint8_t *out, size_t len);
 uint64_t clip_write(uint64_t kind, uint64_t plain, const uint8_t *bytes, size_t len);
 void clip_draw(uint64_t request, uint64_t side, const uint8_t *bytes, size_t len);
 uint64_t clip_picture(uint32_t *w, uint32_t *h);
 void clip_read_words(const uint8_t *bytes, size_t len);
 uint64_t clip_words(void);
-uint64_t clip_file_facts(const uint8_t *bytes, size_t len);
-uint64_t clip_date(int64_t at), clip_grabbed(uint64_t at), clip_language(const uint8_t *bytes, size_t len);
-void clip_grab(void);
+uint64_t clip_grabbed(void);
+void clip_copy_selected(void);
 
 static int g_bad, g_all;
 static NSPasteboard *board;
@@ -39,6 +37,38 @@ static bool wait_for(bool (^ready)(void)) {
 
 static void pass_time(double seconds) { [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]]; }
 
+/// What copies-check has said about this clipboard, by lines.
+static NSMutableArray<NSString *> *g_heard;
+
+/// Starts copies-check, which watches the clipboard as the app does.
+static NSTask *watcher(NSString *name, NSString *folder) {
+    g_heard = [NSMutableArray new];
+    NSTask *task = [NSTask new];
+    task.executableURL = [NSURL fileURLWithPath:@"build/copies-check"];
+    task.arguments = @[@"log", folder];
+    NSMutableDictionary *env = [NSProcessInfo.processInfo.environment mutableCopy];
+    env[@"BLOUNCHER_PASTEBOARD"] = name;
+    task.environment = env;
+    NSPipe *out = [NSPipe pipe];
+    task.standardOutput = out;
+    NSMutableData *rest = [NSMutableData new];
+    out.fileHandleForReading.readabilityHandler = ^(NSFileHandle *from) {
+        NSData *data = from.availableData;
+        if (!data.length) { from.readabilityHandler = nil; return; }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [rest appendData:data];
+            for (NSRange end; (end = [rest rangeOfData:[NSData dataWithBytes:"\n" length:1] options:0 range:NSMakeRange(0, rest.length)]).length;) {
+                [g_heard addObject:[[NSString alloc] initWithData:[rest subdataWithRange:NSMakeRange(0, end.location)] encoding:NSUTF8StringEncoding]];
+                [rest replaceBytesInRange:NSMakeRange(0, NSMaxRange(end)) withBytes:NULL length:0];
+            }
+        });
+    };
+    [task launchAndReturnError:nil];
+    check(@"copies-check started", wait_for(^bool { return [g_heard containsObject:@"ready"]; }));
+    [g_heard removeAllObjects];
+    return task;
+}
+
 /// Copies `items` and checks what gets recorded, as "kind text", in order.
 static void copy(NSString *name, NSArray<NSDictionary<NSString *, id> *> *items, NSArray<NSString *> *wanted) {
     NSMutableArray *made = [NSMutableArray new];
@@ -52,19 +82,14 @@ static void copy(NSString *name, NSArray<NSDictionary<NSString *, id> *> *items,
     }
     [board clearContents];
     [board writeObjects:made];
+    // "seen" says that the copy was looked at. A picture comes later, and one that isn't kept would too.
+    wait_for(^bool { return [g_heard containsObject:@"seen"] && g_heard.count > wanted.count; });
+    pass_time(wanted.count ? 0.05 : 0.2);
     NSMutableArray *out = [NSMutableArray new];
-    bool (^take)(void) = ^bool {
-        for (int32_t kind; (kind = clip_next()) >= 0;) {
-            NSString *what = taken(clip_field(1)), *note = taken(clip_field(2));
-            [out addObject:note.length ? [NSString stringWithFormat:@"%d %@ %@", kind, note, what.pathExtension] : [NSString stringWithFormat:@"%d %@", kind, what]];
-        }
-        return out.count >= wanted.count;
-    };
-    // The clipboard is looked at twice a second, so nothing after 0.7 s means it was skipped.
-    if (wanted.count) wait_for(take); else pass_time(0.7);
-    take();
+    for (NSString *line in g_heard) if (![line isEqual:@"seen"]) [out addObject:[line hasPrefix:@"1 "] ? [NSString stringWithFormat:@"%@ %@", [line componentsSeparatedByString:@" /"][0], line.pathExtension] : line];
     if (![out isEqual:wanted]) printf("  %s: got %s\n", name.UTF8String, out.count ? [out componentsJoinedByString:@" | "].UTF8String : "nothing");
     check(name, [out isEqual:wanted]);
+    [g_heard removeAllObjects];
 }
 
 static NSData *picture(NSString *words, NSBitmapImageFileType type, NSSize size) {
@@ -93,8 +118,9 @@ int main(int argc, char **argv) {
         for (NSString *path in @[a, b, temp]) [files createFileAtPath:path contents:[NSData dataWithBytes:"text" length:4] attributes:nil];
         NSString *link_a = [NSURL fileURLWithPath:a].absoluteString, *link_b = [NSURL fileURLWithPath:b].absoluteString, *link_temp = [NSURL fileURLWithPath:temp].absoluteString;
         NSString *images = [root stringByAppendingString:@"/images"];
-        clip_start((const uint8_t *)images.UTF8String, strlen(images.UTF8String));
-        pass_time(0.1);
+        NSTask *task = nil;
+        if (part < 4) task = watcher(name, images);
+        else { clip_start((const uint8_t *)images.UTF8String, strlen(images.UTF8String)); pass_time(0.1); }
 
         NSString *string = NSPasteboardTypeString, *file = NSPasteboardTypeFileURL, *png = NSPasteboardTypePNG;
         NSData *red = picture(@"", NSBitmapImageFileTypePNG, NSMakeSize(30, 20)), *tiff = picture(@"", NSBitmapImageFileTypeTIFF, NSMakeSize(40, 25));
@@ -112,7 +138,7 @@ int main(int argc, char **argv) {
         copy(@"passing file keeps its image", @[@{ file: link_temp, png: red }], @[@"1 30 × 20 png"]);
         copy(@"missing file", @[@{ file: @"file:///nowhere/at/all" }], @[]);
         } else if (part == 3) {
-        copy(@"web address", @[@{ NSPasteboardTypeURL: @"https://example.com", string: @"https://example.com" }], @[@"0 https://example.com"]);
+        copy(@"web address", @[@{ NSPasteboardTypeURL: @"https://example.com", string: @"https://example.com" }], @[@"4 https://example.com"]);
         copy(@"tiff becomes png", @[@{ NSPasteboardTypeTIFF: tiff }], @[@"1 40 × 25 png"]);
         copy(@"text before image", @[@{ string: @"cell", png: red }], @[@"0 cell"]);
         copy(@"rtf", @[@{ NSPasteboardTypeRTF: @"{\\rtf1 rich}" }], @[@"0 rich"]);
@@ -128,12 +154,9 @@ int main(int argc, char **argv) {
         check(@"put path", put(2, 1, a) && ![board stringForType:file] && [[board stringForType:string] isEqual:a]);
         NSInteger count = board.changeCount;
         check(@"put missing", !put(2, 0, @"/nowhere") && !put(1, 0, @"/nowhere.png") && board.changeCount == count);
-        pass_time(0.7);
-        check(@"own writes are not recorded", clip_next() < 0);
+        check(@"own writes are not recorded", !clip_changed());
         [board clearContents];
-        [board setString:@"just copied" forType:string];
-        put(0, 0, @"over it");
-        check(@"copy just before a write", wait_for(^bool { return clip_next() == 0; }) && [taken(clip_field(1)) isEqual:@"just copied"]);
+        check(@"a copy is told of once", clip_changed() && !clip_changed());
 
         __block uint32_t w = 0, h = 0;
         clip_draw(7, 100, (const uint8_t *)shot.UTF8String, strlen(shot.UTF8String));
@@ -144,26 +167,24 @@ int main(int argc, char **argv) {
         check(@"missing file not drawn", wait_for(^bool { return clip_picture(&w, &h) == 9; }));
         clip_read_words((const uint8_t *)shot.UTF8String, strlen(shot.UTF8String));
         check(@"text in image", wait_for(^bool { return [taken(clip_words()).lowercaseString isEqual:@"hello clipboard"]; }));
-        check(@"facts", [taken(clip_file_facts((const uint8_t *)shot.UTF8String, strlen(shot.UTF8String))) containsString:@"Dimensions\t420 × 80\n"]);
-        check(@"date", [taken(clip_date(time(NULL))) hasPrefix:@"Today"]);
         // The app in front answers our ⌘C a moment later. Here this does it.
         [board clearContents];
         [board writeObjects:@[({ NSPasteboardItem *item = [NSPasteboardItem new]; [item setString:@"mine" forType:string]; [item setString:@"<i>mine</i>" forType:NSPasteboardTypeHTML]; item; })]];
-        wait_for(^bool { return clip_next() == 0; });
-        clip_grab();
+        clip_copy_selected();
+        pass_time(0.06);
+        check(@"a copy nobody has seen yet is still there", [[board stringForType:string] isEqual:@"mine"] && clip_changed());
         pass_time(0.1);
         [board clearContents];
         [board setString:@"выделено" forType:string];
-        check(@"selected text", wait_for(^bool { return [taken(clip_grabbed(0)) isEqual:@"выделено"]; }));
+        check(@"what comes for our ⌘C is not a copy", !clip_changed());
+        check(@"selected text", wait_for(^bool { return [taken(clip_grabbed()) isEqual:@"выделено"]; }));
         check(@"the clipboard is put back", [[board stringForType:string] isEqual:@"mine"] && [[board stringForType:NSPasteboardTypeHTML] isEqual:@"<i>mine</i>"]);
-        pass_time(0.7);
-        check(@"selected text is not recorded", clip_next() < 0);
-        clip_grab();
-        check(@"nothing selected", wait_for(^bool { return !taken(clip_grabbed(0)).length; }) && [[board stringForType:string] isEqual:@"mine"]);
-        NSString *(^language)(NSString *) = ^(NSString *s) { return taken(clip_language((const uint8_t *)s.UTF8String, strlen(s.UTF8String))); };
-        check(@"languages", [language(@"Please send me the report before noon.") isEqual:@"en"] && [language(@"Доброго дня! Зустрічаємося о десятій.") isEqual:@"uk"] && [language(@"Завтра не успею доделать отчёт.") isEqual:@"ru"] && [language(@"42") isEqual:@""]);
+        check(@"nor is putting it back", !clip_changed());
+        clip_copy_selected();
+        check(@"nothing selected", wait_for(^bool { return !taken(clip_grabbed()).length; }) && [[board stringForType:string] isEqual:@"mine"]);
 
         }
+        [task terminate];
         [board releaseGlobally];
         [files removeItemAtPath:temp error:nil];
         printf("clip %d: %d of %d passed\n", part, g_all - g_bad, g_all);

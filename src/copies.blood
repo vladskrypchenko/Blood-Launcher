@@ -1,0 +1,175 @@
+/// What gets into the clipboard history and what doesn't. clip.m tells when something was copied, and this looks at it.
+namespace blouncher
+
+extern service Board {
+    /// Whether something was copied since the last time, and not by this app.
+    fn changed() -> u64 = "clip_changed";
+    fn own() -> Obj = "clip_board";
+    fn rich() -> u64 = "clip_rich";
+    fn save_picture(is_png: u64) -> u64 = "clip_save_picture";
+    fn saved() -> u64 = "clip_saved";
+    fn tell(code: u32) = "choose_code";
+
+    @objc("componentsSeparatedByString:") fn split(text: Obj, by: Obj) -> Obj
+    @objc("availableTypeFromArray:") fn first_type(board: Obj, types: Obj) -> Option<Obj>
+    @objc("pasteboardItems") fn items(board: Obj) -> Option<Obj>
+    @objc("stringForType:") fn text(board_or_item: Obj, kind: Obj) -> Option<Obj>
+    @objc("propertyListForType:") fn list(board: Obj, kind: Obj) -> Option<Obj>
+    @objc("count") fn count(list: Obj) -> u64
+    @objc("objectAtIndex:") fn at(list: Obj, i: u64) -> Obj
+    @objc("isKindOfClass:") fn is_a(o: Obj, c: Obj) -> bool
+    @objc_class("NSArray") fn arrays() -> Obj
+    @objc_class("NSURL") fn urls() -> Obj
+    @objc("URLWithString:") fn url(c: Obj, text: Obj) -> Option<Obj>
+    @objc("filePathURL") fn file_url(url: Obj) -> Option<Obj>
+    @objc("path") fn path(url: Obj) -> Option<Obj>
+    @objc("precomposedStringWithCanonicalMapping") fn composed(text: Obj) -> Obj
+    @objc_class("NSWorkspace") fn workspaces() -> Obj
+    @objc("sharedWorkspace") fn workspace(c: Obj) -> Obj
+    @objc("frontmostApplication") fn front(workspace: Obj) -> Option<Obj>
+    @objc("bundleIdentifier") fn id(app: Obj) -> Option<Obj>
+    @objc("length") fn units(text: Obj) -> u64
+    @objc("dataUsingEncoding:") fn data(text: Obj, encoding: u64) -> Option<Obj>
+    @objc("length") fn size(data: Obj) -> u64
+    @objc("getBytes:length:") fn bytes(data: Obj, @ptr mut out: [u8], len: u64)
+}
+
+const MAX_TEXT: u64 = 32000
+const MAX_FILES: u64 = 32
+/// Items looked at in one copy.
+const MAX_ITEMS: u64 = 4096
+
+const TYPE_TEXT: str = "public.utf8-plain-text"
+const TYPE_FILE: str = "public.file-url"
+const TYPE_PNG: str = "public.png"
+const TYPE_TIFF: str = "public.tiff"
+const TYPE_OLD_FILES: str = "NSFilenamesPboardType"
+/// Marks of a copy that must not be kept: our own, passwords, and what an app puts there only for a moment.
+const SKIPPED: [str; 4] = ["dev.blouncher.own", "org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType", "com.apple.is-sensitive"]
+/// Folders whose files soon vanish.
+const PASSING: [str; 6] = ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders"]
+
+/// A copy on its way to the history. `waits` is for a picture that is still being saved.
+@derive(Eq)
+struct Copy { kind: Kind = .Text, text: str = "", note: str = "", app: str = "", waits: bool = false }
+
+/// Copies in the order they were made.
+struct Copies { all: Vec<Copy> = [] }
+
+/// All of `text`, even with a zero in the middle, where UTF8String would end.
+fn whole_text(text: Obj) -> str needs { Board } {
+    let .Some(data) = Board.data(text, UTF8) else { return "" }
+    let out: Vec<u8> = Vec.filled(Board.size(data), 0u8)
+    if out.len() == 0 { return "" }
+    let len = out.len()
+    Board.bytes(data, mut out, len)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Whether there is nothing to see in `text`, by what macOS counts as blank.
+fn is_blank(text: str) -> bool {
+    for c in text.chars() {
+        let blank = c == 32 || (c >= 9 && c <= 13) || c == 0x85 || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200b) || c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000
+        if !blank { return false }
+    }
+    true
+}
+
+/// Whether `text` is short enough to keep. Characters are counted as a reader does.
+fn is_short(text: str) -> bool { text.len() <= MAX_TEXT || std.text.grapheme_count(text) <= MAX_TEXT }
+
+/// Whether the file at `path` soon vanishes, so the copy must keep the content itself instead.
+/// With a picture in the copy, that goes for the folder of the app `app` it comes from too.
+fn is_passing(path: str, app: str, pictured: bool, home: str) -> bool {
+    for folder in PASSING { if std.text.starts_with(path, "$folder/") { return true } }
+    std.text.starts_with(path, "$home/Library/Caches/") || (pictured && app.len() > 0 && std.text.starts_with(path, "$home/Library/Containers/$app/"))
+}
+
+priv fn types(all: [str]) -> Obj needs { Board, Place } { Board.split(ns(std.text.join([t.clone() for t in all], "\n")), ns("\n")) }
+
+/// The files in a copy. Paths come with accents composed, as they are typed, or search would miss them.
+priv fn copied_files(board: Obj, app: str, pictured: bool, home: str) -> Vec<str> needs { Board, Place, std.sys.Fs } {
+    let found: Vec<Obj> = []
+    if Board.items(board) is .Some(items) {
+        for i in 0..Board.count(items) {
+            if found.len() == MAX_ITEMS { break }
+            let .Some(link) = Board.text(Board.at(items, i), ns(TYPE_FILE)) else { continue }
+            let .Some(url) = Board.url(Board.urls(), link) else { continue }
+            let .Some(file) = Board.file_url(url) else { continue }
+            if Board.path(file) is .Some(path) { found.push(path) }
+        }
+    }
+    if found.len() == 0 && Board.first_type(board, types([TYPE_FILE])) is .None {
+        if Board.list(board, ns(TYPE_OLD_FILES)) is .Some(old) { if Board.is_a(old, Board.arrays()) { for i in 0..Board.count(old) { let each = Board.at(old, i); if Board.is_a(each, Place.strings()) { found.push(each) } } } }
+    }
+    let files: Vec<str> = []
+    for each in found {
+        if files.len() == MAX_FILES { break }
+        let path = whole_text(each)
+        let there = std.sys.Fs.exists(path) catch { _ => false }
+        if there && !is_passing(path, app, pictured, home) { files.push(whole_text(Board.composed(each))) }
+    }
+    files
+}
+
+/// Looks at what was copied since the last time. Runs before anything else in the app, as that may put something over it.
+/// Returns whether there was a copy, kept or not.
+fn Copies.notice(mut c: Copies, home: str) -> bool needs { Board, Place, Clip, std.sys.Fs } {
+    if Board.changed() == 0 { return false }
+    let pool = Place.pool()
+    defer Place.drain(pool)
+    let board = Board.own()
+    if Board.first_type(board, types(SKIPPED)) is .Some(_) { return true }
+    let front = Board.front(Board.workspace(Board.workspaces()))
+    let app = if front is .Some(a) { text_of(Board.id(a)) } else { "" }
+    let picture = Board.first_type(board, types([TYPE_PNG, TYPE_TIFF]))
+    let files = copied_files(board, app, picture is .Some(_), home)
+    if files.len() > 0 {
+        // The first file copied ends up on top.
+        for i in 0..files.len() { c.all.push(Copy { kind: .File, text: files[files.len() - 1 - i].clone(), app: app.clone() }) }
+        return true
+    }
+    if Board.text(board, ns(TYPE_TEXT)) is .Some(plain) {
+        // Not worth taking over just to count.
+        if Board.units(plain) > MAX_TEXT * 16 { return true }
+        let text = whole_text(plain)
+        if !is_blank(text) { if is_short(text) { c.all.push(Copy { kind: kind_of(text), text, app }) }; return true }
+    }
+    if picture is .Some(kind) { if Board.save_picture(if text_of(.Some(kind)) == TYPE_PNG { 1 } else { 0 }) == 1 { c.all.push(Copy { kind: .Image, app, waits: true }); return true } }
+    let text = reply(Board.rich())
+    if !is_blank(text) && is_short(text) { c.all.push(Copy { kind: kind_of(text), text, app }) }
+    true
+}
+
+/// The picture that has waited the longest is at `path` now, or could not be saved when that is "".
+fn Copies.settle(mut c: Copies, path: str, size: str) {
+    for i in 0..c.all.len() {
+        if !c.all[i].waits { continue }
+        c.all[i].waits = false
+        c.all[i].text = path.clone()
+        c.all[i].note = size.clone()
+        return
+    }
+}
+
+/// Takes the copies that are ready. One behind a picture still being saved waits too, so the order stays the order of copying.
+fn Copies.ready(mut c: Copies) -> Vec<Copy> {
+    let out: Vec<Copy> = []
+    let rest: Vec<Copy> = []
+    for each in c.all { if rest.len() > 0 || each.waits { rest.push(each.clone()) } else if each.text.len() > 0 { out.push(each.clone()) } }
+    c.all = rest
+    out
+}
+
+/// Takes the pictures that have been saved and then all copies that are ready.
+fn Copies.take(mut c: Copies) -> Vec<Copy> needs { Board, Facts, Place, Clip, std.sys.Fs } {
+    while true {
+        let answer = reply(Board.saved())
+        if answer.len() == 0 { break }
+        let path = std.text.trim(answer).clone()
+        let size = if path.len() > 0 { image_size(path) } else { "" }
+        if path.len() > 0 && size.len() == 0 { std.sys.Fs.remove(path) catch { _ => {} } }
+        c.settle(if size.len() > 0 { path } else { "" }, size)
+    }
+    c.ready()
+}

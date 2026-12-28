@@ -1,0 +1,10 @@
+namespace blouncher
+
+test "the text before the cursor is asked for in one piece of a thousand at most" {
+    assert before_range(0) == (0, 0) && before_range(7) == (0, 7) && before_range(1000) == (0, 1000)
+    assert before_range(1001) == (1, 1000) && before_range(50000) == (49000, 1000)
+}
+
+test "a long text is cut between characters" {
+    assert cut("привет", 3) == "при" && cut("привет", 6) == "привет" && cut("hi", 9) == "hi" && cut("", 0) == ""
+}

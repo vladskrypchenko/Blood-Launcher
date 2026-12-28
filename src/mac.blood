@@ -88,3 +88,36 @@ fn Mac.panel_origin(width: f32, height: f32, mut x: f32, mut y: f32) needs { Mac
     x = spot.0
     y = spot.1
 }
+
+/// Where a panel goes beside the selected text `t`: under it, or over it when there is no room. This is the free area of the screen.
+fn Area.beside(a: Area, t: Area, width: f32, height: f32) -> (f32, f32) {
+    let gap = 8.0
+    let w = width.to_f64()
+    let h = height.to_f64()
+    let left = a.x + gap
+    let low = a.y + gap
+    let under = t.y - 10.0 - h
+    let over = t.y + t.h + 10.0
+    let x = std.num.max(left, std.num.min(t.x, a.x + a.w - gap - w))
+    let y = if under >= low { under } else if over + h <= a.y + a.h - gap { over } else { low }
+    (x.round().to_f32(), y.round().to_f32())
+}
+
+/// Where the panel goes beside the text at `t`, which is measured from the top left corner of the first screen. Returns false when that is on no screen.
+fn Mac.beside(t: Area, width: f32, height: f32, mut x: f32, mut y: f32) -> bool needs { Mac, Place } {
+    let pool = Place.pool()
+    defer Place.drain(pool)
+    let all = Mac.screens(Mac.displays())
+    if Mac.count(all) == 0 { return false }
+    let first = Mac.frame(Mac.at(all, 0))
+    let text = Area { x: t.x, y: first.y + first.h - t.y - t.h, w: t.w, h: t.h }
+    for i in 0..Mac.count(all) {
+        let each = Mac.at(all, i)
+        if !Mac.frame(each).holds(Spot { x: text.x + text.w / 2.0, y: text.y + text.h / 2.0 }) { continue }
+        let spot = Mac.free_area(each).beside(text, width, height)
+        x = spot.0
+        y = spot.1
+        return true
+    }
+    false
+}

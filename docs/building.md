@@ -8,7 +8,7 @@
 |---|---|
 | `scripts/build.sh` | Everything above |
 | `scripts/test-voice.sh` | Dictation, translation and typing. No microphone, keys or paid requests. Needs `bun`, and downloads the 35 MB speech model the first time |
-| `scripts/test-clip.sh` | Recording and pasting, on a clipboard of its own |
+| `scripts/test-clip.sh` | Recording and pasting, on clipboards of their own |
 | `scripts/test-update.sh` | Replacing the app with a newer version, and refusing what isn't one. Needs a certificate |
 | `scripts/test-lid.sh` | The lid helper, without root and without touching the Mac's settings |
 | `scripts/memory.sh` | Memory after each kind of use |
@@ -37,7 +37,11 @@ For checks, `BLOUNCHER_DATA=folder` keeps the data apart, `BLOUNCHER_PASTEBOARD=
 | `src/awake.blood` | When staying awake has to end |
 | `src/base.blood` | SQLite, called straight from Blood |
 | `src/history.blood`, `src/kind.blood` | Clipboard entries, and what kind each one is |
+| `src/copies.blood` | What gets into the clipboard history and what doesn't |
 | `src/clips.blood`, `src/clips_view.blood` | The clipboard screen |
+| `src/facts.blood` | What macOS knows about an entry: its file, app, day and language. And opening it |
+| `src/cursor.blood` | The cursor in another app: the text before it and what is selected |
+| `src/check/copies.blood` | Watches a clipboard the same way, for `scripts/test-clip.sh`. Not in the app |
 | `src/work.blood` | Selected text: what the model is told and what becomes of its answer |
 | `src/texts.blood`, `src/texts_view.blood` | The history of that, and how both look |
 | `src/rows.blood` | A list under headings, for both histories |
@@ -51,7 +55,7 @@ For checks, `BLOUNCHER_DATA=folder` keeps the data apart, `BLOUNCHER_PASTEBOARD=
 | `src/pictures.blood` | Icons and thumbnails in video memory |
 | `src/mac.blood` | Clocks, screens and launching, called straight from Blood |
 | `src/mac.m`, `src/keys.m`, `src/setup.m` | Menu bar, the panel, staying awake, global shortcuts, permissions |
-| `src/clip.m` | The macOS clipboard and pasting |
+| `src/clip.m` | Watching the macOS clipboard, writing to it, pressing ⌘C and ⌘V, and pictures |
 | `src/voice.m`, `src/speech.m`, `src/capsule.m` | Microphone, recognition, the pill |
 | `src/ask.m` | Running Claude Code and Codex, sending requests to Claude, and the Keychain |
 | `src/ear/ear.c` | A separate process with TinyASR |
@@ -76,6 +80,6 @@ Without a certificate the signature is made anew each time. The app then can't u
 - Only the topmost node with `on_input` gets the scroll wheel. It isn't passed on to the parent.
 - The `ui` package matches a shortcut by the letter in the current layout. `keys.m` puts the Latin one there.
 - The compiler's cache can't be inside a git repository.
-- `src/base.blood`, `src/ask.blood`, `src/mac.blood`, `src/places.blood` and `src/rates.blood` call macOS straight from Blood, through the `objc` package. A selector, class or C function has to be listed in `ffi.symbols` in `src/package.blood`.
+- `src/base.blood`, `src/ask.blood`, `src/copies.blood`, `src/facts.blood`, `src/cursor.blood`, `src/mac.blood`, `src/places.blood` and `src/rates.blood` call macOS straight from Blood, through the `objc` package. A selector, class or C function has to be listed in `ffi.symbols` in `src/package.blood`.
 - Check `src/main.blood`, not the whole workspace: that also checks the `objc` package, which refuses by design.
 - A block that keeps a `str` passes `check` and `test`, but not a release build. Keep a retained `NSString` instead.

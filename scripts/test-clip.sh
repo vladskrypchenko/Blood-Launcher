@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Runs the clipboard checks, about 6 seconds. They use a clipboard of their own.
+# Runs the clipboard checks, about 10 seconds. They use clipboards of their own.
 set -e
 set -o pipefail
 cd "$(dirname "$0")/.."
@@ -8,7 +8,11 @@ mkdir -p build
 root=$PWD/build/clip-test
 rm -rf $root && mkdir -p $root
 trap 'rm -rf $root' EXIT
-./scripts/link-check.sh clip-test clip-check
+export BLOOD_CACHE_MAX_GB=2
+# One builds the app's C files, the other watches the clipboard the way the app does.
+./scripts/link-check.sh clip-test clip-check & linked=$!
+.tools/blood-0.0.25/blood build blouncher.check.copies.main --dev -o build/copies-check >/dev/null
+wait $linked
 # Four parts at once, each with its own clipboard and folder.
 pids=()
 for part in 1 2 3 4; do
@@ -17,6 +21,8 @@ for part in 1 2 3 4; do
   build/clip-check $root/$part $part > >(grep -v sandbox_extension_consume) 2>&1 &
   pids+=$!
 done
+over=$(BLOUNCHER_PASTEBOARD=dev.blouncher.test.$$ build/copies-check over $root)
 failed=0
+[[ $over == 'true [0 just copied]' ]] || { print -r "FAILED a copy just before our own write: $over"; failed=1; }
 for pid in $pids; do wait $pid || failed=1; done
 exit $failed

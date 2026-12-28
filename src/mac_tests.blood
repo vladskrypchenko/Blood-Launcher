@@ -6,3 +6,16 @@ test "the panel stands in the middle of its screen, a fifth down" {
     assert spot.0 == -1335.0 && spot.1 == 425.0
     assert left.holds(Spot { x: -1920.0, y: 1100.0 }) && !left.holds(Spot { x: 0.0, y: 500.0 }) && !left.holds(Spot { x: -5.0, y: 100.0 })
 }
+
+test "a panel stands beside the selected text and stays on the screen" {
+    let free = Area { x: 0.0, y: 60.0, w: 1500.0, h: 900.0 }
+    // Under it.
+    assert free.beside(Area { x: 300.4, y: 700.0, w: 90.0, h: 20.0 }, 400.0, 300.0) == (300.0, 390.0)
+    // Over it, as there is no room below.
+    assert free.beside(Area { x: 300.0, y: 200.0, w: 90.0, h: 20.0 }, 400.0, 300.0) == (300.0, 230.0)
+    // No room at all: as low as it goes.
+    assert free.beside(Area { x: 300.0, y: 300.0, w: 90.0, h: 400.0 }, 400.0, 300.0) == (300.0, 68.0)
+    // From the edges.
+    assert free.beside(Area { x: -50.0, y: 700.0, w: 90.0, h: 20.0 }, 400.0, 300.0).0 == 8.0
+    assert free.beside(Area { x: 1400.0, y: 700.0, w: 90.0, h: 20.0 }, 400.0, 300.0).0 == 1092.0
+}

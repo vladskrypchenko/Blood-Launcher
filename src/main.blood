@@ -122,6 +122,7 @@ struct State {
     note: str = ""
     clips: Clips
     texts: Texts
+    grab: Grab = Grab {}
     work: Work = Work {}
     /// What the open menu is for, and the item it is about.
     picking: Picking = .Target
@@ -166,7 +167,7 @@ struct State {
     pipe_fd: i32 = -1
 }
 
-fn refresh(mut s: State) needs { std.sys.Fs, Mac, Place, Clip } {
+fn refresh(mut s: State) needs { std.sys.Fs, Mac, Place, Clip, Board, Facts, Ax } {
     s.world.now = Mac.now()
     s.answer = answered(s.query, mut s.world, mut s.knows_rates, mut s.rates)
     s.results = listed(s.query, s.items, s.usage, s.pins, s.awake != .Off, s.world.now, if s.answer is .Some(_) { ROWS - CARD_ROWS } else { ROWS })
@@ -178,7 +179,7 @@ fn refresh(mut s: State) needs { std.sys.Fs, Mac, Place, Clip } {
 }
 
 /// The same after something else than the query changed. The choice stays.
-fn refresh_here(mut s: State) needs { std.sys.Fs, Mac, Place, Clip } {
+fn refresh_here(mut s: State) needs { std.sys.Fs, Mac, Place, Clip, Board, Facts, Ax } {
     let at = s.selected
     let on = s.on_answer
     refresh(mut s)
@@ -221,14 +222,15 @@ fn State.fold(mut s: State) needs { Mac } {
 }
 
 /// Puts the panel on the screen as `screen`, beside the selected text when that is wanted and known.
-fn appear(mut s: State, screen: Screen, beside: bool) needs { std.sys.Fs, Mac, Place, Clip } {
+fn appear(mut s: State, screen: Screen, beside: bool) needs { std.sys.Fs, Mac, Place, Clip, Board, Facts, Ax } {
     let width = s.size().w
     s.screen = screen
     let size = s.size()
     if s.visible && size.w == width { return }
     let x: f32 = 0.0
     let y: f32 = 0.0
-    if !beside || Clip.beside(size.w, size.h, mut x, mut y) == 0 { Mac.panel_origin(size.w, size.h, mut x, mut y) }
+    let near = if s.grab.area is .Some(at) { beside && Mac.beside(at, size.w, size.h, mut x, mut y) } else { false }
+    if !near { Mac.panel_origin(size.w, size.h, mut x, mut y) }
     s.corner = .Some(ui.app.Point.new(x, y + size.h))
     s.height = size.h
     s.height_to = size.h
@@ -239,7 +241,7 @@ fn appear(mut s: State, screen: Screen, beside: bool) needs { std.sys.Fs, Mac, P
     s.visible = true
 }
 
-fn show(mut s: State, screen: Screen, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac, Place, Clip, Db, Host, Ask, Upd } {
+fn show(mut s: State, screen: Screen, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac, Place, Clip, Board, Facts, Ax, Db, Host, Ask, Upd } {
     s.query = ""
     s.unfolded = false
     match screen {
@@ -256,9 +258,9 @@ fn show(mut s: State, screen: Screen, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs
 }
 
 /// Takes the selected text of the app in front. The panel must not be in the way.
-fn grab(mut s: State) needs { Clip, Ask } {
+fn grab(mut s: State) needs { Clip, Board, Facts, Ax, Place, Ask } {
     hide(mut s)
-    Clip.grab()
+    s.grab.take()
 }
 
 fn trouble_note(what: str, l: Lang) -> str { l.say("Settings file, $what", "Файл параметрів, $what", "Файл настроек, $what") }
@@ -266,20 +268,18 @@ fn trouble_note(what: str, l: Lang) -> str { l.say("Settings file, $what", "Фа
 fn tell_note(note: str) needs { Talk } { Talk.show(LOOK_NOTE, raw(note).view_of(), note.len()) }
 
 /// Shows the selected text that was asked for, or says why it can't be had.
-fn take_selected(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac, Place, Clip, Db, Talk, Ask } {
+fn take_selected(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Ask } {
     let l = s.settings.ui
-    let why = reply(Clip.grabbed(1))
-    if why == "secret" { tell_note(l.say("Text of password fields is left alone", "Текст із полів пароля не чіпаю", "Текст из полей пароля не трогаю")); return }
-    if why == "rights" { tell_note(l.say("To read the selected text, allow it: Settings → Permissions", "Щоб читати виділений текст, дай дозвіл: Параметри → Дозволи", "Чтобы читать выделенный текст, дай разрешение: Настройки → Доступы")); return }
-    let source = reply(Clip.grabbed(0))
-    let code = reply(Clip.language(raw(source).view_of()))
-    s.work = Work.start(source, reply(Talk.place_text(0)), code, s.settings, s.texts.log.requests(), s.folder)
+    s.grab.settle()
+    if s.grab.why == .Secret { tell_note(l.say("Text of password fields is left alone", "Текст із полів пароля не чіпаю", "Текст из полей пароля не трогаю")); return }
+    if s.grab.why == .Rights { tell_note(l.say("To read the selected text, allow it: Settings → Permissions", "Щоб читати виділений текст, дай дозвіл: Параметри → Дозволи", "Чтобы читать выделенный текст, дай разрешение: Настройки → Доступы")); return }
+    s.work = Work.start(s.grab.text, s.grab.app, language_of(s.grab.text), s.settings, s.texts.log.requests(), s.folder)
     appear(mut s, .Work, true)
     cmds.focus(field_id())
 }
 
 /// Takes what the models have said. A finished text is kept.
-fn take_answer(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Db, Talk, Host, Ask } {
+fn take_answer(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask } {
     s.voice.take_answer()
     if s.codex.listen() && s.prefs.open { s.prefs.refresh(s.settings, s.codex) }
     let now = Mac.now()
@@ -294,7 +294,7 @@ fn take_answer(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip
 }
 
 /// Puts `text` on the clipboard and, when wanted and allowed, into the app under the panel.
-fn give(mut s: State, text: str, paste: bool) needs { Clip, Talk, Ask } {
+fn give(mut s: State, text: str, paste: bool) needs { Clip, Board, Facts, Ax, Place, Talk, Ask } {
     if text.len() == 0 || Clip.write(0, 0, raw(text).view_of()) != 1 { return }
     hide(mut s)
     if !paste { return }
@@ -302,7 +302,7 @@ fn give(mut s: State, text: str, paste: bool) needs { Clip, Talk, Ask } {
 }
 
 /// Opens the settings window at `page`, or brings it back to the front.
-fn show_prefs(mut s: State, page: Option<Page>) needs { std.sys.Fs, Mac, Place, Clip, Db, Host, Ask } {
+fn show_prefs(mut s: State, page: Option<Page>) needs { std.sys.Fs, Mac, Place, Clip, Board, Facts, Ax, Db, Host, Ask } {
     hide(mut s)
     if !s.prefs.open {
         s.prefs = Prefs { open: true, version: reply(Host.version()) }
@@ -384,7 +384,7 @@ fn load_config(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Host } {
 }
 
 /// Takes the settings file after someone else changed it. With a mistake in it, everything stays as it was.
-fn take_config(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Db, Talk, Host, Ask } {
+fn take_config(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask } {
     let there = std.sys.Fs.read_text(s.config) ?? ""
     if std.text.trim(there).len() == 0 || there == s.config_text { return }
     s.config_text = there
@@ -448,7 +448,7 @@ fn set_up(s: Settings) needs { Mac, Host } {
 }
 
 /// Takes what was pressed for a new hotkey.
-fn take_chord(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Host, Ask } {
+fn take_chord(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Host, Ask } {
     let .Some(slot) = s.prefs.recording else { return }
     let chord = Chord {}
     let pressed = Host.pressed(mut chord.code, mut chord.mods)
@@ -493,7 +493,7 @@ fn tongue_menu(chosen: Option<u64>) -> str {
 }
 
 /// Takes the line chosen in the menu that was open.
-fn take_pick(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Db, Talk, Host, Ask, Upd } {
+fn take_pick(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd } {
     let next = s.settings
     match s.picking {
         .Target => { add_target(mut s, at); return }
@@ -520,7 +520,7 @@ fn take_pick(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, 
 }
 
 /// Adds the language picked in the menu and asks for its hotkey at once.
-fn add_target(mut s: State, at: u64) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Host, Ask } {
+fn add_target(mut s: State, at: u64) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Host, Ask } {
     let can = s.settings.addable()
     if !s.prefs.open || at >= can.len() { return }
     let next = s.settings
@@ -530,7 +530,7 @@ fn add_target(mut s: State, at: u64) needs { std.sys.Fs, std.sys.Stdio, Mac, Pla
     s.prefs.refresh(s.settings, s.codex)
 }
 
-fn on_pref(mut s: State, msg: PrefMsg) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Db, Host, Ask, Upd } {
+fn on_pref(mut s: State, msg: PrefMsg) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Host, Ask, Upd } {
     if !s.prefs.open { return }
     // A click elsewhere ends the wait for a chord, and so does another click on its place.
     let waited = s.prefs.recording
@@ -560,7 +560,7 @@ fn on_pref(mut s: State, msg: PrefMsg) needs { std.sys.Fs, std.sys.Stdio, Mac, P
         .Login => { let _ = Host.login(if s.prefs.known.login == MAY { 0 } else { 1 }); keep_config(mut s); next = s.settings }
         .Updates => { next.updates = !next.updates; if next.updates { Upd.look() } }
         .Update => update(mut s)
-        .ShowFile => Clip.reveal(raw(s.config).view_of())
+        .ShowFile => reveal(s.config)
         .Brief => {
             if Clip.write(0, 0, raw(brief(s.config, reply(Host.program()))).view_of()) == 1 {
                 s.prefs.note_at = NOTE_FILE
@@ -604,12 +604,12 @@ fn on_pref(mut s: State, msg: PrefMsg) needs { std.sys.Fs, std.sys.Stdio, Mac, P
     s.prefs.refresh(s.settings, s.codex)
 }
 
-fn run(mut s: State, row: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Db, Talk, Host, Ask, Upd } {
+fn run(mut s: State, row: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd } {
     if row < s.results.len() { run_item(mut s, s.results[row], mut cmds) }
 }
 
 /// Runs an app or a command and remembers that it was wanted.
-fn run_item(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Db, Talk, Host, Ask, Upd } {
+fn run_item(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd } {
     let key = s.items[at].key.clone()
     let action = s.items[at].action.clone()
     let now = Mac.now()
@@ -633,7 +633,7 @@ fn run_item(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
     save("usage.tsv", s.usage.encode(), s.folder)
 }
 
-fn switch_mode(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Host, Ask } {
+fn switch_mode(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Host, Ask } {
     let next = s.settings
     next.mini = !next.mini
     apply(mut s, next)
@@ -644,14 +644,14 @@ fn switch_mode(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip
 }
 
 /// Installs the newer version. The panel stays, with the button telling how far it is.
-fn update(mut s: State) needs { Clip, Ask, Upd } {
+fn update(mut s: State) needs { Clip, Board, Facts, Ax, Place, Ask, Upd } {
     if !s.news.waits() { return }
     s.note = ""
     if Upd.start() == 0 { hide(mut s) }
     s.news = News.look()
 }
 
-fn take_news(mut s: State) needs { std.sys.Fs, Mac, Place, Clip, Talk, Upd } {
+fn take_news(mut s: State) needs { std.sys.Fs, Mac, Place, Clip, Board, Facts, Ax, Talk, Upd } {
     let old = s.news.state
     s.news = News.look()
     if s.news.state == old { return }
@@ -672,11 +672,11 @@ fn item_acts(s: State, key: str) -> Vec<(ItemAct, str)> {
     out
 }
 
-fn do_item(mut s: State, act: ItemAct, key: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Db, Talk, Host, Ask, Upd } {
+fn do_item(mut s: State, act: ItemAct, key: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd } {
     let l = s.settings.ui
     match act {
         .Run => { for i in 0..s.items.len() { if s.items[i].key == key { run_item(mut s, i, mut cmds); return } }; return }
-        .Reveal => { if std.text.starts_with(key, "/") { hide(mut s); Clip.reveal(raw(key).view_of()) }; return }
+        .Reveal => { if std.text.starts_with(key, "/") { hide(mut s); reveal(key) }; return }
         .Pin => if !s.pins.toggle(key) { s.note = l.say("Nine are pinned already. Unpin one first", "Уже закріплено дев'ять. Спершу відкріпи щось", "Уже закреплено девять. Сначала открепи что-нибудь"); return }
         .Up => if !s.pins.shift(key, true) { return }
         .Down => if !s.pins.shift(key, false) { return }
@@ -694,7 +694,7 @@ fn item_key(s: State, row: Option<u64>) -> Option<str> {
     if at < s.results.len() { .Some(s.items[s.results[at]].key.clone()) } else { .None }
 }
 
-fn do_text(mut s: State, act: TextAct, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac, Place, Clip, Db, Talk, Ask } {
+fn do_text(mut s: State, act: TextAct, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Ask } {
     if !s.visible || s.screen != .Texts || s.texts.list.len() == 0 { return }
     let t = s.texts.shown.clone()
     let l = s.settings.ui
@@ -718,7 +718,7 @@ fn do_text(mut s: State, act: TextAct, mut cmds: ui.Cmds<Msg>) needs { std.sys.F
     }
 }
 
-fn on_text(mut s: State, msg: TextMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac, Place, Clip, Db, Talk, Ask } {
+fn on_text(mut s: State, msg: TextMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Ask } {
     match msg {
         .Move(delta) => if s.texts.list.len() > 0 { s.texts.select(std.num.clamp<i64>(s.texts.selected.to_i64() + delta, 0, s.texts.list.len().to_i64() - 1).to_u64()) }
         .Pick(at) => { s.texts.select(at); cmds.focus(field_id()) }
@@ -729,7 +729,7 @@ fn on_text(mut s: State, msg: TextMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.F
     }
 }
 
-fn on_work(mut s: State, msg: WorkMsg) needs { std.sys.Fs, Mac, Place, Clip, Talk, Ask } {
+fn on_work(mut s: State, msg: WorkMsg) needs { std.sys.Fs, Mac, Place, Clip, Board, Facts, Ax, Talk, Ask } {
     match msg {
         .Enter => {
             if std.text.trim(s.work.prompt).len() > 0 { s.work.ask(s.settings, s.folder) }
@@ -744,7 +744,7 @@ fn on_work(mut s: State, msg: WorkMsg) needs { std.sys.Fs, Mac, Place, Clip, Tal
 }
 
 /// Takes everything the pipe has: menu choices and news of the clipboard.
-fn on_pipe(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Db, Talk, Host, Ask, Upd } {
+fn on_pipe(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd } {
     let code = Mac.next_choice(s.pipe_fd)
     let listed = s.visible && s.screen == .Clips
     while code != 0 {
@@ -794,7 +794,7 @@ fn on_pipe(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Std
     if s.news.state == UPDATE_READY && s.voice.phase == .Off { cmds.quit() }
 }
 
-fn on_clip(mut s: State, msg: ClipMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac, Place, Clip, Db, Talk, Host, Ask, Upd } {
+fn on_clip(mut s: State, msg: ClipMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd } {
     let now = Mac.now()
     let had_popup = s.clips.popup != .None
     let after = match msg {
@@ -829,7 +829,9 @@ fn on_clip(mut s: State, msg: ClipMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.F
     else if after == .Hide { hide(mut s) } else if s.clips.popup == .None && (had_popup || msg is .Pick(_)) { cmds.focus(field_id()) }
 }
 
-fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Db, Talk, Host, Ask, Upd } {
+fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd } {
+    // Whatever this leads to may put something over a copy.
+    if s.clips.copies.notice(s.home) { Board.tell(CODE_COPIED) }
     match move msg {
         .Toggle(screen) => if s.visible && s.screen == screen { hide(mut s) } else { show(mut s, screen, mut cmds) }
         .ShowPrefs => show_prefs(mut s, .None)
@@ -881,7 +883,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
 }
 
 /// Takes the answer of the calculator along.
-fn on_answer(mut s: State, paste: bool) needs { std.sys.Fs, Mac, Place, Clip, Talk, Ask } {
+fn on_answer(mut s: State, paste: bool) needs { std.sys.Fs, Mac, Place, Clip, Board, Facts, Ax, Talk, Ask } {
     let .Some(a) = s.answer.clone() else { return }
     if a.waits { return }
     give(mut s, a.copy, paste)
@@ -1066,7 +1068,7 @@ fn draw(window: Win, s: State, mut v: ui.View<Msg>) {
 }
 
 /// Readies the pictures of what is in view. Returns whether anything has to be drawn again.
-fn load_pictures(mut s: State, mut w: ui.Window) -> bool needs { std.sys.Fs, ui.WindowHost, Mac, Place, Clip, Db } {
+fn load_pictures(mut s: State, mut w: ui.Window) -> bool needs { std.sys.Fs, ui.WindowHost, Mac, Place, Clip, Board, Facts, Ax, Db } {
     let changed = s.pictures.take(mut w)
     if !s.visible { s.pictures.trim(mut w, false); return changed }
     if s.screen == .Apps {
@@ -1094,7 +1096,7 @@ fn load_pictures(mut s: State, mut w: ui.Window) -> bool needs { std.sys.Fs, ui.
 }
 
 /// Finishes setup once the window exists. Returns false when another app holds a hotkey.
-fn start(mut s: State, mut w: ui.Window) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, ui.WindowHost, Mac, Place, Clip, Talk, Host, Ask, Upd } {
+fn start(mut s: State, mut w: ui.Window) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, ui.WindowHost, Mac, Place, Clip, Board, Facts, Ax, Talk, Host, Ask, Upd } {
     let _ = w.set_dock_icon_visible(false)
     let _ = w.set_glass(ui.GlassKnobs.glass(.Regular, 20.0))
     s.pipe_fd = Mac.start()
@@ -1122,7 +1124,7 @@ fn check(path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, objc.BlockSys, objc.DarwinBlockRuntime, Mac, Place, Net, Clip, Db, Talk, Host, Ask, Upd } {
+    provide { std.sys.Host, ui.WindowHost, objc.BlockSys, objc.DarwinBlockRuntime, Mac, Place, Net, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd } {
         let home = std.sys.Env.var("HOME") ?? ""
         let folder = std.sys.Env.var("BLOUNCHER_DATA") ?? "$home/Library/Application Support/Blouncher"
         let config = if std.sys.Env.var("BLOUNCHER_DATA") is .Some(_) { "$folder/config.toml" } else { "$home/.config/blouncher/config.toml" }

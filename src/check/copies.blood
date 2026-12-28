@@ -1,0 +1,84 @@
+/// Watches a clipboard the way the app does, for scripts/test-clip.sh. $BLOUNCHER_PASTEBOARD names it, and it must not be the user's.
+/// Usage: copies-check log FOLDER | over FOLDER | facts PATH | cursor PID
+namespace blouncher.check.copies
+
+extern service Turn { fn run(mode: blouncher.Obj, seconds: f64, once: bool) -> i32 = "CFRunLoopRunInMode"; }
+
+/// Lets macOS work for a moment.
+priv fn turn() needs { Turn, blouncher.Place } {
+    let pool = blouncher.Place.pool()
+    defer blouncher.Place.drain(pool)
+    let _ = Turn.run(blouncher.ns("kCFRunLoopDefaultMode"), 0.01, false)
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("${std.text.replace(line, "\n", "⏎")}\n") catch { _ => {} } }
+
+/// Takes copies for some seconds, or for as long as the program that started this one lives. Each becomes "kind text", or "image size path".
+priv fn watch(mut c: blouncher.Copies, home: str, turns: Option<u64>) -> Vec<str> needs { Turn, blouncher.Board, blouncher.Facts, blouncher.Place, blouncher.Clip, std.sys.Fs, std.sys.Stdio } {
+    let all: Vec<str> = []
+    let count: u64 = 0
+    while true {
+        if turns is .Some(most) { if count == most { return all } }
+        count = count + 1
+        turn()
+        let copied = c.notice(home)
+        let ready = c.take()
+        for each in ready {
+            let line = if each.kind == .Image { "${each.kind.code()} ${each.note} ${each.text}" } else { "${each.kind.code()} ${each.text}" }
+            if turns is .None { say(line) } else { all.push(line) }
+        }
+        // A test waits for this and not for time to pass.
+        if copied && turns is .None { say("seen") }
+    }
+    all
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Turn, blouncher.Board, blouncher.Facts, blouncher.Ax, blouncher.Place, blouncher.Clip, blouncher.Talk } {
+        let word = std.sys.Env.arg(0) ?? ""
+        let what = std.sys.Env.arg(1) ?? ""
+        let home = std.sys.Env.var("HOME") ?? ""
+        if word == "facts" {
+            for l in [blouncher.Lang.En, blouncher.Lang.Uk, blouncher.Lang.Ru] {
+                let known = blouncher.file_facts(what, l)
+                for each in known { say("${each.label}: ${each.value}") }
+            }
+            let days = blouncher.Days.now()
+            say("days ${days.today} ${days.yesterday} ${days.week} ${days.month}")
+            for l in [blouncher.Lang.En, blouncher.Lang.Uk, blouncher.Lang.Ru] {
+                for at in [days.today + 60, days.yesterday + 60, days.today + 86460, 1700000000] { say(blouncher.date_text(at, l)) }
+            }
+            for text in ["Please send me the report before noon.", "Доброго дня! Зустрічаємося о десятій.", "Завтра не успею доделать отчёт.", "Vi møtes på hytta i morgen tidlig, ikke glem ski.", "请明天把报告发给我，谢谢。", "42", ""] { say("language ${blouncher.language_of(text)}") }
+            for id in ["com.apple.finder", "com.apple.Safari", "no.such.app", ""] { if blouncher.app_of(id) is .Some(app) { say("app ${app.0} ${app.1}") } else { say("no app") } }
+            return 0
+        }
+        if word == "cursor" {
+            let pid = std.num.parse_i64(what) ?? 0
+            let c = blouncher.Cursor.look(pid.to_i32())
+            say("secret ${c.secret} app ${c.app} window ${c.window} before ${c.before}")
+            if blouncher.Field.focused(pid.to_i32()) is .Some(f) {
+                say("selected ${f.text("AXSelectedText")}")
+                if f.selected_area() is .Some(a) { say("at ${a.x} ${a.y} ${a.w} ${a.h}") }
+                f.let_go()
+            }
+            return 0
+        }
+        if blouncher.Clip.is_real() == 1 || std.sys.Env.var("BLOUNCHER_PASTEBOARD") is .None { return 2 }
+        blouncher.Clip.start(std.bytes.of_str(what).view_of())
+        let c = blouncher.Copies {}
+        if word == "log" {
+            say("ready")
+            let _ = watch(mut c, home, .None)
+            return 0
+        }
+        if word == "over" {
+            // A copy the timer has not come to yet, and then our own write over it.
+            blouncher.Talk.copy(std.bytes.of_str("just copied").view_of())
+            let seen = c.notice(home)
+            let _ = blouncher.Clip.write(0, 0, std.bytes.of_str("over it").view_of())
+            say("$seen ${watch(mut c, home, .Some(20))}")
+            return 0
+        }
+        2
+    }
+}

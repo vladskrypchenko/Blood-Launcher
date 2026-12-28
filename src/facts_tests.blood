@@ -1,0 +1,6 @@
+namespace blouncher
+
+test "addresses are completed" {
+    assert address(" https://a.com/b ") == "https://a.com/b" && address("a.com") == "https://a.com"
+    assert address("me@a.com") == "mailto:me@a.com" && address("mailto:me@a.com") == "mailto:me@a.com"
+}
