@@ -26,7 +26,7 @@ Apple hasn't notarized the app, so macOS blocks the first launch. Allow it in **
 
 <img src="docs/assets/numbers.svg" alt="10.5 ms from the shortcut to the panel. 3.0 MB to download, and 35 MB more for speech. 52 MB of memory with the panel open. 0.1% of a CPU core while it waits." width="100%">
 
-<sub>The size is that of version 0.4.0, the rest was measured on an M4 with 0.2.0. The first number is the median of 25 openings, from macOS reporting the shortcut to the panel on the screen. The last one is an average over five idle minutes.</sub>
+<sub>The size is that of version 0.4.1, the rest was measured on an M4 with 0.2.0. The first number is the median of 25 openings, from macOS reporting the shortcut to the panel on the screen. The last one is an average over five idle minutes.</sub>
 
 ## Launch
 
