@@ -210,8 +210,29 @@ __attribute__((constructor)) static void draw_fine(void) {
     g_scale = (CGFloat (*)(NSWindow *, SEL))method_setImplementation(class_getInstanceMethod(NSWindow.class, @selector(backingScaleFactor)), (IMP)fine_scale);
 }
 
+static NSDictionary *(*g_shadow)(NSWindow *, SEL);
+
+/// The panel's shadow without the two lines macOS draws around a dark window with it, a black one outside and
+/// a light one inside. The glass has an edge of its own.
+static NSDictionary *soft_shadow(NSWindow *self, SEL _cmd) {
+    NSMutableDictionary *shadow = [g_shadow(self, _cmd) mutableCopy];
+    for (NSString *line in @[@"RimDensityActive", @"RimDensityInactive", @"InnerRimDensityActive", @"InnerRimDensityInactive"])
+        shadow[[@"com.apple.WindowShadow" stringByAppendingString:line]] = @0;
+    return shadow;
+}
+
+/// AppKit has no setting for these lines. Should a macOS come without this method, they are simply back.
+static void soften_shadow(NSPanel *panel) {
+    SEL name = NSSelectorFromString(@"shadowParameters");
+    Method method = class_getInstanceMethod(panel.class, name);
+    if (!method || ![panel isMemberOfClass:objc_getClass("UiPanel")]) return;
+    g_shadow = (NSDictionary *(*)(NSWindow *, SEL))method_getImplementation(method);
+    if (class_addMethod(panel.class, name, (IMP)soft_shadow, method_getTypeEncoding(method))) [panel invalidateShadow];
+}
+
 static void prepare_panel(NSPanel *panel) {
     g_panel = panel;
+    soften_shadow(panel);
     // The ui package keeps AppKit's 250 ms fade when a panel hides, and has no setting for it.
     panel.animationBehavior = NSWindowAnimationBehaviorNone;
     // In every Space, as the ui package sets it, macOS loses a hidden panel once an app leaves full screen.
