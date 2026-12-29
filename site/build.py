@@ -6,7 +6,7 @@ ROOT = HERE.parent
 OUT = ROOT / "build/site"
 sys.path.insert(0, str(ROOT / "art"))
 VERSION = (ROOT / "VERSION").read_text().strip()
-REPO = "https://github.com/vladskrypchenko/blouncher"
+REPO = "https://github.com/vladskrypchenko/Blood-Launcher"
 
 
 def picture():

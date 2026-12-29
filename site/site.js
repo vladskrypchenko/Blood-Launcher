@@ -74,7 +74,7 @@ const THINGS = [
   go("With the lid closed: 2 hours", "laptop", "#awake", ["caffeine lid", "awake lid"]), go("With the lid closed: until I turn it off", "laptop", "#awake", ["caffeine lid", "awake lid"]),
   go("Clipboard history", "clip", "#clipboard", ["paste", "copy"]), go("Dictation", "mic", "#speak", ["voice", "speak"]), go("Speak in English", "bubble", "#speak", ["translate"]), go("Speak in Ukrainian", "bubble", "#speak", ["translate"]),
   go("Settings", "gear", "#settings", ["preferences"]),
-  go("Download Blouncher", "down", "/download", ["install", "get"]), go("Twitter", "bird", "https://x.com/vladskrypchenko", ["x", "vlad"]), go("GitHub", "term", "https://github.com/vladskrypchenko/blouncher", ["source", "code"]),
+  go("Download Blouncher", "down", "/download", ["install", "get"]), go("Twitter", "bird", "https://x.com/vladskrypchenko", ["x", "vlad"]), go("GitHub", "term", "https://github.com/vladskrypchenko/Blood-Launcher", ["source", "code"]),
 ];
 
 // The same as in src/items.blood. Tiers are 1000 apart: prefix, word start, substring, subsequence.
