@@ -3,9 +3,10 @@
 #import <objc/runtime.h>
 #include "mac.h"
 
-/// The slots of prefs.blood: the apps, the clipboard history, dictation, the selected text, its history, then the languages to translate into.
+/// The slots of prefs.blood: the apps, the clipboard history, dictation, the selected text, its history, then the languages to translate into,
+/// then the apps and commands of marks.blood.
 /// Two more are held while recording speech.
-enum { SLOTS = 15, SLOT_VOICE = 2, SLOT_TARGETS = 5, KEY_ENTER = 100, KEY_ESCAPE = 101, KEY_SIGN = 'blnc' };
+enum { SLOTS = 47, SLOT_VOICE = 2, SLOT_TARGETS = 5, SLOT_MARKS = 15, KEY_ENTER = 100, KEY_ESCAPE = 101, KEY_SIGN = 'blnc' };
 /// A key held longer than this ends the recording of speech when it is let go.
 static const double HOLD_S = 0.4;
 
@@ -23,6 +24,7 @@ static OSStatus on_key(EventHandlerCallRef next, EventRef event, void *context) 
     if (key.id == KEY_ENTER || key.id == KEY_ESCAPE) { if (down) voice_tell(key.id == KEY_ENTER ? VOICE_ENTER : VOICE_ESCAPE, nil, nil); return noErr; }
     static const uint32_t CODES[SLOT_TARGETS] = { CODE_APPS, CODE_CLIPS, 0, CODE_TEXT, CODE_TEXTS };
     if (key.id < SLOT_TARGETS && key.id != SLOT_VOICE) { if (down) choose_code(CODES[key.id]); return noErr; }
+    if (key.id >= SLOT_MARKS) { if (down) choose_code(CODE_MARK + key.id - SLOT_MARKS); return noErr; }
     // 0 is to dictate, and the languages follow.
     NSString *which = @(key.id == SLOT_VOICE ? 0 : key.id - SLOT_TARGETS + 1).stringValue;
     if (down) { g_down_at = GetEventTime(event); voice_tell(VOICE_KEY, which, nil); }
@@ -72,7 +74,7 @@ void keys_set_target(uint64_t slot, const uint8_t *bytes, size_t len) {
     @autoreleasepool { if (slot < SLOTS) g_keys[slot].title = len ? text(bytes, len) : nil; }
 }
 
-NSString *keys_target(uint64_t slot) { return slot >= SLOT_TARGETS && slot < SLOTS ? g_keys[slot].title : nil; }
+NSString *keys_target(uint64_t slot) { return slot >= SLOT_TARGETS && slot < SLOT_MARKS ? g_keys[slot].title : nil; }
 
 /// Takes ↵ and Esc from every app while they mean something to dictation.
 void voice_hold(uint64_t enter, uint64_t escape) {

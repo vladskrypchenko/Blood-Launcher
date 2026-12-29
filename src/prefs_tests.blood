@@ -47,15 +47,15 @@ test "a page asks for the user only when something it is for doesn't work" {
 test "a new hotkey has to be free and hard to press by chance" {
     let s = Settings {}
     let new = Chord { code: 8, mods: 2304 }
-    assert judged(PRESSED_CHORD, new, 0, s).0 == .Some(new)
-    assert judged(PRESSED_CHORD, CHORDS[0], 0, s).0 == .Some(CHORDS[0])
-    assert judged(PRESSED_CHORD, CHORDS[1], 0, s).0 == .None && std.text.contains(judged(PRESSED_CHORD, CHORDS[1], 0, s).1, "Clipboard history")
-    assert std.text.contains(judged(PRESSED_CHORD, TARGETS[1].key, 0, s).1, "Українська")
-    assert judged(PRESSED_WEAK, new, 0, s).0 == .None && judged(PRESSED_RESERVED, new, 0, s).0 == .None
-    assert judged(PRESSED_ESCAPE, new, SLOT_TARGETS, s).0 == .Some(TARGETS[0].key)
+    assert judged(PRESSED_CHORD, new, 0, s, Marks {}).0 == .Some(new)
+    assert judged(PRESSED_CHORD, CHORDS[0], 0, s, Marks {}).0 == .Some(CHORDS[0])
+    assert judged(PRESSED_CHORD, CHORDS[1], 0, s, Marks {}).0 == .None && std.text.contains(judged(PRESSED_CHORD, CHORDS[1], 0, s, Marks {}).1, "Clipboard history")
+    assert std.text.contains(judged(PRESSED_CHORD, TARGETS[1].key, 0, s, Marks {}).1, "Українська")
+    assert judged(PRESSED_WEAK, new, 0, s, Marks {}).0 == .None && judged(PRESSED_RESERVED, new, 0, s, Marks {}).0 == .None
+    assert judged(PRESSED_ESCAPE, new, SLOT_TARGETS, s, Marks {}).0 == .Some(TARGETS[0].key)
     // Any number of actions may be left without a hotkey.
     s.set_chord(0, Chord {})
-    assert judged(PRESSED_BACKSPACE, new, 1, s).0 == .Some(Chord {})
+    assert judged(PRESSED_BACKSPACE, new, 1, s, Marks {}).0 == .Some(Chord {})
 }
 
 test "the way to allow pasting is told with the names macOS gives" {

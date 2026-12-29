@@ -1,0 +1,118 @@
+/// What the user added to an app or a command: other names it is found by, and a hotkey that opens it.
+namespace blouncher
+
+const MOST_MARKS: u64 = 32
+/// Their hotkeys come after those of the settings, matched in keys.m.
+const SLOT_MARKS: u64 = 15
+
+/// `key` is that of the item. An app that is gone keeps its mark, as it keeps its pin.
+struct Mark { key: str, aliases: Vec<str> = [], chord: Chord = Chord {} }
+
+/// Kept in config.toml, except those that say nothing yet.
+struct Marks { list: Vec<Mark> = [] }
+
+fn Marks.at(m: Marks, key: str) -> Option<u64> {
+    for i in 0..m.list.len() { if m.list[i].key == key { return .Some(i) } }
+    .None
+}
+
+/// Finds the mark of `key` or adds one. Returns nothing when there is no room.
+fn Marks.add(mut m: Marks, key: str) -> Option<u64> {
+    if m.at(key) is .Some(at) { return .Some(at) }
+    if m.list.len() >= MOST_MARKS { return .None }
+    m.list.push(Mark { key: key.clone() })
+    .Some(m.list.len() - 1)
+}
+
+/// Lets go of the marks that say nothing.
+fn Marks.tidy(mut m: Marks) {
+    let rest: Vec<Mark> = []
+    for each in m.list { if each.aliases.len() > 0 || each.chord.is_set() { rest.push(each.clone()) } }
+    m.list = rest
+}
+
+fn Marks.chord(m: Marks, slot: u64) -> Chord { if slot >= SLOT_MARKS && slot - SLOT_MARKS < m.list.len() { m.list[slot - SLOT_MARKS].chord } else { Chord {} } }
+
+/// The hotkey that opens the item: one set in the table of apps, or for some commands one of the settings.
+fn slot_of(key: str, s: Settings, m: Marks) -> Option<u64> {
+    let at = m.at(key)
+    if at is .Some(i) && m.list[i].chord.is_set() { return .Some(SLOT_MARKS + i) }
+    match key { "clips" => return .Some(1), "voice" => return .Some(SLOT_VOICE), "text" => return .Some(SLOT_TEXT), "texts" => return .Some(SLOT_TEXTS), _ => {} }
+    for i in 0..s.count { if key == "voice.${TONGUES[s.targets[i].tongue].code}" { return .Some(SLOT_TARGETS + i) } }
+    if at is .Some(i) { .Some(SLOT_MARKS + i) } else { .None }
+}
+
+/// The parts of the table of apps.
+@derive(Copy, Eq)
+enum Section { Own, Apps, Commands }
+
+/// A row of that table. `symbol` is empty for an app, which has an icon.
+struct Listed { key: str, name: str, symbol: str = "", part: Section = .Apps }
+
+/// Everything that can have aliases and a hotkey: `first`, then what has any, then the rest.
+fn table_of(items: Vec<Item>, marks: Marks, s: Settings, first: str) -> Vec<Listed> {
+    let own: Vec<str> = []
+    if first.len() > 0 { own.push(first.clone()) }
+    for each in marks.list { if each.key != first && (each.aliases.len() > 0 || each.chord.is_set()) { own.push(each.key.clone()) } }
+    let out: Vec<Listed> = []
+    for key in own {
+        // An app that is gone is known by its key only.
+        let row = Listed { key: key.clone(), name: key_title(key, s), part: .Own }
+        for item in items { if item.key == key { row = Listed { part: .Own, ..listed_of(item, s) } } }
+        out.push(row)
+    }
+    for part in [Section.Apps, Section.Commands] {
+        for item in items {
+            if (item.action == .Open) != (part == .Apps) || item.action == .Update || own.contains(item.key) { continue }
+            out.push(Listed { part, ..listed_of(item, s) })
+        }
+    }
+    out
+}
+
+priv fn listed_of(item: Item, s: Settings) -> Listed {
+    let name = if item.action is .Prefs(.Some(_)) { "${s.ui.say("Settings", "Параметри", "Настройки")}: ${item.name}" } else { item.name.clone() }
+    Listed { key: item.key.clone(), name, symbol: item.symbol.clone() }
+}
+
+/// Whether the row is what is looked for, by its name or by an alias.
+fn Listed.fits(row: Listed, find: str, marks: Marks) -> bool {
+    let words = std.text.lower(std.text.trim(find))
+    if words.len() == 0 || std.text.contains(std.text.lower(row.name), words) { return true }
+    if marks.at(row.key) is .Some(i) { for a in marks.list[i].aliases { if std.text.contains(std.text.lower(a), words) { return true } } }
+    false
+}
+
+/// Gives every item the names the user has for it.
+fn Marks.name(m: Marks, mut items: Vec<Item>) {
+    for item in mut items { if m.at(item.key) is .Some(at) { item.aliases = m.list[at].aliases.clone() } }
+}
+
+/// The names in `text`, which has commas between them.
+fn aliases_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in std.text.split(text, ",") {
+        let name = plain_name(part)
+        if name.len() > 0 && !has_name(out, name) { out.push(name) }
+    }
+    out
+}
+
+/// Without blanks around it and with single ones inside.
+fn plain_name(text: str) -> str { std.text.join(std.text.split_whitespace(text), " ") }
+
+fn has_name(list: Vec<str>, name: str) -> bool {
+    for each in list { if std.text.lower(each) == std.text.lower(name) { return true } }
+    false
+}
+
+/// What the item is called when only its key is known.
+fn key_title(key: str, s: Settings) -> str {
+    if std.text.starts_with(key, "/") {
+        let parts = std.text.split(key, "/")
+        let name = parts[parts.len() - 1].clone()
+        return if std.text.ends_with(name, ".app") { name[..(name.len() - 4)].clone() } else { name }
+    }
+    for item in commands(true, s) { if item.key == key { return item.name.clone() } }
+    key.clone()
+}

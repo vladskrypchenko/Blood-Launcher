@@ -1,7 +1,7 @@
 /// How the settings look: a window with pages at its left and cards of rows at its right.
 namespace blouncher
 
-const PREFS_W: f32 = 720.0
+const PREFS_W: f32 = 820.0
 const PREFS_H: f32 = 520.0
 const SIDE_W: f32 = 196.0
 
@@ -36,6 +36,8 @@ enum PrefMsg {
     /// Waits for a new hotkey for this slot, or no longer.
     Record(u64)
     Remove(u64)
+    /// The same for a row of the table of apps.
+    Key(u64)
     /// Keeps the key that is on the clipboard.
     Keep(Service)
     Check(Service)
@@ -50,6 +52,8 @@ priv fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
 const INK: u32 = 0xf5f5f7
 const INK_2: u32 = 0x9a9aa0
 const INK_3: u32 = 0x6e6e74
+/// A card.
+const GROUND: u32 = 0x2c2c30
 const AMBER: u32 = 0xffb340
 const GREEN: u32 = 0x30d158
 
@@ -104,17 +108,20 @@ priv fn toggle(mut v: ui.View<Msg>, on: bool, msg: PrefMsg) {
 }
 
 /// A hotkey as key caps, the place where one is awaited, or an offer to set one.
-priv fn chord_button(mut v: ui.View<Msg>, p: Prefs, slot: u64, l: Lang) {
-    let taken = (p.known.taken >> slot) & 1 == 1
+priv fn chord_button(mut v: ui.View<Msg>, p: Prefs, slot: u64, l: Lang) { chord_place(mut v, p, slot, .Record(slot), l.say("Set shortcut", "Задати сполучення", "Задать сочетание"), 0x505056, l) }
+
+/// `offer` is what it says without a hotkey, in a frame of the color `frame`.
+priv fn chord_place(mut v: ui.View<Msg>, p: Prefs, slot: u64, msg: PrefMsg, offer: str, frame: u32, l: Lang) {
+    let taken = p.known.holds(slot)
     let waits = p.recording == .Some(slot)
     let name = if slot < p.names.len() { p.names[slot].clone() } else { "" }
     if waits || name.len() == 0 {
-        let open = v.style(ui.Style { hover_bg: .Some(rgb(0x37373b)), radius: 7.0, corners: .Squircle, border_w: 1.0, border: .Some(rgb(if waits { INK } else { 0x505056 })), pad: ui.Insets.xy(10.0, 0.0) })
-        let ink = inked(mut v, 13.0, ui.FACE_REGULAR, if waits { INK } else { INK_2 })
+        let open = v.style(ui.Style { hover_bg: .Some(rgb(0x37373b)), radius: 7.0, corners: .Squircle, border_w: 1.0, border: .Some(rgb(if waits { INK } else { frame })), pad: ui.Insets.xy(10.0, 0.0) })
+        let ink = inked(mut v, 13.0, ui.FACE_REGULAR, if waits { INK } else if frame == GROUND { INK_3 } else { INK_2 })
         v.row("chord", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, style: open }) { mut v =>
-            v.text("text", if waits { l.say("Press the shortcut", "Натисни сполучення", "Нажми сочетание") } else { l.say("Set shortcut", "Задати сполучення", "Задать сочетание") }, ink)
+            v.text("text", if waits { l.say("Press the shortcut", "Натисни сполучення", "Нажми сочетание") } else { offer.clone() }, ink)
         }
-        v.on_click(.Pref(.Record(slot)))
+        v.on_click(.Pref(msg))
         return
     }
     let cap = v.style(ui.Style { bg: .Some(rgb(0x45454a)), radius: 6.0, corners: .Squircle, pad: ui.Insets.xy(8.0, 0.0) })
@@ -124,7 +131,7 @@ priv fn chord_button(mut v: ui.View<Msg>, p: Prefs, slot: u64, l: Lang) {
     v.row("chord", ui.Box { w: .Hug, h: .Fixed(30.0), gap: 4.0, align: .Center, style: shape }) { mut v =>
         for i in 0..parts.len() { v.row_ix(i, ui.Box { w: .Hug, h: .Fill, align: .Center, style: cap }) { mut v => v.text("key", parts[i], ink) } }
     }
-    v.on_click(.Pref(.Record(slot)))
+    v.on_click(.Pref(msg))
 }
 
 /// A row of a card: what it is, a few words about it, and what sets it.
@@ -140,14 +147,18 @@ priv fn setting(mut v: ui.View<Msg>, key: str, title: str, hint: str, warns: boo
     }
 }
 
+/// What there is to say about a hotkey, or `hint`.
+priv fn about_chord(p: Prefs, slot: u64, hint: str, l: Lang) -> str {
+    if p.note_at == slot && p.note.len() > 0 { p.note.clone() }
+    else if p.recording == .Some(slot) { l.say("⌫ no shortcut, Esc cancel", "⌫ без сполучення, Esc скасувати", "⌫ без сочетания, Esc отменить") }
+    else if p.known.holds(slot) { l.say("Another app holds this shortcut", "Це сполучення тримає інша програма", "Это сочетание держит другая программа") }
+    else { hint.clone() }
+}
+
 priv fn hotkey(mut v: ui.View<Msg>, key: str, title: str, hint: str, p: Prefs, slot: u64, l: Lang) {
-    let taken = (p.known.taken >> slot) & 1 == 1
+    let taken = p.known.holds(slot)
     let noted = p.note_at == slot && p.note.len() > 0
-    let about = if noted { p.note.clone() }
-        else if p.recording == .Some(slot) { l.say("⌫ no shortcut, Esc cancel", "⌫ без сполучення, Esc скасувати", "⌫ без сочетания, Esc отменить") }
-        else if taken { l.say("Another app holds this shortcut", "Це сполучення тримає інша програма", "Это сочетание держит другая программа") }
-        else { hint.clone() }
-    setting(mut v, key, title, about, noted || taken) { mut v =>
+    setting(mut v, key, title, about_chord(p, slot, hint, l), noted || taken) { mut v =>
         chord_button(mut v, p, slot, l)
         if slot >= SLOT_TARGETS { icon_button(mut v, "remove", "xmark", .Remove(slot - SLOT_TARGETS)) }
     }
@@ -201,7 +212,7 @@ priv fn draw_key(mut v: ui.View<Msg>, p: Prefs, x: Service, l: Lang) {
     let state = if x == .Claude { p.known.claude } else { p.known.soniox }
     let missing = state == KEY_NONE || state == KEY_BAD
     let hint = if p.offer.len() > 0 { l.say("On the clipboard: ${p.offer}", "У буфері: ${p.offer}", "В буфере: ${p.offer}") }
-        else if p.note.len() > 0 && p.note_at == SLOTS { p.note.clone() }
+        else if p.note.len() > 0 && p.note_at == NOTE_KEY { p.note.clone() }
         else if state == KEY_NONE { l.say("Copy a key on the website and come back: it is picked up by itself", "Скопіюй ключ на сайті й повернись: він підхопиться сам", "Скопируй ключ на сайте и вернись: он подхватится сам") }
         else if state == KEY_BAD { l.say("The key was not accepted. Copy a new one", "Ключ не підійшов. Скопіюй новий", "Ключ не подошёл. Скопируй новый") }
         else if state == KEY_CHECKING { l.say("Checking…", "Перевіряю…", "Проверяю…") }
@@ -274,6 +285,101 @@ priv fn draw_dictation(mut v: ui.View<Msg>, p: Prefs, s: Settings) {
     }
 }
 
+/// A row that opens a menu of what can be added.
+priv fn add_row(mut v: ui.View<Msg>, title: str, what: Picking) {
+    let look = v.style(ui.Style { hover_bg: .Some(rgb(0x343438)), radius: 12.0, corners: .Squircle, pad: ui.Insets.xy(16.0, 0.0) })
+    let ink = inked(mut v, 14.0, ui.FACE_REGULAR, INK)
+    v.row("add", ui.Box { h: .Fixed(46.0), gap: 8.0, align: .Center, style: look }) { mut v =>
+        v.system_symbol("plus", "plus", 18.0, 13.0, 0u8, .Color { color: rgb(INK) })
+        v.text("text", title, ink)
+    }
+    v.on_click(.Pref(.Choose(what)))
+}
+
+priv fn table_id() -> ui.Id { ui.key("prefs").child("page").child("body.apps") }
+
+/// The field that looks through the table of apps.
+fn find_id() -> ui.Id { table_id().child("top").child("box").child("find") }
+
+/// The field with the aliases of the item under `key`, which is the first of the table.
+fn aliases_id(key: str, turn: u64) -> ui.Id { table_id().child("rows.$turn").child("part.0").child("card").child("row.$key").child("aliases") }
+
+const ALIASES_W: f32 = 160.0
+const KEYS_W: f32 = 140.0
+
+/// All apps and commands, each with its aliases and its hotkey.
+priv fn draw_table(mut v: ui.View<Msg>, p: Prefs, s: Settings, marks: Marks) {
+    let l = s.ui
+    let dim = inked(mut v, 12.0, ui.FACE_MEDIUM, INK_2)
+    let amber = inked(mut v, 12.0, ui.FACE_MEDIUM, AMBER)
+    let tray = v.style(ui.Style { bg: .Some(rgb(0x19191b)), radius: 9.0, corners: .Squircle })
+    let sought = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(rgb(if p.find.len() > 0 { INK } else { INK_2 })), bg: .Some(ui.Color.clear()) })
+    v.col("top", ui.Box { w: .Fill, h: .Hug, gap: 12.0, pad: ui.Insets { left: 24.0, top: 4.0, right: 24.0, bottom: 14.0 } }) { mut v =>
+        v.row("box", ui.Box { h: .Fixed(32.0), gap: 6.0, align: .Center, style: tray, pad: ui.Insets { left: 10.0, right: 10.0 } }) { mut v =>
+            v.system_symbol("glass", "magnifyingglass", 18.0, 12.0, 0u8, .Color { color: rgb(INK_2) })
+            v.field("find", l.say("Find an app or command", "Знайти програму або команду", "Найти приложение или команду"), p.find, ui.FieldSpec { h: .Fixed(28.0), style: sought }, { move text => .PrefsFind(text) })
+            v.on_key(.Escape, ui.Mods {}, if p.find.len() > 0 { .PrefsFind("") } else { .Pref(.Close) })
+            v.on_key(.Down, ui.Mods {}, .Pref(.Step(1)))
+            v.on_key(.Up, ui.Mods {}, .Pref(.Step(-1)))
+        }
+        if p.note_at == NOTE_MARKS && p.note.len() > 0 { v.row("note", ui.Box { pad: ui.Insets { left: 16.0 } }) { mut v => v.text("text", p.note, amber) } }
+        else {
+            v.row("head", ui.Box { gap: 12.0, pad: ui.Insets { left: 16.0, right: 12.0 } }) { mut v =>
+                v.text_box("name", l.say("Name", "Назва", "Название"), .Fill, .Hug, dim)
+                v.text_box("aliases", l.say("Aliases, with commas", "Аліаси через кому", "Алиасы через запятую"), .Fixed(ALIASES_W), .Hug, dim)
+                v.text_box("keys", l.say("Shortcut", "Сполучення", "Сочетание"), .Fixed(KEYS_W), .Hug, dim)
+            }
+        }
+    }
+    v.scroll("rows.${p.turn}", ui.Box { w: .Fill, h: .Fill, gap: 18.0, pad: ui.Insets { left: 24.0, right: 24.0, bottom: 24.0 } }) { mut v =>
+        let any = false
+        for part in [Section.Own, Section.Apps, Section.Commands] {
+            let rows: Vec<u64> = []
+            for i in 0..p.table.len() { if p.table[i].part == part && p.table[i].fits(p.find, marks) { rows.push(i) } }
+            if rows.len() == 0 { continue }
+            any = true
+            let head = match part { .Own => l.say("Yours", "Твої", "Твои"), .Apps => l.say("Apps", "Програми", "Приложения"), .Commands => l.say("Commands", "Команди", "Команды") }
+            card(mut v, match part { .Own => "part.0", .Apps => "part.1", .Commands => "part.2" }, head) { mut v =>
+                for n in 0..rows.len() {
+                    if n > 0 { split_line(mut v, "line.$n") }
+                    draw_listed(mut v, p, s, marks, rows[n])
+                }
+            }
+        }
+        if !any { v.row("none", ui.Box { pad: ui.Insets { left: 16.0, top: 8.0 } }) { mut v => v.text("text", l.say("Nothing found", "Нічого не знайдено", "Ничего не найдено"), dim) } }
+    }
+}
+
+priv fn draw_listed(mut v: ui.View<Msg>, p: Prefs, s: Settings, marks: Marks, i: u64) {
+    let l = s.ui
+    let row = p.table[i].clone()
+    let label = inked(mut v, 13.0, ui.FACE_REGULAR, INK)
+    let slot = slot_of(row.key, s, marks) ?? NO_SLOT
+    // While a hotkey is awaited or was refused, the reason stands where the aliases are.
+    let waits = p.recording == .Some(slot)
+    let noted = p.note_at == slot && p.note.len() > 0
+    let small = inked(mut v, 11.0, ui.FACE_REGULAR, if noted || !waits { AMBER } else { INK_2 })
+    let names = if p.typed_for == row.key { p.typed.clone() } else if marks.at(row.key) is .Some(at) { std.text.join(marks.list[at].aliases, ", ") } else { "" }
+    // The hint takes the color of the text, and must not look like an alias.
+    let plain = ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), radius: 7.0, corners: .Squircle, pad: ui.Insets.xy(8.0, 0.0) }
+    let input = v.style(if names.len() > 0 { ui.Style { color: .Some(rgb(INK)), bg: .Some(rgb(0x1f1f22)), ..plain } } else { ui.Style { color: .Some(rgb(INK_3)), bg: .Some(rgb(GROUND)), hover_bg: .Some(rgb(0x37373b)), ..plain } })
+    let add = l.say("Add", "Додати", "Добавить")
+    v.row("row.${row.key}", ui.Box { h: .Fixed(42.0), gap: 12.0, align: .Center, pad: ui.Insets { left: 12.0, right: 12.0 } }) { mut v =>
+        v.row("what", ui.Box { w: .Fill, h: .Fill, gap: 10.0, align: .Center }) { mut v =>
+            if row.symbol.len() > 0 { v.system_symbol("icon", row.symbol, 24.0, 14.0, 0u8, .Color { color: rgb(INK_2) }) }
+            else if p.pictures.get(row.key) is .Some(at) { v.image("icon", ui.Size { w: 24.0, h: 24.0 }, at.image) }
+            else { v.spacer("icon", .Fixed(24.0), .Fixed(24.0)) }
+            v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+                v.text_box("name", row.name, .Fill, .Fixed(18.0), label)
+                if !waits && !noted && p.known.holds(slot) { v.text_box("taken", l.say("Held by another app", "Зайняла інша програма", "Занято другой программой"), .Fill, .Fixed(15.0), small) }
+            }
+        }
+        if waits || noted { v.text_box("about", about_chord(p, slot, "", l), .Fixed(ALIASES_W), .Hug, small) }
+        else { v.field("aliases", add, names, ui.FieldSpec { w: .Fixed(ALIASES_W), h: .Fixed(28.0), style: input }, { move text => .Aliases(i, text) }) }
+        v.row("keys", ui.Box { w: .Fixed(KEYS_W), h: .Fill, align: .Center }) { mut v => chord_place(mut v, p, slot, .Key(i), add, GROUND, l) }
+    }
+}
+
 priv fn draw_translation(mut v: ui.View<Msg>, p: Prefs, s: Settings) {
     let l = s.ui
     card(mut v, "targets", l.say("Translation: speak as you like, get a finished text in that language", "Переклад: говори, як зручно, вставиться готовий текст тією мовою", "Перевод: говори как удобно, вставится готовый текст на том языке")) { mut v =>
@@ -283,13 +389,7 @@ priv fn draw_translation(mut v: ui.View<Msg>, p: Prefs, s: Settings) {
             split_line(mut v, "line.$i")
         }
         if s.count < MOST_TARGETS {
-            let look = v.style(ui.Style { hover_bg: .Some(rgb(0x343438)), radius: 12.0, corners: .Squircle, pad: ui.Insets.xy(16.0, 0.0) })
-            let ink = inked(mut v, 14.0, ui.FACE_REGULAR, INK)
-            v.row("add", ui.Box { h: .Fixed(46.0), gap: 8.0, align: .Center, style: look }) { mut v =>
-                v.system_symbol("plus", "plus", 18.0, 13.0, 0u8, .Color { color: rgb(INK) })
-                v.text("text", l.say("Add language", "Додати мову", "Добавить язык"), ink)
-            }
-            v.on_click(.Pref(.Choose(.Target)))
+            add_row(mut v, l.say("Add language", "Додати мову", "Добавить язык"), .Target)
             split_line(mut v, "b")
         }
         draw_model(mut v, p, s, l.say("Translation model", "Модель для перекладу", "Модель для перевода"), l.say("For speech and for selected text", "Для мовлення й виділеного тексту", "Для речи и выделенного текста"), .Model)
@@ -435,7 +535,7 @@ priv fn draw_access(mut v: ui.View<Msg>, p: Prefs, s: Settings) {
     }
 }
 
-fn draw_prefs(p: Prefs, s: Settings, f: FileView, n: News, mut v: ui.View<Msg>) {
+fn draw_prefs(p: Prefs, s: Settings, marks: Marks, f: FileView, n: News, mut v: ui.View<Msg>) {
     let l = s.ui
     let ground = v.style(ui.Style { bg: .Some(rgb(0x212124)) })
     let side = v.style(ui.Style { bg: .Some(rgb(0x19191b)) })
@@ -478,9 +578,11 @@ fn draw_prefs(p: Prefs, s: Settings, f: FileView, n: News, mut v: ui.View<Msg>) 
         }
         v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.row("title", ui.Box { h: .Fixed(52.0), align: .Center, pad: ui.Insets { left: 24.0 } }) { mut v => v.text("text", p.page.title(l), title) }
+            if p.page == .Apps { v.col("body.apps", ui.Box { w: .Fill, h: .Fill, style: turn }) { mut v => draw_table(mut v, p, s, marks) }; return }
             v.scroll("body.${p.page.id()}", ui.Box { w: .Fill, h: .Fill, style: turn, gap: 18.0, pad: ui.Insets { left: 24.0, top: 4.0, right: 24.0, bottom: 24.0 } }) { mut v =>
                 match p.page {
                     .General => draw_general(mut v, p, s, f, n)
+                    .Apps => {}
                     .Dictation => draw_dictation(mut v, p, s)
                     .Texts => draw_texts(mut v, p, s)
                     .Accounts => draw_accounts(mut v, p, s)

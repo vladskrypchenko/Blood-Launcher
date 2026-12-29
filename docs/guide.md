@@ -34,6 +34,8 @@ To change one, click it in the settings and press the new keys. <kbd>⌫</kbd> l
 
 Shortcuts with <kbd>⌘</kbd> work in any keyboard layout.
 
+Any app or command can have a shortcut too, see [Aliases and shortcuts of apps](#aliases-and-shortcuts-of-apps).
+
 ## The settings file
 
 Everything in the settings window is also in `~/.config/blouncher/config.toml`, for you or an AI agent to edit. Each setting is explained there, with what it can be.
@@ -63,6 +65,26 @@ A build of your own that isn't signed with a certificate opens the download page
 ## Search
 
 Each launch is remembered together with what you typed. For the same letters, or the first of them, that app comes first next time, and unused ones fade. The last 500 queries are kept.
+
+## Aliases and shortcuts of apps
+
+Call an app what you like: with the alias `terminal`, Ghostty comes up when you type "terminal". Open an app from anywhere with a shortcut of its own, for example <kbd>⌥</kbd> <kbd>G</kbd>. Both work for commands too, up to 32 apps and commands in all.
+
+**Settings → Apps** is a table of all apps and commands, with a column for aliases and one for shortcuts. Those that have any come first, and the field above finds the rest. Several aliases go in one field, with commas between them. Clear the field to remove them. Click a shortcut and press <kbd>⌫</kbd> to remove it.
+
+From the panel, select the app, press <kbd>⌘</kbd> <kbd>K</kbd> and choose **Add alias…** or **Set shortcut…**.
+
+From the third letter of an alias, or when all of it is typed, its app comes first, even before an app with that very name. With one or two letters it is a name like any other. The app keeps its own name as well.
+
+In the settings file these are `[aliases]` and `[app_shortcuts]`:
+
+```toml
+[aliases]
+"/Applications/Ghostty.app" = ["terminal", "term"]
+
+[app_shortcuts]
+"/Applications/Ghostty.app" = "opt+g"
+```
 
 ## Mini mode
 

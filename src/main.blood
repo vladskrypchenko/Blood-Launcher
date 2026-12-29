@@ -45,6 +45,12 @@ const CODE_LOOK: u32 = 43
 const CODE_CONFIG: u32 = 44
 const CODE_UPDATE: u32 = 45
 const CODE_RATES: u32 = 46
+/// And the place of a mark, whose hotkey was pressed.
+const CODE_MARK: u32 = 50
+
+/// How many icons of the table of apps are readied between two frames, and how many in all: the ui package holds 256.
+const ICONS_AT_ONCE: u64 = 8
+const MOST_ICONS: u64 = 150
 const CODE_PICK: u32 = 100
 
 // Where a menu opens, matched in mac.m.
@@ -59,7 +65,7 @@ enum Screen { Apps, Clips, Texts, Work }
 
 /// What can be done with an app or a command of the list.
 @derive(Copy, Eq)
-enum ItemAct { Run, Pin, Up, Down, Reveal }
+enum ItemAct { Run, Pin, Up, Down, Alias, Key, Reveal }
 
 enum Msg {
     Toggle(Screen)
@@ -87,6 +93,11 @@ enum Msg {
     Text(TextMsg)
     Work(WorkMsg)
     Pref(PrefMsg)
+    /// The aliases of a mark as they are typed.
+    Aliases(u64, str)
+    PrefsFind(str)
+    /// The settings window got the keyboard or lost it.
+    PrefsFocus(bool)
     Pipe
     Beat
     /// Unfolds the panel, or folds it.
@@ -118,6 +129,7 @@ struct State {
     rates: Rates
     usage: Usage = Usage {}
     pins: Pins = Pins {}
+    marks: Marks = Marks {}
     /// What just happened, shown under the list of apps.
     note: str = ""
     clips: Clips
@@ -173,7 +185,7 @@ fn refresh(mut s: State) needs { std.sys.Fs, Mac, Place, Clip, Board, Facts, Ax 
     s.results = listed(s.query, s.items, s.usage, s.pins, s.awake != .Off, s.world.now, if s.answer is .Some(_) { ROWS - CARD_ROWS } else { ROWS })
     s.selected = 0
     // An app that is called just so is meant more likely.
-    s.on_answer = s.answer is .Some(_) && !(s.results.len() > 0 && std.text.lower(s.items[s.results[0]].name) == std.text.lower(std.text.trim(s.query)))
+    s.on_answer = s.answer is .Some(_) && !(s.results.len() > 0 && s.items[s.results[0]].is_called(s.query))
     s.note = ""
     s.shuffles = false
 }
@@ -191,6 +203,7 @@ fn reload(mut s: State) needs { std.sys.Fs, Mac } {
     s.items = scan(s.home)
     for item in move commands(Mac.has_lid() == 1, s.settings) { s.items.push(move item) }
     if s.news.state != UPDATE_NONE { s.items.push(update_item(s.news.version, s.settings.ui)) }
+    s.marks.name(mut s.items)
 }
 
 fn field_id() -> ui.Id { ui.key("root").child("main").child("bar").child("query") }
@@ -282,7 +295,7 @@ fn take_selected(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac, 
 fn take_answer(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask } {
     s.voice.take_answer()
     let loads = s.settings.model.is_here() && (Ask.packs_percent() != s.prefs.known.packs || packs_fault() != s.prefs.packs_why)
-    if (s.codex.listen() || loads) && s.prefs.open { s.prefs.refresh(s.settings, s.codex) }
+    if (s.codex.listen() || loads) && s.prefs.open { s.prefs.refresh(s.settings, s.marks, s.codex) }
     let now = Mac.now()
     if s.work.take(s.settings, s.folder, now) is .Some(done) {
         s.texts.log.add(done)
@@ -310,8 +323,9 @@ fn show_prefs(mut s: State, page: Option<Page>) needs { std.sys.Fs, Mac, Place, 
         for line in std.text.lines(reply(Host.steps())) { s.prefs.steps.push(line.clone()) }
     }
     if page is .Some(at) { s.prefs.page = at }
+    if s.prefs.page == .Apps { list_apps(mut s, ""); s.prefs.aim = .Some(find_id()) }
     s.codex.look("${s.folder}/claude")
-    s.prefs.refresh(s.settings, s.codex)
+    s.prefs.refresh(s.settings, s.marks, s.codex)
     Host.front()
 }
 
@@ -320,6 +334,9 @@ fn close_prefs(mut s: State) needs { std.sys.Fs, Mac, Db, Host, Ask } {
     if !s.prefs.open { return }
     if s.prefs.recording is .Some(_) { Host.record(0) }
     s.prefs = Prefs {}
+    s.marks.tidy()
+    set_mark_keys(s.marks)
+    let _ = Host.hold_keys()
     keep_for(mut s)
 }
 
@@ -356,7 +373,7 @@ fn keep_config(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Host } {
     s.trouble = ""
     let login = Host.fact(FACT_LOGIN)
     s.settings.login = login == MAY || login == MAY_WAITS
-    s.config_text = Config.write(s.settings, s.pins)
+    s.config_text = Config.write(s.settings, s.pins, s.marks)
     write_config(s.config, s.config_text)
 }
 
@@ -381,6 +398,7 @@ fn load_config(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Host } {
     let c = Config.read(s.config_text)
     s.settings = c.settings
     s.pins = c.pins
+    s.marks = c.marks
     if c.problems.len() > 0 { s.trouble = c.problems[0].clone() }
 }
 
@@ -397,6 +415,9 @@ fn take_config(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip
         let was = s.settings.login
         s.trouble = ""
         s.pins = c.pins
+        s.marks = c.marks
+        s.prefs.typed_for = ""
+        s.prefs.table = table_of(s.items, s.marks, s.settings, "")
         if s.prefs.recording is .Some(_) { s.prefs.recording = .None; Host.record(0) }
         if c.settings.login != was { let _ = Host.login(if c.settings.login { 1 } else { 0 }) }
         put_in_effect(mut s, c.settings)
@@ -406,12 +427,12 @@ fn take_config(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip
         if s.visible && s.screen == .Apps { refresh(mut s) }
         let taken = Host.hold_keys()
         let note = s.settings.ui.say("Settings updated", "Параметри оновлено", "Настройки обновлены")
-        for slot in 0..SLOTS {
-            if (taken >> slot) & 1 == 1 { let name = key_name(s.settings.chord(slot)); note = s.settings.ui.say("Another app holds $name", "$name уже тримає інша програма", "$name уже держит другая программа") }
+        for slot in 0..(SLOT_MARKS + s.marks.list.len()) {
+            if (taken >> slot) & 1 == 1 { let name = key_name(if slot < SLOTS { s.settings.chord(slot) } else { s.marks.chord(slot) }); note = s.settings.ui.say("Another app holds $name", "$name уже тримає інша програма", "$name уже держит другая программа") }
         }
         tell_note(note)
     }
-    if s.prefs.open { s.prefs.refresh(s.settings, s.codex) }
+    if s.prefs.open { s.prefs.refresh(s.settings, s.marks, s.codex) }
 }
 
 /// Lets go of the entries that are older than the settings allow.
@@ -426,7 +447,7 @@ fn put_in_effect(mut s: State, next: Settings) needs { Mac, Host } {
     s.settings = next
     s.clips.ui = next.ui
     s.texts.ui = next.ui
-    set_up(next)
+    set_up(next, s.marks)
 }
 
 /// Puts settings into effect and keeps them.
@@ -435,7 +456,7 @@ fn apply(mut s: State, next: Settings) needs { std.sys.Fs, std.sys.Stdio, Mac, H
     keep_config(mut s)
 }
 
-fn set_up(s: Settings) needs { Mac, Host } {
+fn set_up(s: Settings, marks: Marks) needs { Mac, Host } {
     Mac.set_mini(if s.mini { 1 } else { 0 })
     Host.language(s.ui.code())
     Mac.set_icon(if s.icon { 1 } else { 0 })
@@ -444,8 +465,73 @@ fn set_up(s: Settings) needs { Mac, Host } {
         Host.set_key(slot, chord.code.to_u64(), chord.mods.to_u64())
         if slot >= SLOT_TARGETS { Host.set_target(slot, raw(s.slot_title(slot)).view_of()) }
     }
+    set_mark_keys(marks)
     let _ = Host.hold_keys()
     Host.manners(if s.chimes { 1 } else { 0 }, if s.quiets { 1 } else { 0 })
+}
+
+fn set_mark_keys(marks: Marks) needs { Host } {
+    for i in 0..MOST_MARKS {
+        let chord = marks.chord(SLOT_MARKS + i)
+        Host.set_key(SLOT_MARKS + i, chord.code.to_u64(), chord.mods.to_u64())
+    }
+}
+
+/// Puts the marks into effect and keeps them. The list learns of new names when it is shown again.
+fn apply_marks(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Host } {
+    set_mark_keys(s.marks)
+    let _ = Host.hold_keys()
+    keep_config(mut s)
+}
+
+/// Makes the table of apps anew, seen from its top.
+fn list_apps(mut s: State, first: str) needs { std.sys.Fs, Mac } {
+    reload(mut s)
+    s.prefs.table = table_of(s.items, s.marks, s.settings, first)
+    s.prefs.find = ""
+    s.prefs.typed_for = ""
+    s.prefs.turn = s.prefs.turn + 1
+}
+
+/// The mark of the item, a new one if need be. Without room for it, the table says so.
+fn mark_for(mut s: State, key: str) -> Option<u64> needs { Host } {
+    if s.marks.at(key) is .Some(at) { return .Some(at) }
+    s.marks.tidy()
+    let at = s.marks.add(key)
+    set_mark_keys(s.marks)
+    if at is .None {
+        s.prefs.note_at = NOTE_MARKS
+        s.prefs.note = s.settings.ui.say("$MOST_MARKS already have aliases or shortcuts. Remove some first", "Аліаси чи сполучення вже мають $MOST_MARKS. Спершу прибери якісь", "Алиасы или сочетания уже есть у $MOST_MARKS. Сначала убери какие-нибудь")
+    }
+    at
+}
+
+fn slot_for(mut s: State, key: str) -> Option<u64> needs { Host } {
+    if slot_of(key, s.settings, s.marks) is .Some(slot) { return .Some(slot) }
+    let at = mark_for(mut s, key)?
+    .Some(SLOT_MARKS + at)
+}
+
+/// Opens the table of apps at the item, to type its aliases or to press its hotkey.
+fn show_mark(mut s: State, key: str, keys: bool) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Host, Ask } {
+    show_prefs(mut s, .Some(.Apps))
+    list_apps(mut s, key)
+    if !keys { s.prefs.aim = .Some(aliases_id(key, s.prefs.turn)); return }
+    if slot_for(mut s, key) is .Some(slot) { record(mut s, slot) }
+    s.prefs.refresh(s.settings, s.marks, s.codex)
+}
+
+/// Opens the app, or runs the command, whose hotkey was pressed.
+fn open_mark(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd } {
+    if at >= s.marks.list.len() { return }
+    let key = s.marks.list[at].key.clone()
+    // The list may be from before the app was installed.
+    if !s.visible { reload(mut s) }
+    // It was not looked for with what is typed.
+    s.query = ""
+    for i in 0..s.items.len() { if s.items[i].key == key { run_item(mut s, i, mut cmds); return } }
+    let name = key_title(key, s.settings)
+    tell_note(s.settings.ui.say("$name is not there", "$name не знайдено", "$name не найдено"))
 }
 
 /// Takes what was pressed for a new hotkey.
@@ -453,10 +539,11 @@ fn take_chord(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip,
     let .Some(slot) = s.prefs.recording else { return }
     let chord = Chord {}
     let pressed = Host.pressed(mut chord.code, mut chord.mods)
-    let verdict = judged(pressed, chord, slot, s.settings)
+    let verdict = judged(pressed, chord, slot, s.settings, s.marks)
     s.prefs.note_at = slot
     s.prefs.note = verdict.1.clone()
     let .Some(wanted) = verdict.0 else { return }
+    if slot >= SLOT_MARKS { take_mark_chord(mut s, slot, wanted); return }
     let old = s.settings
     let next = old
     next.set_chord(slot, wanted)
@@ -469,7 +556,22 @@ fn take_chord(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip,
         next = old
     }
     apply(mut s, next)
-    s.prefs.refresh(s.settings, s.codex)
+    s.prefs.refresh(s.settings, s.marks, s.codex)
+}
+
+fn take_mark_chord(mut s: State, slot: u64, wanted: Chord) needs { std.sys.Fs, std.sys.Stdio, Place, Clip, Host, Ask } {
+    let at = slot - SLOT_MARKS
+    s.prefs.recording = .None
+    if at >= s.marks.list.len() { Host.record(0); return }
+    let old = s.marks.list[at].chord
+    Host.set_key(slot, wanted.code.to_u64(), wanted.mods.to_u64())
+    Host.record(0)
+    if (Host.hold_keys() >> slot) & 1 == 1 && wanted != old {
+        let name = key_name(wanted)
+        s.prefs.note = s.settings.ui.say("Another app holds $name", "$name уже тримає інша програма", "$name уже держит другая программа")
+    } else { s.marks.list[at].chord = wanted }
+    apply_marks(mut s)
+    s.prefs.refresh(s.settings, s.marks, s.codex)
 }
 
 /// Waits for a new hotkey for `slot`.
@@ -521,7 +623,7 @@ fn take_pick(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, 
     // Choosing it again tries a failed download again.
     if next.model.is_here() { let _ = fetch_packs(likely_packs(next), s.folder) }
     if next != s.settings { apply(mut s, next) }
-    s.prefs.refresh(s.settings, s.codex)
+    s.prefs.refresh(s.settings, s.marks, s.codex)
 }
 
 /// Adds the language picked in the menu and asks for its hotkey at once.
@@ -532,7 +634,7 @@ fn add_target(mut s: State, at: u64) needs { std.sys.Fs, std.sys.Stdio, Mac, Pla
     let _ = next.add(can[at])
     apply(mut s, next)
     record(mut s, SLOT_TARGETS + next.count - 1)
-    s.prefs.refresh(s.settings, s.codex)
+    s.prefs.refresh(s.settings, s.marks, s.codex)
 }
 
 fn on_pref(mut s: State, msg: PrefMsg) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Host, Ask, Upd } {
@@ -573,6 +675,9 @@ fn on_pref(mut s: State, msg: PrefMsg) needs { std.sys.Fs, std.sys.Stdio, Mac, P
             }
         }
         .Record(slot) => if waited != .Some(slot) { record(mut s, slot) }
+        .Key(row) => if row < s.prefs.table.len() {
+            if slot_for(mut s, s.prefs.table[row].key.clone()) is .Some(slot) { if waited != .Some(slot) { record(mut s, slot) } }
+        }
         .Icon => next.icon = !next.icon
         .AtOnce => next.at_once = !next.at_once
         .SignIn => if !s.codex.login("${s.folder}/claude") { Host.site(raw("codex").view_of()) }
@@ -592,7 +697,7 @@ fn on_pref(mut s: State, msg: PrefMsg) needs { std.sys.Fs, std.sys.Stdio, Mac, P
             if offer.len() > 0 {
                 if Host.keep(id.view_of(), raw(offer).view_of()) == 1 { Host.check(id.view_of()) }
                 else {
-                    s.prefs.note_at = SLOTS
+                    s.prefs.note_at = NOTE_KEY
                     s.prefs.note = next.ui.say("The Keychain did not take the key", "В'язка ключів не прийняла ключ", "Связка ключей не приняла ключ")
                 }
                 // It was copied to get here, and the history shouldn't keep it.
@@ -606,7 +711,7 @@ fn on_pref(mut s: State, msg: PrefMsg) needs { std.sys.Fs, std.sys.Stdio, Mac, P
         .Reveal => Host.reveal()
     }
     if next != s.settings { apply(mut s, next) }
-    s.prefs.refresh(s.settings, s.codex)
+    s.prefs.refresh(s.settings, s.marks, s.codex)
 }
 
 fn run(mut s: State, row: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd } {
@@ -643,7 +748,7 @@ fn switch_mode(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip
     next.mini = !next.mini
     apply(mut s, next)
     s.unfolded = false
-    if s.prefs.open { s.prefs.refresh(s.settings, s.codex) }
+    if s.prefs.open { s.prefs.refresh(s.settings, s.marks, s.codex) }
     reload(mut s)
     if s.visible && s.screen == .Apps { refresh(mut s) }
 }
@@ -673,6 +778,11 @@ fn item_acts(s: State, key: str) -> Vec<(ItemAct, str)> {
     out.push((.Pin, "${if at is .Some(_) { l.say("Unpin", "Відкріпити", "Открепить") } else { l.say("Pin", "Закріпити", "Закрепить") }}\t⌘."))
     if at is .Some(i) && i > 0 { out.push((.Up, "${l.say("Move up", "Вище", "Выше")}\t⌥⌘↑")) }
     if at is .Some(i) && i + 1 < s.pins.list.len() { out.push((.Down, "${l.say("Move down", "Нижче", "Ниже")}\t⌥⌘↓")) }
+    let marked = s.marks.at(key)
+    let named = if marked is .Some(i) { s.marks.list[i].aliases.len() > 0 } else { false }
+    let keyed = if marked is .Some(i) { s.marks.list[i].chord.is_set() } else { false }
+    out.push((.Alias, if named { l.say("Change aliases…", "Змінити аліаси…", "Изменить алиасы…") } else { l.say("Add alias…", "Додати аліас…", "Добавить алиас…") }))
+    out.push((.Key, if keyed { l.say("Change shortcut…", "Змінити сполучення…", "Изменить сочетание…") } else { l.say("Set shortcut…", "Задати сполучення…", "Задать сочетание…") }))
     if std.text.starts_with(key, "/") { out.push((.Reveal, "${l.say("Show in Finder", "Показати у Finder", "Показать в Finder")}\t⌘F")) }
     out
 }
@@ -682,6 +792,8 @@ fn do_item(mut s: State, act: ItemAct, key: str, mut cmds: ui.Cmds<Msg>) needs {
     match act {
         .Run => { for i in 0..s.items.len() { if s.items[i].key == key { run_item(mut s, i, mut cmds); return } }; return }
         .Reveal => { if std.text.starts_with(key, "/") { hide(mut s); reveal(key) }; return }
+        .Alias => { show_mark(mut s, key, false); return }
+        .Key => { show_mark(mut s, key, true); return }
         .Pin => if !s.pins.toggle(key) { s.note = l.say("Nine are pinned already. Unpin one first", "Уже закріплено дев'ять. Спершу відкріпи щось", "Уже закреплено девять. Сначала открепи что-нибудь"); return }
         .Up => if !s.pins.shift(key, true) { return }
         .Down => if !s.pins.shift(key, false) { return }
@@ -773,7 +885,8 @@ fn on_pipe(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Std
         else if code == CODE_CONFIG { take_config(mut s) }
         else if code == CODE_UPDATE { take_news(mut s) }
         else if code == CODE_CHORD { take_chord(mut s) }
-        else if code == CODE_SETUP { if s.prefs.open { s.prefs.refresh(s.settings, s.codex) } }
+        else if code == CODE_SETUP { if s.prefs.open { s.prefs.refresh(s.settings, s.marks, s.codex) } }
+        else if code >= CODE_MARK && code < CODE_MARK + MOST_MARKS.to_u32() { open_mark(mut s, (code - CODE_MARK).to_u64(), mut cmds) }
         else if code >= CODE_PICK && code < MENU_AWAKE { take_pick(mut s, (code - CODE_PICK).to_u64(), mut cmds) }
         else if code == MENU_SLEEP { set_awake(mut s, .Off) }
         else if code == MENU_QUIT { cmds.quit() }
@@ -874,14 +987,32 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
         .Text(event) => on_text(mut s, event, mut cmds)
         .Work(event) => on_work(mut s, event)
         .Clip(event) => on_clip(mut s, event, mut cmds)
-        .Pref(event) => on_pref(mut s, event)
+        .Pref(event) => {
+            let was = s.prefs.page
+            on_pref(mut s, event)
+            if s.prefs.open && s.prefs.page == .Apps && was != .Apps { list_apps(mut s, ""); cmds.focus(find_id()) }
+        }
+        .PrefsFind(text) => s.prefs.find = text
+        .Aliases(row, text) => if row < s.prefs.table.len() {
+            let key = s.prefs.table[row].key.clone()
+            let known = s.marks.at(key) is .Some(_)
+            s.prefs.note = ""
+            if mark_for(mut s, key) is .Some(at) {
+                s.prefs.typed = text
+                s.prefs.typed_for = key
+                s.marks.list[at].aliases = aliases_of(s.prefs.typed)
+                apply_marks(mut s)
+                if !known { s.prefs.refresh(s.settings, s.marks, s.codex) }
+            }
+        }
+        .PrefsFocus(gained) => if gained && s.prefs.aim is .Some(field) { cmds.focus(field); s.prefs.aim = .None }
         .Pipe => on_pipe(mut s, mut cmds)
         .Beat => s.beat = s.beat + 1
         .Fold => s.fold()
         .Tick => {
             if s.awake.has_to_end(Mac.now(), Mac.battery()) { set_awake(mut s, .Off) }
             s.lid_waits = Mac.lid_waits() == 1
-            if s.prefs.open { s.prefs.refresh(s.settings, s.codex) }
+            if s.prefs.open { s.prefs.refresh(s.settings, s.marks, s.codex) }
         }
         .Quit => cmds.quit()
     }
@@ -910,6 +1041,7 @@ fn shell(s: State, mut sh: ui.app.Shell<Win, Msg>) {
             kind: .Standard { initial_size: ui.Size.new(PREFS_W, PREFS_H), min: .Some(ui.Size.new(PREFS_W, 420.0)), toolbar: .Unified { sidebar_w: SIDE_W }, close: .Ask }
             motion: motion(s)
         })
+        sh.on_change { w => .PrefsFocus(w.focused) }
         sh.on_close(.Pref(.Close))
     }
     if s.pipe_fd >= 0 { sh.fd(s.pipe_fd, .Pipe) }
@@ -978,6 +1110,7 @@ fn draw_apps(s: State, mut v: ui.View<Msg>) {
                         }
                         v.text_box("name", s.items[at].name, .Fill, .Fixed(20.0), label)
                         if s.items[at].action is .Prefs(.Some(_)) { v.text("where", l.say("Settings", "Параметри", "Настройки"), dim) }
+                        if s.items[at].alias(s.query) is .Some(a) { v.text("alias", a, dim) }
                         if i < pinned { v.text("slot", "⌘${i + 1}", dim) }
                     }
                 }
@@ -1026,7 +1159,7 @@ fn app_keys(mut v: ui.View<Msg>) {
 }
 
 fn draw(window: Win, s: State, mut v: ui.View<Msg>) {
-    if window == .Prefs { draw_prefs(s.prefs, s.settings, FileView { path: s.config.clone(), home: s.home.clone(), trouble: s.trouble.clone() }, s.news, mut v); return }
+    if window == .Prefs { draw_prefs(s.prefs, s.settings, s.marks, FileView { path: s.config.clone(), home: s.home.clone(), trouble: s.trouble.clone() }, s.news, mut v); return }
     let l = s.settings.ui
     let white = ui.Color.from_rgb(0xffffffu32, 1.0)
     let input = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_REGULAR), color: .Some(white), bg: .Some(ui.Color.clear()) })
@@ -1072,6 +1205,16 @@ fn draw(window: Win, s: State, mut v: ui.View<Msg>) {
     }
 }
 
+/// Readies a few icons of the table of apps, so that the window opens at once. Returns whether there were any.
+fn load_icons(mut p: Prefs, mut w: ui.Window) -> bool needs { ui.WindowHost, Mac } {
+    let done: u64 = 0
+    for row in p.table {
+        if done == ICONS_AT_ONCE || p.pictures.list.len() == MOST_ICONS { break }
+        if row.symbol.len() == 0 && p.pictures.want_icon(mut w, row.key) { done = done + 1 }
+    }
+    done > 0
+}
+
 /// Readies the pictures of what is in view. Returns whether anything has to be drawn again.
 fn load_pictures(mut s: State, mut w: ui.Window) -> bool needs { std.sys.Fs, ui.WindowHost, Mac, Place, Clip, Board, Facts, Ax, Db } {
     let changed = s.pictures.take(mut w)
@@ -1108,7 +1251,7 @@ fn start(mut s: State, mut w: ui.Window) -> bool needs { std.sys.Fs, std.sys.Env
     Clip.start(std.bytes.of_str("${s.folder}/images").view_of())
     Talk.start()
     Host.watch(raw(s.config).view_of())
-    set_up(s.settings)
+    set_up(s.settings, s.marks)
     if s.settings.updates { Upd.look() }
     let was = Awake.decode(std.sys.Fs.read_text("${s.folder}/awake.txt") ?? "", Mac.now())
     if was != .Off { set_awake(mut s, was) }
@@ -1156,6 +1299,11 @@ pub fn main() -> u8 {
         let round = false
         while r.next(mut s, shell, draw, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds); s.rates.ask() }) {
             let again = false
+            if s.prefs.open && s.prefs.page == .Apps {
+                let more = false
+                let _ = r.with_window(.Prefs) { mut w => more = load_icons(mut s.prefs, mut w) }
+                if more { r.invalidate(.Prefs); r.wake_now() }
+            }
             let open = r.with_window(.Panel) { mut w =>
                 if !started {
                     started = true

@@ -1,0 +1,100 @@
+namespace blouncher
+
+const GHOSTTY: str = "/Applications/Ghostty.app"
+const TERMINAL: str = "/System/Applications/Utilities/Terminal.app"
+
+priv fn called(path: str, aliases: Vec<str>) -> Item { let name = key_title(path, Settings {}); Item { key: path.clone(), terms: [folded(name)], name, aliases: aliases.clone() } }
+
+priv fn first(query: str, items: Vec<Item>, u: Usage) -> str { let found = search(query, items, u, false, 0, 9); if found.len() > 0 { items[found[0]].name.clone() } else { "" } }
+
+test "an alias beats the app of that name, and the habit" {
+    let items: Vec<Item> = [called(TERMINAL, []), called(GHOSTTY, ["terminal", "Терминал", "gh"]), called("/Applications/Telegram.app", []), called("/Applications/GitHub.app", [])]
+    let u = Usage {}
+    for _ in 0..50u64 { u.record(TERMINAL, "terminal", 0); u.record("/Applications/Telegram.app", "te", 0) }
+    for q in ["ter", "term", "Terminal", " терминал ", "тер", "ТЕРМ", "gh"] { assert first(q, items, u) == "Ghostty" }
+    // Two letters are not enough to tell, unless they are all of it.
+    assert first("te", items, u) == "Telegram" && first("т", items, u) == "Ghostty"
+    // The other one is still there, and the app keeps its own name.
+    assert search("terminal", items, u, false, 0, 9).len() == 2 && first("ghost", items, u) == "Ghostty"
+    assert first("minal", items, u) == "Terminal" && first("терминалы", items, u) == ""
+}
+
+test "a word of an alias finds the app, below the names that begin so" {
+    let items: Vec<Item> = [called(GHOSTTY, ["my shell"]), called("/Applications/Shelly.app", [])]
+    assert first("shell", items, Usage {}) == "Shelly" && search("shell", items, Usage {}, false, 0, 9).len() == 2
+    assert first("my sh", items, Usage {}) == "Ghostty"
+    assert items[0].alias("My") == .Some("my shell") && items[0].alias("shell") == .None && items[0].alias(" ") == .None
+    assert items[0].is_called("My Shell ") && items[0].is_called("ghostty") && !items[0].is_called("my")
+}
+
+test "a command can have an alias too" {
+    let items = commands(true, Settings {})
+    Marks { list: [Mark { key: "awake.0", aliases: ["кофе"] }, Mark { key: "gone", aliases: ["x"] }] }.name(mut items)
+    assert items[search("коф", items, Usage {}, false, 0, 1)[0]].key == "awake.0"
+}
+
+test "aliases as they are typed" {
+    assert aliases_of(" terminal,  my   shell , ,Terminal,терминал, ТЕРМИНАЛ,") == ["terminal", "my shell", "терминал"]
+    assert aliases_of(" , ").len() == 0
+}
+
+test "marks come and go" {
+    let m = Marks {}
+    assert m.add("a") == .Some(0) && m.add("b") == .Some(1) && m.add("a") == .Some(0)
+    m.list[1].chord = Chord { code: 5, mods: OPT }
+    assert m.chord(SLOT_MARKS + 1).is_set() && !m.chord(SLOT_MARKS).is_set() && !m.chord(SLOT_MARKS + 9).is_set() && !m.chord(0).is_set()
+    m.tidy()
+    assert m.list.len() == 1 && m.at("b") == .Some(0)
+    m.list = []
+    for i in 0..MOST_MARKS { assert m.add("n$i") is .Some(_) }
+    assert m.add("one more") == .None && SLOT_MARKS == SLOTS
+}
+
+test "a hotkey belongs to one thing only" {
+    let s = Settings {}
+    let g = Chord { code: 5, mods: OPT }
+    let m = Marks { list: [Mark { key: GHOSTTY, chord: g }, Mark { key: "clips" }] }
+    assert judged(PRESSED_CHORD, g, SLOT_MARKS, s, m).0 == .Some(g) && judged(PRESSED_ESCAPE, Chord {}, SLOT_MARKS, s, m).0 == .Some(g)
+    assert std.text.contains(judged(PRESSED_CHORD, g, SLOT_MARKS + 1, s, m).1, "Ghostty") && std.text.contains(judged(PRESSED_CHORD, g, 0, s, m).1, "Ghostty")
+    assert std.text.contains(judged(PRESSED_CHORD, CHORDS[1], SLOT_MARKS, s, m).1, "Clipboard history")
+}
+
+test "marks in the file come back the same" {
+    let m = Marks { list: [Mark { key: GHOSTTY, aliases: ["terminal", "say \"hi\""], chord: Chord { code: 5, mods: OPT } }, Mark { key: "clips", aliases: ["буфер"] }, Mark { key: "awake.0", chord: Chord { code: 8, mods: CTRL | CMD } }] }
+    let c = Config.read(Config.write(Settings {}, Pins {}, m))
+    assert c.problems.len() == 0 && c.marks.list.len() == 3
+    for i in 0..3u64 { assert c.marks.list[i].key == m.list[i].key && c.marks.list[i].aliases == m.list[i].aliases && c.marks.list[i].chord == m.list[i].chord }
+    assert Config.read(Config.write(Settings {}, Pins {}, Marks { list: [Mark { key: GHOSTTY }] })).marks.list.len() == 0
+}
+
+priv fn mistake(text: str) -> str { let c = Config.read(text); if c.problems.len() == 1 { c.problems[0].clone() } else { "${c.problems.len()} problems" } }
+
+test "mistakes about marks are named by their line" {
+    let c = Config.read("[aliases]\n\"$GHOSTTY\" = \"terminal\"\nclips = [\"a\", \" A \"]\n[app_shortcuts]\n\"$GHOSTTY\" = \"opt+v\"\nquit = \"\"")
+    // The usual key of the clipboard gives way to one that is asked for.
+    assert c.problems.len() == 0 && c.marks.list[0].aliases == ["terminal"] && c.marks.list[1].aliases == ["a"] && c.marks.list.len() == 2 && !c.settings.chord(1).is_set()
+    assert mistake("[aliases]\nGhostty = [\"t\"]") == "line 2: aliases: \"Ghostty\": this is neither the full path of an app nor a command"
+    assert mistake("[aliases]\nclips = 5") == "line 2: aliases: \"clips\": a list is wanted, like [\"terminal\", \"term\"]"
+    assert mistake("[aliases]\nclips = [\"a,b\"]") == "line 2: aliases: \"clips\": a name can't have a comma in it"
+    assert mistake("[app_shortcuts]\nclips = \"g\"") == "line 2: app_shortcuts: \"clips\": a shortcut needs cmd, opt or ctrl"
+    assert mistake("[app_shortcuts]\nclips = \"opt+g\"\nquit = \"opt+g\"") == "line 3: app_shortcuts: \"quit\": opt+g is used on line 2 already"
+    assert mistake("[shortcuts]\napps = \"opt+g\"\n[app_shortcuts]\nquit = \"opt+g\"") == "line 4: app_shortcuts: \"quit\": opt+g is used on line 2 already"
+}
+
+test "the table has everything once, what the user set first" {
+    let items: Vec<Item> = [called(GHOSTTY, []), called("/Applications/Safari.app", [])]
+    for c in commands(true, Settings {}) { items.push(c.clone()) }
+    let m = Marks { list: [Mark { key: "/Applications/Gone.app", chord: Chord { code: 7, mods: OPT } }, Mark { key: "quit" }, Mark { key: "clips", aliases: ["буфер"] }] }
+    let rows = table_of(items, m, Settings {}, GHOSTTY)
+    assert rows.len() == items.len() + 1
+    assert rows[0].key == GHOSTTY && rows[1].name == "Gone" && rows[2].key == "clips" && rows[2].part == .Own && rows[3].name == "Safari" && rows[3].part == .Apps && rows[4].part == .Commands
+    assert rows[2].fits("БУФ", m) && rows[2].fits("history", m) && rows[2].fits(" ", m) && !rows[2].fits("safari", m)
+    assert table_of(items, m, Settings {}, "").len() == rows.len()
+}
+
+test "a command shows the hotkey it has in the settings" {
+    let s = Settings {}
+    let m = Marks { list: [Mark { key: "clips", aliases: ["буфер"] }, Mark { key: "texts", chord: Chord { code: 7, mods: OPT } }, Mark { key: GHOSTTY }] }
+    assert slot_of("clips", s, m) == .Some(1) && slot_of("voice", s, m) == .Some(SLOT_VOICE) && slot_of("voice.uk", s, m) == .Some(SLOT_TARGETS + 1)
+    assert slot_of("texts", s, m) == .Some(SLOT_MARKS + 1) && slot_of(GHOSTTY, s, m) == .Some(SLOT_MARKS + 2) && slot_of("quit", s, m) == .None
+}

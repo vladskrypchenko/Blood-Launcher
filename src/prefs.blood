@@ -59,15 +59,19 @@ fn Chord.is_set(c: Chord) -> bool { c.mods != 0 }
 @derive(Copy, Eq)
 struct Target { tongue: u64 = 0, key: Chord = Chord {} }
 
-// Hotkey slots, matched in keys.m: the apps, the clipboard history, dictation, the selected text, its history, then the targets.
+// Hotkey slots, matched in keys.m: the apps, the clipboard history, dictation, the selected text, its history, then the targets, then the marks.
 const SLOT_VOICE: u64 = 2
 const SLOT_TEXT: u64 = 3
 const SLOT_TEXTS: u64 = 4
 const SLOT_TARGETS: u64 = 5
 const MOST_TARGETS: u64 = 10
 const SLOTS: u64 = 15
-/// Where a note about the settings file goes. One about a key goes to SLOTS.
-const NOTE_FILE: u64 = 16
+/// Where a note goes that is not about a hotkey: one about a key, about the settings file, about the table of apps.
+const NOTE_KEY: u64 = 100
+const NOTE_FILE: u64 = 101
+const NOTE_MARKS: u64 = 102
+/// For what has no hotkey yet.
+const NO_SLOT: u64 = 200
 
 /// ⌥Space, ⌥V, ⌥/, ⌥T and ⇧⌥T. Then ⌥. for English and ⌥, for Ukrainian.
 const CHORDS: [Chord; 5] = [Chord { code: 49, mods: 2048 }, Chord { code: 9, mods: 2048 }, Chord { code: 44, mods: 2048 }, Chord { code: 17, mods: 2048 }, Chord { code: 17, mods: 2560 }]
@@ -215,17 +219,18 @@ fn Settings.slot_title(s: Settings, slot: u64) -> str {
 
 /// The pages of the window.
 @derive(Copy, Eq)
-enum Page { General, Dictation, Texts, Clipboard, Accounts, Access }
+enum Page { General, Apps, Dictation, Texts, Clipboard, Accounts, Access }
 
-const PAGES: [Page; 6] = [.General, .Dictation, .Texts, .Clipboard, .Accounts, .Access]
+const PAGES: [Page; 7] = [.General, .Apps, .Dictation, .Texts, .Clipboard, .Accounts, .Access]
 
 fn Page.id(p: Page) -> str {
-    match p { .General => "general", .Dictation => "dictation", .Texts => "texts", .Clipboard => "clipboard", .Accounts => "accounts", .Access => "access" }
+    match p { .General => "general", .Apps => "apps", .Dictation => "dictation", .Texts => "texts", .Clipboard => "clipboard", .Accounts => "accounts", .Access => "access" }
 }
 
 fn Page.title(p: Page, l: Lang) -> str {
     match p {
         .General => l.say("General", "Загальні", "Основные")
+        .Apps => l.say("Apps", "Програми", "Приложения")
         .Dictation => l.say("Dictation", "Диктування", "Диктовка")
         .Texts => l.say("Selected Text", "Виділений текст", "Выделенный текст")
         .Clipboard => l.say("Clipboard", "Буфер обміну", "Буфер обмена")
@@ -235,13 +240,14 @@ fn Page.title(p: Page, l: Lang) -> str {
 }
 
 fn Page.symbol(p: Page) -> str {
-    match p { .General => "gearshape.fill", .Dictation => "mic.fill", .Texts => "character.cursor.ibeam", .Clipboard => "doc.on.clipboard", .Accounts => "sparkles", .Access => "hand.raised.fill" }
+    match p { .General => "gearshape.fill", .Apps => "square.grid.2x2.fill", .Dictation => "mic.fill", .Texts => "character.cursor.ibeam", .Clipboard => "doc.on.clipboard", .Accounts => "sparkles", .Access => "hand.raised.fill" }
 }
 
 /// What the page is found by among the apps, besides its titles.
 fn Page.words(p: Page) -> Vec<str> {
     match p {
         .General => ["language", "shortcut", "hotkey", "launch at login", "startup", "menu bar", "icon", "mini mode", "compact", "мини", "міні", "іконка", "иконка", "мова", "сполучення", "автозапуск", "язык", "сочетание", "горячие клавиши"]
+        .Apps => ["aliases", "nicknames", "app shortcuts", "app hotkeys", "аліаси", "псевдоніми", "сполучення для програм", "алиасы", "псевдонимы", "сочетания для приложений", "хоткеи"]
         .Dictation => ["soniox", "tinyasr", "speech", "volume", "translation", "languages", "model", "мовлення", "звук", "переклад", "мови", "речь", "распознавание", "громкость", "перевод", "языки", "модель"]
         .Texts => ["translation", "prompt", "model", "переклад", "модель", "перевод", "запрос"]
         .Accounts => ["claude", "anthropic", "chatgpt", "openai", "codex", "api key", "subscription", "підписка", "подписка", "ключ"]
@@ -260,6 +266,9 @@ fn Known.look(codex: Codex) -> Known needs { Host, Ask, Place } {
         soniox: Host.key(raw("soniox").view_of()), claude: Host.key(raw("anthropic").view_of()), codex: codex.now(), taken: Host.hold_keys(), packs: Ask.packs_percent()
     }
 }
+
+/// Whether another app has the hotkey of the slot.
+fn Known.holds(k: Known, slot: u64) -> bool { slot < 64 && (k.taken >> slot) & 1 == 1 }
 
 /// Whether a model can be reached, as far as that is known.
 fn Known.reaches(k: Known, w: Way) -> bool {
@@ -310,6 +319,16 @@ struct Prefs {
     packs_why: str = ""
     /// The ChatGPT plan, like "plus".
     plan: str = ""
+    /// The aliases being typed, as they are, and the item they are for.
+    typed: str = ""
+    typed_for: str = ""
+    /// The field to type into once the window has the keyboard.
+    aim: Option<ui.Id> = .None
+    /// The table of apps, what is looked for in it, and how often it was made anew.
+    table: Vec<Listed> = []
+    find: str = ""
+    turn: u64 = 0
+    pictures: Pictures = Pictures {}
     /// The hotkeys as they are drawn, by slot: "⌥ Space", or "" without one.
     names: Vec<str> = []
     /// The key on the clipboard that would fit the open page, masked.
@@ -334,25 +353,26 @@ What I want: "
 fn key_name(c: Chord) -> str needs { Host, Clip } { if c.is_set() { reply(Host.name(c.code.to_u64(), c.mods.to_u64())) } else { "" } }
 
 /// Asks again what macOS says and how the keys are called.
-fn Prefs.refresh(mut p: Prefs, s: Settings, codex: Codex) needs { Host, Clip, Ask, Place } {
+fn Prefs.refresh(mut p: Prefs, s: Settings, marks: Marks, codex: Codex) needs { Host, Clip, Ask, Place } {
     if p.recording is .None { p.known = Known.look(codex) }
     p.plan = codex.plan.clone()
     p.packs_why = packs_fault()
     p.names = []
-    for i in 0..(SLOT_TARGETS + s.count) { p.names.push(key_name(s.chord(i))) }
+    for i in 0..SLOTS { p.names.push(key_name(s.chord(i))) }
+    for each in marks.list { p.names.push(key_name(each.chord)) }
     let service: Option<Service> = if p.page == .Dictation && s.cloud { .Some(.Soniox) } else if p.page == .Accounts && s.by_key { .Some(.Claude) } else { .None }
     p.offer = if service is .Some(x) { masked(reply(Host.offer(raw(x.id()).view_of()))) } else { "" }
 }
 
 /// What a chord pressed while recording leads to: the chord to use, or why not. Esc gives back the old one and ⌫ leaves none.
-fn judged(pressed: u64, chord: Chord, slot: u64, s: Settings) -> (Option<Chord>, str) {
-    if pressed == PRESSED_ESCAPE { return (.Some(s.chord(slot)), "") }
+fn judged(pressed: u64, chord: Chord, slot: u64, s: Settings, marks: Marks) -> (Option<Chord>, str) {
+    if pressed == PRESSED_ESCAPE { return (.Some(if slot < SLOTS { s.chord(slot) } else { marks.chord(slot) }), "") }
     if pressed == PRESSED_BACKSPACE { return (.Some(Chord {}), "") }
     if pressed == PRESSED_WEAK { return (.None, s.ui.say("Use it together with ⌘, ⌥ or ⌃", "Потрібне сполучення з ⌘, ⌥ або ⌃", "Нужно сочетание с ⌘, ⌥ или ⌃")) }
     if pressed == PRESSED_RESERVED { return (.None, s.ui.say("macOS uses this one. Press another", "Це сполучення використовує macOS. Натисни інше", "Это сочетание занято macOS. Нажми другое")) }
-    for i in 0..(SLOT_TARGETS + s.count) {
-        if i != slot && s.chord(i) == chord {
-            let whose = s.slot_title(i)
+    for i in 0..(SLOT_MARKS + marks.list.len()) {
+        if i != slot && (if i < SLOTS { s.chord(i) } else { marks.chord(i) }) == chord {
+            let whose = if i < SLOTS { s.slot_title(i) } else { key_title(marks.list[i - SLOT_MARKS].key, s) }
             return (.None, s.ui.say("Already used: $whose. Press another", "Уже зайнято: $whose. Натисни інше", "Уже занято: $whose. Нажми другое"))
         }
     }

@@ -9,7 +9,7 @@ enum Value { Text(str), Number(i64), Flag(bool), List(Vec<str>) }
 struct Given { line: u64, section: str, name: str, value: Value }
 
 /// What the file says. A line with a problem changes nothing.
-struct Config { settings: Settings = Settings {}, pins: Pins = Pins {}, problems: Vec<str> = [] }
+struct Config { settings: Settings = Settings {}, pins: Pins = Pins {}, marks: Marks = Marks {}, problems: Vec<str> = [] }
 
 const CMD: u32 = 256
 const SHIFT: u32 = 512
@@ -213,12 +213,38 @@ const SLOT_NAMES: [str; 5] = ["apps", "clipboard", "dictation", "selected_text",
 
 priv fn codes(count: u64) -> Vec<str> { let out: Vec<str> = []; for i in 0..count { out.push(TONGUES[i].code.clone()) }; out }
 
-priv fn can_pin(key: str, s: Settings) -> bool {
+/// Whether there is, or can be, an app or a command under this key.
+priv fn is_item(key: str, s: Settings) -> bool {
     if std.text.starts_with(key, "/") && std.text.ends_with(key, ".app") { return true }
     // A language may be taken out of the settings while its command is still pinned.
     if std.text.starts_with(key, "voice.") { return tongue_of(key[6..]) is .Some(_) }
     for item in commands(true, s) { if item.key == key { return true } }
     false
+}
+
+/// Takes other names or a hotkey for an item.
+priv fn take_mark(e: Given, s: Settings, mut marks: Marks) -> str {
+    if !is_item(e.name, s) { return "this is neither the full path of an app nor a command" }
+    let names: Vec<str> = []
+    let chord = Chord {}
+    if e.section == "aliases" {
+        let given: Vec<str> = match e.value.clone() { .List(list) => list, .Text(text) => [text], _ => { return "a list is wanted, like [\"terminal\", \"term\"]" } }
+        for each in given {
+            // The settings window has commas between them.
+            if std.text.contains(each, ",") { return "a name can't have a comma in it" }
+            let name = plain_name(each)
+            if name.len() > 0 && !has_name(names, name) { names.push(name) }
+        }
+    } else {
+        let .Text(text) = e.value.clone() else { return "a shortcut in quotes is wanted, like \"opt+g\"" }
+        let got = chord_of(text)
+        if got.1.len() > 0 { return got.1.clone() }
+        chord = got.0
+    }
+    if names.len() == 0 && !chord.is_set() { return "" }
+    let .Some(at) = marks.add(e.name) else { return "there can be only $MOST_MARKS apps and commands with aliases or shortcuts" }
+    if e.section == "aliases" { marks.list[at].aliases = names } else { marks.list[at].chord = chord }
+    ""
 }
 
 /// Reads the file. What it leaves out is as it comes with the app.
@@ -230,6 +256,8 @@ fn Config.read(text: str) -> Config {
     if got.1.contains("translation.languages") { while s.count > 0 { s.remove(0) } }
     let pins: Vec<str> = []
     let pins_at: u64 = 0
+    // The lines about the marks, as an item is known only once all languages are.
+    let marked: Vec<Given> = []
     // The line each hotkey was set on, by slot.
     let set_at: Vec<u64> = Vec.filled(SLOTS, 0u64)
     for e in got.0 {
@@ -242,7 +270,8 @@ fn Config.read(text: str) -> Config {
             if tongue_of(e.name) is .Some(tongue) {
                 if s.add(tongue) { wrong = take_chord_of(e, SLOT_TARGETS + s.count - 1, mut s); set_at[SLOT_TARGETS + s.count - 1] = e.line } else { wrong = "there can be only $MOST_TARGETS languages" }
             } else { wrong = "Blouncher doesn't translate into \"${e.name}\"" }
-        } else if key == "language" { let at = take_one(e, codes(SPOKEN)); wrong = at.1.clone(); s.ui = LANGS[at.0] }
+        } else if e.section == "aliases" || e.section == "app_shortcuts" { marked.push(e.clone()); continue }
+        else if key == "language" { let at = take_one(e, codes(SPOKEN)); wrong = at.1.clone(); s.ui = LANGS[at.0] }
         else if key == "mini_mode" { wrong = take_flag(e, mut s.mini) }
         else if key == "menu_bar_icon" { wrong = take_flag(e, mut s.icon) }
         else if key == "start_at_login" { wrong = take_flag(e, mut s.login) }
@@ -273,8 +302,26 @@ fn Config.read(text: str) -> Config {
             }
         }
     }
+    // The line of each mark's hotkey.
+    let marks_at: Vec<u64> = []
+    for e in marked {
+        let wrong = take_mark(e, s, mut c.marks)
+        while marks_at.len() < c.marks.list.len() { marks_at.push(0) }
+        let at = c.marks.at(e.name) ?? 0
+        if wrong.len() == 0 && e.section == "app_shortcuts" && c.marks.list[at].chord.is_set() {
+            let chord = c.marks.list[at].chord
+            marks_at[at] = e.line
+            for i in 0..SLOTS {
+                if s.chord(i) != chord { continue }
+                if set_at[i] == 0 { s.set_chord(i, Chord {}) } else { wrong = "${chord.text()} is used on line ${set_at[i]} already" }
+            }
+            for i in 0..c.marks.list.len() { if i != at && c.marks.list[i].chord == chord { wrong = "${chord.text()} is used on line ${marks_at[i]} already" } }
+            if wrong.len() > 0 { c.marks.list[at].chord = Chord {} }
+        }
+        if wrong.len() > 0 { c.problems.push("line ${e.line}: ${e.section}: \"${e.name}\": $wrong") }
+    }
     for pin in pins {
-        if !can_pin(pin, s) { c.problems.push("line $pins_at: pins: \"$pin\" is neither the full path of an app nor a command") }
+        if !is_item(pin, s) { c.problems.push("line $pins_at: pins: \"$pin\" is neither the full path of an app nor a command") }
         else if c.pins.at(pin) is .None && !c.pins.toggle(pin) { c.problems.push("line $pins_at: pins: there can be only $MOST_PINS") }
     }
     c.settings = s
@@ -286,8 +333,8 @@ fn Config.read(text: str) -> Config {
 priv fn quoted(text: str) -> str { "\"${std.text.replace(std.text.replace(text, "\\", "\\\\"), "\"", "\\\"")}\"" }
 
 /// The whole file, with every setting and what it can be. An AI agent needs nothing else to change it.
-fn Config.write(s: Settings, pins: Pins) -> str {
-    let out = "# Settings of Blouncher, https://github.com/vladskrypchenko/blouncher
+fn Config.write(s: Settings, pins: Pins, marks: Marks) -> str {
+    let out = "# Settings of Blouncher, https://github.com/vladskrypchenko/Blood-Launcher
 # Edit and save: the app takes the file at once. With a mistake in it, the app keeps what it had and says which line.
 # To check it, run: /Applications/Blouncher.app/Contents/MacOS/Blouncher --check
 # A setting left out is as it comes with the app. A change in the settings window writes this file anew,
@@ -316,6 +363,22 @@ pins = ["
 [shortcuts]
 ")
     for i in 0..SLOT_NAMES.len() { out.push("${SLOT_NAMES[i]} = ${quoted(s.keys[i].text())}\n") }
+    out.push("
+# Other names for apps and commands. The app comes first as soon as three letters of one are typed, or all of it.
+# The full path of an app or a command, as in pins, and its names: \"/Applications/Ghostty.app\" = [\"terminal\", \"term\"]
+[aliases]
+")
+    for each in marks.list {
+        if each.aliases.len() == 0 { continue }
+        out.push("${quoted(each.key)} = [")
+        for i in 0..each.aliases.len() { out.push("${if i > 0 { ", " } else { "" }}${quoted(each.aliases[i])}") }
+        out.push("]\n")
+    }
+    out.push("
+# Shortcuts that open an app or run a command from anywhere: \"/Applications/Ghostty.app\" = \"opt+g\"
+[app_shortcuts]
+")
+    for each in marks.list { if each.chord.is_set() { out.push("${quoted(each.key)} = ${quoted(each.chord.text())}\n") } }
     out.push("
 [dictation]
 # What you speak: \"en\", \"uk\" or \"ru\".

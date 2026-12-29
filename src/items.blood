@@ -33,6 +33,21 @@ pub struct Item {
     symbol: str = ""
     /// Lowercase name, then lowercase keywords. Only these are searched.
     terms: Vec<Vec<u8>>
+    /// Names the user gave it.
+    aliases: Vec<str> = []
+}
+
+/// The first alias that begins with what is typed.
+fn Item.alias(item: Item, query: str) -> Option<str> {
+    let typed = std.text.lower(std.text.trim(query))
+    if typed.len() > 0 { for a in item.aliases { if std.text.starts_with(std.text.lower(a), typed) { return .Some(a.clone()) } } }
+    .None
+}
+
+/// Whether the item is called just so.
+fn Item.is_called(item: Item, query: str) -> bool {
+    let typed = std.text.lower(std.text.trim(query))
+    std.text.lower(item.name) == typed || has_name(item.aliases, typed)
 }
 
 @derive(Copy)
@@ -142,6 +157,23 @@ pub fn score(needle: [u8], hay: [u8]) -> i64 {
     if i == n { 1000 + shorter } else { 0 }
 }
 
+/// Added to an alias that is typed in full, or from its third letter on. It beats every habit: the user said what is meant.
+/// With one or two letters it is only a name among others.
+const BY_ALIAS: i64 = 30000
+
+/// 0 unless a word of an alias begins with what is typed.
+priv fn alias_score(needle: [u8], typed: u64, aliases: Vec<str>) -> i64 {
+    let best: i64 = 0
+    for a in aliases {
+        let name = folded(a)
+        let at = score(needle, name.view_of())
+        if at < 3000 { continue }
+        if at >= 4000 && (typed >= 3 || needle.len() == name.len()) { at += BY_ALIAS }
+        best = std.num.max<i64>(best, at)
+    }
+    best
+}
+
 /// Indexes of the best `limit` items, best first. What was opened for this query before comes first.
 /// Other usage reorders within a tier and never across tiers.
 /// With no query, used items come first and commands stay out unless used.
@@ -149,6 +181,7 @@ pub fn score(needle: [u8], hay: [u8]) -> i64 {
 pub fn search(query: str, items: Vec<Item>, usage: Usage, awake: bool, now: i64, limit: u64) -> Vec<u64> {
     let needle = folded(std.text.trim(query))
     let learned = usage.learned(query, now)
+    let typed = std.text.char_count(std.text.trim(query))
     let hits: Vec<Hit> = []
     for i in 0..items.len() {
         if items[i].action == .Sleep && !awake { continue }
@@ -165,6 +198,7 @@ pub fn search(query: str, items: Vec<Item>, usage: Usage, awake: bool, now: i64,
             // A command found only by a word nobody sees comes after what has it in its name.
             if hidden / 1000 > best / 1000 { hidden -= 500 }
             best = std.num.max<i64>(best, hidden)
+            best = std.num.max<i64>(best, alias_score(needle.view_of(), typed, items[i].aliases))
             // To do something is wanted more often than to set it up.
             if best > 0 && items[i].action is .Prefs(.Some(_)) { best -= 100 }
             if best > 0 { for l in learned { if l.key == items[i].key { best += l.score } } }

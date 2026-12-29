@@ -29,6 +29,7 @@ For checks, `BLOUNCHER_DATA=folder` keeps the data apart, `BLOUNCHER_PASTEBOARD=
 |---|---|
 | `src/main.blood` | State, windows, messages |
 | `src/items.blood`, `src/usage.blood` | Apps and commands, search, and what was opened for each query |
+| `src/marks.blood` | Aliases and shortcuts of apps |
 | `src/calc.blood`, `src/units.blood` | The calculator: reading a question, units, money |
 | `src/when.blood` | Its other half: dates, time and time zones |
 | `src/calc_view.blood` | How an answer looks |
