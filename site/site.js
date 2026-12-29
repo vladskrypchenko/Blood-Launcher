@@ -77,28 +77,57 @@ const THINGS = [
   go("Download Blouncher", "down", "/download", ["install", "get"]), go("Twitter", "bird", "https://x.com/vladskrypchenko", ["x", "vlad"]), go("GitHub", "term", "https://github.com/vladskrypchenko/Blood-Launcher", ["source", "code"]),
 ];
 
-// The same as in src/items.blood. Tiers are 1000 apart: prefix, word start, substring, subsequence.
+// The same as in src/items.blood. Tiers are 1000 apart: prefix, word start, substring, swapped letters, subsequence, other slips.
 function score(needle, hay) {
   if (!needle || needle.length > hay.length) return 0;
   const shorter = 99 - Math.min(hay.length, 99);
   let at = hay.indexOf(needle), inside = at >= 0;
-  if (at === 0) return 4000 + shorter;
-  for (; at >= 0; at = hay.indexOf(needle, at + 1)) if (hay[at - 1] === " ") return 3000 + shorter;
-  if (inside) return 2000 + shorter;
+  if (at === 0) return 6000 + shorter;
+  for (; at >= 0; at = hay.indexOf(needle, at + 1)) if (hay[at - 1] === " ") return 5000 + shorter;
+  if (inside) return 4000 + shorter;
   let i = 0;
   for (const c of hay) if (c === needle[i]) i++;
-  return i === needle.length ? 1000 + shorter : 0;
+  return i === needle.length ? 2000 + shorter : 0;
+}
+// How many letters are missing, extra, wrong or swapped in `typed`, next to the closest beginning of `word`.
+function slips(typed, word) {
+  const rows = [[...Array(Math.min(word.length, typed.length + 2) + 1).keys()]];
+  for (let i = 1; i <= typed.length; i++) {
+    const row = [i];
+    for (let j = 1; j < rows[0].length; j++) {
+      row[j] = Math.min(rows[i - 1][j - 1] + (typed[i - 1] !== word[j - 1]), rows[i - 1][j] + 1, row[j - 1] + 1);
+      if (i > 1 && j > 1 && typed[i - 1] === word[j - 2] && typed[i - 2] === word[j - 1]) row[j] = Math.min(row[j], rows[i - 2][j - 2] + 1);
+    }
+    rows.push(row);
+  }
+  return Math.min(...rows[typed.length]);
+}
+function guess(typed, name) {
+  const n = typed.length, shorter = 99 - Math.min(name.length, 99);
+  if (n < 4) return 0;
+  let best = 0;
+  for (let from = 0; from < name.length; from++) {
+    if ((from && name[from - 1] !== " ") || name.length - from + 2 < n) continue;
+    const word = name.slice(from), first = typed[0] === word[0];
+    for (let i = 0; i + 1 < n; i++) if (typed[i] !== typed[i + 1] && word.startsWith(typed.slice(0, i) + typed[i + 1] + typed[i] + typed.slice(i + 2))) return 3000 + shorter;
+    const count = slips(typed, word);
+    if (count === 1 && (first || n > 4)) best = Math.max(best, 1000 + shorter);
+    else if (count === 2 && first && n >= 8) best = Math.max(best, 900 + shorter);
+  }
+  return best;
 }
 const learned = new Map(), used = new Map();
 function search(query) {
   const needle = query.trim().toLowerCase();
   if (!needle) return THINGS.filter(t => t.app || used.has(t)).sort((a, b) => (used.get(b) || 0) - (used.get(a) || 0));
-  return THINGS.map(t => {
-    let best = score(needle, t.name.toLowerCase()), hidden = Math.max(0, ...(t.words || []).map(w => score(needle, w)));
-    if (Math.floor(hidden / 1000) > Math.floor(best / 1000)) hidden -= 500;
-    best = Math.max(best, hidden);
-    return { t, at: best && best + (learned.get(needle) === t ? 1e4 : 0) };
-  }).filter(h => h.at).sort((a, b) => b.at - a.at).map(h => h.t);
+  const rate = (t, how) => {
+    const best = how(t.name.toLowerCase()), hidden = Math.max(0, ...(t.words || []).map(how));
+    return Math.max(best, hidden - (Math.floor(hidden / 1000) > Math.floor(best / 1000) ? 500 : 1));
+  };
+  let rates = THINGS.map(t => rate(t, name => score(needle, name)));
+  // Slips of the hand count only when nothing has the letters as typed.
+  if (Math.max(...rates) < 3500) rates = THINGS.map(t => rate(t, name => Math.max(score(needle, name), guess(needle, name))));
+  return THINGS.map((t, i) => ({ t, at: rates[i] > 0 ? rates[i] + (learned.get(needle) === t ? 1e4 : 0) : 0 })).filter(h => h.at).sort((a, b) => b.at - a.at).map(h => h.t);
 }
 
 const query = $("#query"), found = $("#found"), opened = $("#opened");

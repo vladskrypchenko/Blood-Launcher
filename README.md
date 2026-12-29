@@ -27,14 +27,15 @@ Apple hasn't notarized the app, so macOS blocks the first launch. Allow it in **
 
 <img src="docs/assets/numbers.svg" alt="10.5 ms from the shortcut to the panel. 3.8 MB to download, and 35 MB more for speech. 52 MB of memory with the panel open. 0.1% of a CPU core while it waits." width="100%">
 
-<sub>The size is that of version 0.5.0, the rest was measured on an M4 with 0.2.0. The first number is the median of 25 openings, from macOS reporting the shortcut to the panel on the screen. The last one is an average over five idle minutes.</sub>
+<sub>The size is that of version 0.6.0, the rest was measured on an M4 with 0.2.0. The first number is the median of 25 openings, from macOS reporting the shortcut to the panel on the screen. The last one is an average over five idle minutes.</sub>
 
 ## Launch
 
 <img src="docs/assets/launch.png" alt="The panel with the letters ca typed in. Calendar comes first, then Calculator, then the commands that keep the Mac awake." width="100%">
 
 - <kbd>⌥</kbd> <kbd>Space</kbd> opens it over any app, full screen ones included.
-- It remembers what you opened for each query and puts it first next time. Old habits fade.
+- It remembers what you opened for each query and puts it first next time. Choose something else twice, and that comes first.
+- Typos are forgiven: "chorme" finds Chrome. So are other languages: "калькулятор" finds Calculator, whatever the language of macOS.
 - Pin up to nine apps with <kbd>⌘</kbd> <kbd>.</kbd>. They stay on top, and <kbd>⌘</kbd> <kbd>1</kbd> to <kbd>⌘</kbd> <kbd>9</kbd> open them.
 - Give an app an alias, so that "terminal" finds Ghostty, or a shortcut that opens it from anywhere. The settings have [a table of all apps](docs/guide.md#aliases-and-shortcuts-of-apps) for both.
 - **Mini mode** leaves only a rounded search field, which unfolds as you type. <kbd>⌘</kbd> <kbd>M</kbd> switches between the two.
@@ -63,7 +64,7 @@ It understands Ukrainian and Russian too: `20% від 350`, `сколько дн
 - <kbd>⌥</kbd> <kbd>V</kbd> shows what you copied, <kbd>↵</kbd> pastes it into the app you came from.
 - Search all of it as you type, or show only images, links, files, colors or emails.
 - Pin what you need often and paste it with <kbd>⌘</kbd> <kbd>1</kbd> to <kbd>⌘</kbd> <kbd>0</kbd>. Edit an entry, copy the text out of a picture, paste without formatting: <kbd>⌘</kbd> <kbd>K</kbd> has the rest.
-- What password managers mark as secret is never recorded.
+- What password managers mark as secret is never recorded. Neither are API keys, tokens and private keys of the usual kinds, wherever you copy them.
 
 ## Speak
 
@@ -108,7 +109,7 @@ With TinyASR and TinyTranslate together, nothing you say leaves the Mac. TinyTra
 
 [Blood](https://github.com/anomalyco/blood) is a new systems language: memory-safe, compiled to native code, without a garbage collector. Blouncher is a bet that it can already carry a real Mac app.
 
-**What is in Blood:** search and ranking, the calculator, the clipboard history and what gets into it, talking to Claude and Codex, the dictation state machine, settings, and every view, drawn by Blood's own [`ui`](https://github.com/anomalyco/blood/tree/HEAD/pkg/ui) package. **What is in C and Objective-C:** what macOS wants classes and callbacks for, such as the menu bar, the microphone, global shortcuts and the Keychain. It is about 9,000 lines of the first and 3,000 of the second. There is no Electron and no web view.
+**What is in Blood:** search and ranking, the calculator, the clipboard history and what gets into it, talking to Claude and Codex, the dictation state machine, settings, and every view, drawn by Blood's own [`ui`](https://github.com/anomalyco/blood/tree/HEAD/pkg/ui) package. **What is in C and Objective-C:** what macOS wants classes and callbacks for, such as the menu bar, the microphone, global shortcuts and the Keychain. It is about 9,500 lines of the first and 3,000 of the second. There is no Electron and no web view.
 
 Rules are plain functions, so they read like rules:
 
@@ -172,6 +173,7 @@ The script downloads the right Blood compiler, checks its SHA-256, runs the test
 
 - [Blood](https://github.com/anomalyco/blood) for the language, and [blood-lang.org](https://blood-lang.org) for the look of this page. Blouncher is not affiliated with it.
 - [Bloodlight](https://github.com/sutekimeppou/bloodlight) for how to show a panel without a flash.
+- [Switchblade](https://github.com/anomalyco/switchblade), another launcher in Blood, for what API keys look like, and for minding files that an app has only promised. Under the [MIT License](licenses/switchblade.txt).
 - [Console](https://github.com/traf/console) for the idea of staying awake with the lid closed.
 - [TinyASR](https://github.com/dkaraush/tinyasr) for speech that fits in 35 MB, and [TinyTranslate](https://github.com/dkaraush/tinytranslate) for translation that fits in 47.
 - The [Unicode CLDR](https://cldr.unicode.org) for the names of countries and cities, under the [Unicode License](https://www.unicode.org/license.txt).
