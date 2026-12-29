@@ -11,7 +11,7 @@ trap 'rm -rf $root' EXIT
 export BLOOD_CACHE_MAX_GB=2
 # One builds the app's C files, the other watches the clipboard the way the app does.
 ./scripts/link-check.sh clip-test clip-check & linked=$!
-.tools/blood-0.0.25/blood build blouncher.check.copies.main --dev -o build/copies-check >/dev/null
+.tools/blood-0.0.26/blood build blouncher.check.copies.main --dev -o build/copies-check >/dev/null
 wait $linked
 # Four parts at once, each with its own clipboard and folder.
 pids=()

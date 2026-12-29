@@ -199,8 +199,8 @@ fn field_id() -> ui.Id { ui.key("root").child("main").child("bar").child("query"
 fn State.folded(s: State) -> bool { s.settings.mini && s.screen == .Apps && !s.unfolded && s.query.len() == 0 }
 
 /// The size the panel should have.
-fn State.size(s: State) -> ui.app.Size {
-    if s.screen == .Work { ui.app.Size.new(WORK_W, WORK_H) } else { ui.app.Size.new(PANEL_W, if s.folded() { BAR_H } else if s.settings.mini && s.screen == .Apps { BAR_H + 2.0 + s.list_h() + FOOTER_H } else { PANEL_H }) }
+fn State.size(s: State) -> ui.Size {
+    if s.screen == .Work { ui.Size.new(WORK_W, WORK_H) } else { ui.Size.new(PANEL_W, if s.folded() { BAR_H } else if s.settings.mini && s.screen == .Apps { BAR_H + 2.0 + s.list_h() + FOOTER_H } else { PANEL_H }) }
 }
 
 /// The height of the list. In the mini mode it has only the room it needs.
@@ -899,7 +899,7 @@ fn motion(s: State) -> ui.MotionPref { if s.calm { .Reduced } else { .Full } }
 
 fn shell(s: State, mut sh: ui.app.Shell<Win, Msg>) {
     sh.window_with(.Panel, "Blouncher", ui.app.WindowSpec {
-        kind: .FloatingPanel { size: ui.app.Size.new(s.size().w, s.height), origin: if s.corner is .Some(at) { .Some(ui.app.Point.new(at.x, at.y - s.height)) } else { .None }, visible: s.visible }
+        kind: .FloatingPanel { size: ui.Size.new(s.size().w, s.height), origin: if s.corner is .Some(at) { .Some(ui.app.Point.new(at.x, at.y - s.height)) } else { .None }, visible: s.visible }
         motion: motion(s)
     })
     sh.on_change { w => .Focus(w.focused) }
@@ -907,7 +907,7 @@ fn shell(s: State, mut sh: ui.app.Shell<Win, Msg>) {
     sh.on_close(.Quit)
     if s.prefs.open {
         sh.window_with(.Prefs, s.settings.ui.say("Blouncher Settings", "Параметри Blouncher", "Настройки Blouncher"), ui.app.WindowSpec {
-            kind: .Standard { initial_size: ui.app.Size.new(PREFS_W, PREFS_H), min: .Some(ui.app.Size.new(PREFS_W, 420.0)), toolbar: .Unified { sidebar_w: SIDE_W }, close: .Ask }
+            kind: .Standard { initial_size: ui.Size.new(PREFS_W, PREFS_H), min: .Some(ui.Size.new(PREFS_W, 420.0)), toolbar: .Unified { sidebar_w: SIDE_W }, close: .Ask }
             motion: motion(s)
         })
         sh.on_close(.Pref(.Close))
@@ -1152,7 +1152,7 @@ pub fn main() -> u8 {
         let started = false
         // The panel can be seen from the second frame after opening, once the first has replaced its old picture.
         let frames: u64 = 0
-        let size = ui.app.Size.new(PANEL_W, PANEL_H)
+        let size = ui.Size.new(PANEL_W, PANEL_H)
         let round = false
         while r.next(mut s, shell, draw, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds); s.rates.ask() }) {
             let again = false

@@ -5,7 +5,7 @@ set -e
 cd "$(dirname "$0")/.."
 root=$PWD/build/tongue-test
 packs=$PWD/build/packs
-blood=.tools/blood-0.0.25/blood
+blood=.tools/blood-0.0.26/blood
 export BLOOD_CACHE_MAX_GB=2
 rm -rf $root && mkdir -p $root $packs
 trap 'rm -rf $root' EXIT

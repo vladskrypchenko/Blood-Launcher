@@ -3,7 +3,7 @@
 # The models are pinned to the same revision in src/speech.m: change both together.
 set -e
 cd "$(dirname "$0")/.."
-revision=074a32767c4e9a1088355399156372b38ee09354
+revision=ded454fb883c967cbb970a866170ada4b7f85fc9
 work=$(mktemp -d)
 trap 'rm -rf $work' EXIT
 command -v cargo >/dev/null || path+=($HOME/.rustup/toolchains/stable-aarch64-apple-darwin/bin $HOME/.cargo/bin)

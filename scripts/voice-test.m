@@ -112,7 +112,7 @@ static void check_soniox(NSString *folder) {
     voice_hear_file(path, true, folder, @"ru,en");
     await(5);
     NSString *sent = [g_all componentsSeparatedByString:@" "].lastObject;
-    check(g_last == VOICE_OVER && [g_all hasPrefix:@"Привет, мир. stt-rt-v5 ru+en "], [NSString stringWithFormat:@"Soniox hears: %@", g_all]);
+    check(g_last == VOICE_OVER && [g_all hasPrefix:@"Привет, мир. stt-rt-v6 ru+en "], [NSString stringWithFormat:@"Soniox hears: %@", g_all]);
     NSInteger expected = [[NSFileManager.defaultManager attributesOfItemAtPath:path error:nil] fileSize] / 2;
     check(labs(sent.integerValue - expected) < 4096, @"all of the sound is sent");
     check([g_guesses containsObject:@"Привет"], @"guesses come on the way");

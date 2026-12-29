@@ -6,7 +6,7 @@ NAME=Blouncher
 ID=dev.blouncher.app
 VERSION=$(<VERSION)
 ./scripts/bootstrap.sh
-blood=.tools/blood-0.0.25/blood
+blood=.tools/blood-0.0.26/blood
 export BLOOD_CACHE_MAX_GB=2
 $blood check src/main.blood
 $blood test

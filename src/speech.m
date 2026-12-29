@@ -192,7 +192,7 @@ static bool open_soniox(NSString *languages) {
     g_socket = [session webSocketTaskWithRequest:ask];
     [g_socket resume];
     NSDictionary *how = @{
-        @"model": @"stt-rt-v5", @"audio_format": @"pcm_s16le", @"sample_rate": @16000, @"num_channels": @1,
+        @"model": @"stt-rt-v6", @"audio_format": @"pcm_s16le", @"sample_rate": @16000, @"num_channels": @1,
         @"enable_endpoint_detection": @YES, @"language_hints": [languages componentsSeparatedByString:@","],
     };
     NSData *json = [NSJSONSerialization dataWithJSONObject:how options:0 error:nil];
@@ -256,7 +256,7 @@ static NSArray<Piece *> *model(void) {
         [Piece of:@"silero_vad.onnx.gz" to:@"silero_vad.onnx" sum:@"4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13" size:1936861],
     ];
 }
-NSString *g_model_url = @"https://raw.githubusercontent.com/dkaraush/tinyasr/074a32767c4e9a1088355399156372b38ee09354/models/";
+NSString *g_model_url = @"https://raw.githubusercontent.com/dkaraush/tinyasr/ded454fb883c967cbb970a866170ada4b7f85fc9/models/";
 static Fetch *g_fetch;
 
 /// Whether the model is in `folder`.

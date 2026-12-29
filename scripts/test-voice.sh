@@ -5,7 +5,7 @@ set -e
 set -o pipefail
 cd "$(dirname "$0")/.."
 root=$PWD/build/voice-test
-blood=.tools/blood-0.0.25/blood
+blood=.tools/blood-0.0.26/blood
 export BLOOD_CACHE_MAX_GB=2
 rm -rf $root && mkdir -p $root
 # One builds the app's C files, the other asks the way the app does.

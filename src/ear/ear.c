@@ -45,6 +45,7 @@ int main(int count, char **arguments) {
     tinyasr_session *session = NULL;
     struct ear_header header;
     uint8_t *bytes = NULL;
+    char why[256] = "";
     while (fread(&header, sizeof(header), 1, stdin) == 1 && header.size < 1 << 24) {
         bytes = realloc(bytes, header.size + 1);
         if (!bytes || fread(bytes, 1, header.size, stdin) != header.size) break;
@@ -52,7 +53,8 @@ int main(int count, char **arguments) {
         switch (header.kind) {
             case EAR_OPEN:
                 tinyasr_session_free(session);
-                session = tinyasr_session_new(models, (const char *)bytes, NULL, NULL, 0, 0);
+                session = tinyasr_session_new(models, (const char *)bytes, NULL, 0, 0, why, sizeof(why));
+                if (!session) fprintf(stderr, "blouncher: %s\n", why);
                 say(EAR_OPENED);
                 break;
             case EAR_SOUND:

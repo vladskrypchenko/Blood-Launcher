@@ -2,8 +2,8 @@
 # Downloads the pinned Blood compiler into .tools, checked against its published SHA-256.
 set -e
 cd "$(dirname "$0")/.."
-version=0.0.25
-hash=d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
+version=0.0.26
+hash=d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028
 [[ -x .tools/blood-$version/blood ]] && exit 0
 mkdir -p .tools
 curl -fsSL --proto '=https' -o .tools/blood.tgz \
