@@ -119,6 +119,7 @@ struct State {
     trouble: str = ""
     news: News = News {}
     items: Vec<Item> = []
+    names: AppNames = AppNames {}
     results: Vec<u64> = []
     /// What the calculator says to the query, and whether it is chosen and not a row of the list.
     answer: Option<Answer> = .None
@@ -199,8 +200,9 @@ fn refresh_here(mut s: State) needs { std.sys.Fs, Mac, Place, Clip, Board, Facts
     s.on_answer = s.answer is .Some(_) && (on || s.results.len() == 0)
 }
 
-fn reload(mut s: State) needs { std.sys.Fs, Mac } {
+fn reload(mut s: State) needs { std.sys.Fs, Mac, Plists, Board, Facts, Place } {
     s.items = scan(s.home)
+    s.names.name(mut s.items)
     for item in move commands(Mac.has_lid() == 1, s.settings) { s.items.push(move item) }
     if s.news.state != UPDATE_NONE { s.items.push(update_item(s.news.version, s.settings.ui)) }
     s.marks.name(mut s.items)
@@ -254,7 +256,7 @@ fn appear(mut s: State, screen: Screen, beside: bool) needs { std.sys.Fs, Mac, P
     s.visible = true
 }
 
-fn show(mut s: State, screen: Screen, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac, Place, Clip, Board, Facts, Ax, Db, Host, Ask, Upd } {
+fn show(mut s: State, screen: Screen, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac, Place, Clip, Board, Facts, Ax, Db, Host, Ask, Upd, Plists } {
     s.query = ""
     s.unfolded = false
     match screen {
@@ -316,7 +318,7 @@ fn give(mut s: State, text: str, paste: bool) needs { Clip, Board, Facts, Ax, Pl
 }
 
 /// Opens the settings window at `page`, or brings it back to the front.
-fn show_prefs(mut s: State, page: Option<Page>) needs { std.sys.Fs, Mac, Place, Clip, Board, Facts, Ax, Db, Host, Ask } {
+fn show_prefs(mut s: State, page: Option<Page>) needs { std.sys.Fs, Mac, Place, Clip, Board, Facts, Ax, Db, Host, Ask, Plists } {
     hide(mut s)
     if !s.prefs.open {
         s.prefs = Prefs { open: true, version: reply(Host.version()) }
@@ -403,7 +405,7 @@ fn load_config(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Host } {
 }
 
 /// Takes the settings file after someone else changed it. With a mistake in it, everything stays as it was.
-fn take_config(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask } {
+fn take_config(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Plists } {
     let there = std.sys.Fs.read_text(s.config) ?? ""
     if std.text.trim(there).len() == 0 || there == s.config_text { return }
     s.config_text = there
@@ -485,7 +487,7 @@ fn apply_marks(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Host } {
 }
 
 /// Makes the table of apps anew, seen from its top.
-fn list_apps(mut s: State, first: str) needs { std.sys.Fs, Mac } {
+fn list_apps(mut s: State, first: str) needs { std.sys.Fs, Mac, Board, Place, Facts, Plists } {
     reload(mut s)
     s.prefs.table = table_of(s.items, s.marks, s.settings, first)
     s.prefs.find = ""
@@ -513,7 +515,7 @@ fn slot_for(mut s: State, key: str) -> Option<u64> needs { Host } {
 }
 
 /// Opens the table of apps at the item, to type its aliases or to press its hotkey.
-fn show_mark(mut s: State, key: str, keys: bool) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Host, Ask } {
+fn show_mark(mut s: State, key: str, keys: bool) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Host, Ask, Plists } {
     show_prefs(mut s, .Some(.Apps))
     list_apps(mut s, key)
     if !keys { s.prefs.aim = .Some(aliases_id(key, s.prefs.turn)); return }
@@ -522,7 +524,7 @@ fn show_mark(mut s: State, key: str, keys: bool) needs { std.sys.Fs, std.sys.Std
 }
 
 /// Opens the app, or runs the command, whose hotkey was pressed.
-fn open_mark(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd } {
+fn open_mark(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd, Plists } {
     if at >= s.marks.list.len() { return }
     let key = s.marks.list[at].key.clone()
     // The list may be from before the app was installed.
@@ -596,7 +598,7 @@ fn tongue_menu(chosen: Option<u64>) -> str {
 }
 
 /// Takes the line chosen in the menu that was open.
-fn take_pick(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd } {
+fn take_pick(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd, Plists } {
     let next = s.settings
     match s.picking {
         .Target => { add_target(mut s, at); return }
@@ -659,6 +661,7 @@ fn on_pref(mut s: State, msg: PrefMsg) needs { std.sys.Fs, std.sys.Stdio, Mac, P
         .ByKey(on) => next.by_key = on
         .Chimes => next.chimes = !next.chimes
         .Quiets => next.quiets = !next.quiets
+        .Wary => next.wary = !next.wary
         .Days(days) => {
             next.days = days
             let from = Mac.now() - days.to_i64() * DAY_S
@@ -714,12 +717,12 @@ fn on_pref(mut s: State, msg: PrefMsg) needs { std.sys.Fs, std.sys.Stdio, Mac, P
     s.prefs.refresh(s.settings, s.marks, s.codex)
 }
 
-fn run(mut s: State, row: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd } {
+fn run(mut s: State, row: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd, Plists } {
     if row < s.results.len() { run_item(mut s, s.results[row], mut cmds) }
 }
 
 /// Runs an app or a command and remembers that it was wanted.
-fn run_item(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd } {
+fn run_item(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd, Plists } {
     let key = s.items[at].key.clone()
     let action = s.items[at].action.clone()
     let now = Mac.now()
@@ -743,7 +746,7 @@ fn run_item(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
     save("usage.tsv", s.usage.encode(), s.folder)
 }
 
-fn switch_mode(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Host, Ask } {
+fn switch_mode(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Host, Ask, Plists } {
     let next = s.settings
     next.mini = !next.mini
     apply(mut s, next)
@@ -761,7 +764,7 @@ fn update(mut s: State) needs { Clip, Board, Facts, Ax, Place, Ask, Upd } {
     s.news = News.look()
 }
 
-fn take_news(mut s: State) needs { std.sys.Fs, Mac, Place, Clip, Board, Facts, Ax, Talk, Upd } {
+fn take_news(mut s: State) needs { std.sys.Fs, Mac, Place, Clip, Board, Facts, Ax, Talk, Upd, Plists } {
     let old = s.news.state
     s.news = News.look()
     if s.news.state == old { return }
@@ -787,7 +790,7 @@ fn item_acts(s: State, key: str) -> Vec<(ItemAct, str)> {
     out
 }
 
-fn do_item(mut s: State, act: ItemAct, key: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd } {
+fn do_item(mut s: State, act: ItemAct, key: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd, Plists } {
     let l = s.settings.ui
     match act {
         .Run => { for i in 0..s.items.len() { if s.items[i].key == key { run_item(mut s, i, mut cmds); return } }; return }
@@ -861,7 +864,7 @@ fn on_work(mut s: State, msg: WorkMsg) needs { std.sys.Fs, Mac, Place, Clip, Boa
 }
 
 /// Takes everything the pipe has: menu choices and news of the clipboard.
-fn on_pipe(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd } {
+fn on_pipe(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd, Plists } {
     let code = Mac.next_choice(s.pipe_fd)
     let listed = s.visible && s.screen == .Clips
     while code != 0 {
@@ -947,9 +950,9 @@ fn on_clip(mut s: State, msg: ClipMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.F
     else if after == .Hide { hide(mut s) } else if s.clips.popup == .None && (had_popup || msg is .Pick(_)) { cmds.focus(field_id()) }
 }
 
-fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd } {
+fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd, Plists } {
     // Whatever this leads to may put something over a copy.
-    if s.clips.copies.notice(s.home) { Board.tell(CODE_COPIED) }
+    if s.clips.copies.notice(s.home, s.settings.wary) { Board.tell(CODE_COPIED) }
     match move msg {
         .Toggle(screen) => if s.visible && s.screen == screen { hide(mut s) } else { show(mut s, screen, mut cmds) }
         .ShowPrefs => show_prefs(mut s, .None)
@@ -1272,7 +1275,7 @@ fn check(path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, objc.BlockSys, objc.DarwinBlockRuntime, Mac, Place, Net, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd } {
+    provide { std.sys.Host, Plists, ui.WindowHost, objc.BlockSys, objc.DarwinBlockRuntime, Mac, Place, Net, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd } {
         let home = std.sys.Env.var("HOME") ?? ""
         let folder = std.sys.Env.var("BLOUNCHER_DATA") ?? "$home/Library/Application Support/Blouncher"
         let config = if std.sys.Env.var("BLOUNCHER_DATA") is .Some(_) { "$folder/config.toml" } else { "$home/.config/blouncher/config.toml" }

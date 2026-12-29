@@ -20,6 +20,7 @@ enum PrefMsg {
     Days(u64)
     Chimes
     Quiets
+    Wary
     Icon
     Updates
     Update
@@ -459,6 +460,8 @@ priv fn draw_clipboard(mut v: ui.View<Msg>, p: Prefs, s: Settings) {
         setting(mut v, "days", l.say("Keep for", "Зберігати", "Хранить"), if old { l.say("Older entries go when you close this window: ${p.old}", "Коли закриєш вікно, зникнуть старі записи: ${p.old}", "Когда закроешь окно, удалятся старые записи: ${p.old}") } else { l.say("Pinned entries stay for good", "Закріплені зберігаються завжди", "Закреплённые хранятся всегда") }, old) { mut v =>
             segments(mut v, "days", [l.say("Week", "Тиждень", "Неделю"), l.say("Month", "Місяць", "Месяц"), l.say("3 months", "3 місяці", "3 месяца"), l.say("Always", "Завжди", "Всегда")], chosen, [.Days(DAYS[0]), .Days(DAYS[1]), .Days(DAYS[2]), .Days(DAYS[3])])
         }
+        split_line(mut v, "b")
+        setting(mut v, "wary", l.say("Skip secrets", "Не записувати секрети", "Не записывать секреты"), l.say("Copies with an API key or a private key stay out of the history", "Копії з ключем API або приватним ключем не потрапляють до історії", "Копии с ключом API или приватным ключом не попадают в историю"), false) { mut v => toggle(mut v, s.wary, .Wary) }
     }
 }
 

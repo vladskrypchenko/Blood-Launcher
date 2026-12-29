@@ -14,6 +14,11 @@ app=build/$NAME.app/Contents
 mkdir -p $app/MacOS $app/Resources/{en,uk,ru}.lproj
 # Drawn by art/icon.swift, and kept so that a build needs nothing for it.
 cp art/blouncher.icns $app/Resources/
+# Whose work is in the app, and on what terms.
+mkdir -p $app/Resources/licenses
+cp LICENSE $app/Resources/licenses/blouncher.txt
+cp licenses/switchblade.txt $app/Resources/licenses/
+for name in tinyasr tinytranslate; do cp src/$name/LICENSE $app/Resources/licenses/$name.txt; done
 $blood build blouncher.main --release -o $app/MacOS/$NAME
 strip -x $app/MacOS/$NAME 2>/dev/null
 cat > $app/Info.plist <<P

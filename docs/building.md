@@ -29,6 +29,7 @@ For checks, `BLOUNCHER_DATA=folder` keeps the data apart, `BLOUNCHER_PASTEBOARD=
 |---|---|
 | `src/main.blood` | State, windows, messages |
 | `src/items.blood`, `src/usage.blood` | Apps and commands, search, and what was opened for each query |
+| `src/app_names.blood` | What else apps call themselves, read from their own files |
 | `src/marks.blood` | Aliases and shortcuts of apps |
 | `src/calc.blood`, `src/units.blood` | The calculator: reading a question, units, money |
 | `src/when.blood` | Its other half: dates, time and time zones |
@@ -41,6 +42,7 @@ For checks, `BLOUNCHER_DATA=folder` keeps the data apart, `BLOUNCHER_PASTEBOARD=
 | `src/base.blood` | SQLite, called straight from Blood |
 | `src/history.blood`, `src/kind.blood` | Clipboard entries, and what kind each one is |
 | `src/copies.blood` | What gets into the clipboard history and what doesn't |
+| `src/secrets.blood` | What keys and tokens look like |
 | `src/clips.blood`, `src/clips_view.blood` | The clipboard screen |
 | `src/facts.blood` | What macOS knows about an entry: its file, app, day and language. And opening it |
 | `src/cursor.blood` | The cursor in another app: the text before it and what is selected |
@@ -68,6 +70,7 @@ For checks, `BLOUNCHER_DATA=folder` keeps the data apart, `BLOUNCHER_PASTEBOARD=
 | `src/lid/helper.m`, `src/power.c` | The root helper for a closed lid |
 | `art/` | The icon, and the pictures of the README |
 | `site/` | The website |
+| `licenses/` | Of work by others that is in the source. The app carries all of them |
 
 ## Releasing
 

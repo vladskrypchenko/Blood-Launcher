@@ -64,7 +64,11 @@ A build of your own that isn't signed with a certificate opens the download page
 
 ## Search
 
-Each launch is remembered together with what you typed. For the same letters, or the first of them, that app comes first next time, and unused ones fade. The last 500 queries are kept.
+Each launch is remembered together with what you typed. For the same letters, or the first of them, that app comes first next time, and unused ones fade. The last 500 queries are kept. If you choose another app for the same letters twice in a row, it takes the place of the old one, however long you had the habit.
+
+**Typos.** When nothing has the letters as you typed them, the closest name counts. From four letters on, one may be missing, extra, wrong or swapped with its neighbor, and from eight letters two. This works for names in any alphabet, and for aliases.
+
+**Other names.** Apps are also found by the names they have in English, Ukrainian, Russian and the first language of your Mac, and by former ones: "ical" finds Calendar. The name that matched stands beside the app.
 
 ## Aliases and shortcuts of apps
 
@@ -141,6 +145,7 @@ Choose them in **Settings → Dictation** for translations and in **Settings →
 
 - Recorded: text up to 32,000 characters, images, up to 32 files at a time.
 - Not recorded: what an app marks as secret or temporary, as password managers do, and a repeat of the last entry.
+- Not recorded either: text with an API key, a token or a private key in it, such as those of OpenAI, Anthropic, GitHub, AWS, Google, Stripe, Slack or a Telegram bot. Pasting it works as ever. Passwords can't be told from other words, so they are kept unless the app marks them. **Settings → Clipboard → Skip secrets** turns this off. Entries from before stay until you delete them.
 - Entries stay for 90 days, or for as long as you choose. Pinned ones stay for good. Only the path of a file is kept.
 - <kbd>↵</kbd> pastes, <kbd>⌘</kbd> <kbd>↵</kbd> copies, <kbd>⌘</kbd> <kbd>K</kbd> shows all actions, <kbd>⌘</kbd> <kbd>P</kbd> picks a type, <kbd>⌘</kbd> <kbd>1</kbd> to <kbd>⌘</kbd> <kbd>0</kbd> paste the pinned ones.
 - A shorter time to keep entries deletes the older ones when you close the settings, not before.
@@ -149,6 +154,7 @@ Choose them in **Settings → Dictation** for translations and in **Settings →
 
 - Tap the shortcut to start, tap it again or press <kbd>↵</kbd> to finish. Or hold it while you speak. <kbd>Esc</kbd> cancels. One recording can last 5 minutes.
 - The text goes to the cursor, and your clipboard is put back afterwards. When there is nowhere to type, the text stays on the clipboard.
+- Files that an app has only promised, as Photos does, could not be put back. While they are on the clipboard, up to 1,000 characters in one line are typed instead of pasted.
 - Dim words in the pill are a guess that may still change.
 - **TinyASR** sends nothing anywhere. Its model, 35 MB, is downloaded once and checked. It takes about 150 MB of memory and quits after an idle minute.
 - **Soniox** needs a key and gets the sound while you record.

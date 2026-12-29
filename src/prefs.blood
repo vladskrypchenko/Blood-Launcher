@@ -111,6 +111,8 @@ struct Settings {
     /// Asks GitHub whether there is a newer version.
     updates: bool = true
     days: u64 = 90
+    /// Copies with a key or a token in them stay out of the history.
+    wary: bool = true
     /// What translates speech and selected text, and what does everything else with selected text.
     model: Model = quick_model()
     writer: Model = good_model()

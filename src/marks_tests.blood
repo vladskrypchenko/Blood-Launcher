@@ -16,7 +16,7 @@ test "an alias beats the app of that name, and the habit" {
     assert first("te", items, u) == "Telegram" && first("т", items, u) == "Ghostty"
     // The other one is still there, and the app keeps its own name.
     assert search("terminal", items, u, false, 0, 9).len() == 2 && first("ghost", items, u) == "Ghostty"
-    assert first("minal", items, u) == "Terminal" && first("терминалы", items, u) == ""
+    assert first("minal", items, u) == "Terminal" && first("терминатор", items, u) == ""
 }
 
 test "a word of an alias finds the app, below the names that begin so" {

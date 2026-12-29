@@ -176,11 +176,16 @@ uint64_t clip_may_paste(void) {
     @autoreleasepool { return may_control([NSRunningApplication runningApplicationWithProcessIdentifier:g_target].bundleIdentifier); }
 }
 
+/// For key presses of our own. Keys the user still holds must not turn them into something else.
+static CGEventSourceRef own_keys(void) {
+    CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStateCombinedSessionState);
+    CGEventSourceSetLocalEventsFilterDuringSuppressionState(source, kCGEventFilterMaskPermitLocalMouseEvents | kCGEventFilterMaskPermitSystemDefinedEvents, kCGEventSuppressionStateSuppressionInterval);
+    return source;
+}
+
 /// Presses ⌘ and the key at `code` in the app `pid`, or in the one in front when 0.
 static void press(CGKeyCode code, pid_t pid) {
-    CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStateCombinedSessionState);
-    // Keys the user still holds must not turn it into something else.
-    CGEventSourceSetLocalEventsFilterDuringSuppressionState(source, kCGEventFilterMaskPermitLocalMouseEvents | kCGEventFilterMaskPermitSystemDefinedEvents, kCGEventSuppressionStateSuppressionInterval);
+    CGEventSourceRef source = own_keys();
     for (int down = 1; down >= 0; down--) {
         CGEventRef key = CGEventCreateKeyboardEvent(source, code, down);
         CGEventSetFlags(key, kCGEventFlagMaskCommand);
@@ -204,6 +209,49 @@ void clip_paste(uint64_t stay) {
 }
 
 // MARK: Typing for the user
+
+/// Whether an app has only promised this, to make it when asked. Asking for it from here can hang or fail, and it can't be put back.
+static bool is_promised(NSPasteboardType type) {
+    return [type.lowercaseString containsString:@"promise"];
+}
+
+/// Whether the clipboard holds what could not be put back once something else was on it. So it is too when it can't be read.
+static bool is_irreplaceable(void) {
+    NSArray<NSPasteboardItem *> *items = g_board.pasteboardItems;
+    if (!items) return true;
+    for (NSPasteboardType type in g_board.types) if (is_promised(type)) return true;
+    for (NSPasteboardItem *item in items) for (NSPasteboardType type in item.types) if (is_promised(type)) return true;
+    return false;
+}
+
+static const NSUInteger MOST_KEYED = 1000;
+
+/// Whether `content` can come as key presses: not too long, and nothing in it would act as a key, like a line end.
+static bool can_be_keyed(NSString *content) {
+    return content.length <= MOST_KEYED && [content rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location == NSNotFound
+        && [content rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location == NSNotFound;
+}
+
+/// Types `content` as key presses, some letters with each, and leaves the clipboard alone.
+static void key_in(NSString *content) {
+    if (g_board != NSPasteboard.generalPasteboard) return;
+    CGEventSourceRef source = own_keys();
+    for (NSUInteger at = 0, end; at < content.length; at = end) {
+        // macOS takes 20 at most. Halves of one letter stay together.
+        end = MIN(at + 16, content.length);
+        if (end < content.length && CFStringIsSurrogateHighCharacter([content characterAtIndex:end - 1])) end--;
+        unichar some[16];
+        [content getCharacters:some range:NSMakeRange(at, end - at)];
+        for (int down = 1; down >= 0; down--) {
+            CGEventRef key = CGEventCreateKeyboardEvent(source, 0, down);
+            CGEventSetFlags(key, 0);
+            CGEventKeyboardSetUnicodeString(key, end - at, some);
+            CGEventPost(kCGSessionEventTap, key);
+            CFRelease(key);
+        }
+    }
+    CFRelease(source);
+}
 
 /// Gives the text when the app in front asks for it, which is how we know that it did.
 @interface Lent : NSObject <NSPasteboardItemDataProvider>
@@ -235,12 +283,13 @@ static Lent *g_lent;
 
 static NSString *g_grabbed;
 
+/// A copy of what is on the clipboard, without what is only promised.
 static NSArray<NSPasteboardItem *> *kept_items(void) {
     NSMutableArray<NSPasteboardItem *> *all = [NSMutableArray new];
     for (NSPasteboardItem *item in g_board.pasteboardItems) {
         NSPasteboardItem *kept = [NSPasteboardItem new];
         for (NSPasteboardType type in item.types) {
-            NSData *data = [item dataForType:type];
+            NSData *data = is_promised(type) ? nil : [item dataForType:type];
             if (data) [kept setData:data forType:type];
         }
         if (kept.types.count) [all addObject:kept];
@@ -298,7 +347,7 @@ static void copy_text(NSString *content) {
 
 void clip_copy(const uint8_t *bytes, size_t len) { @autoreleasepool { copy_text(text(bytes, len)); } }
 
-/// Types `bytes` where the cursor is, through the clipboard, and then puts back what was on it.
+/// Types `bytes` where the cursor is, through the clipboard, and then puts back what was on it. What could not be put back stays there, and the text comes as key presses.
 /// VOICE_PLACED comes when the app takes the text and VOICE_LEFT when it stays on the clipboard instead:
 /// another app is in front now, macOS doesn't let us press ⌘V, or the cursor isn't in a text field.
 void clip_type(const uint8_t *bytes, size_t len) {
@@ -308,6 +357,11 @@ void clip_type(const uint8_t *bytes, size_t len) {
         if (!same || !clip_may_paste()) {
             copy_text(content);
             voice_tell(VOICE_LEFT, same ? @"rights" : @"moved", nil);
+            return;
+        }
+        if (can_be_keyed(content) && is_irreplaceable()) {
+            key_in(content);
+            voice_tell(VOICE_PLACED, nil, nil);
             return;
         }
         Lent *lent = [Lent new];

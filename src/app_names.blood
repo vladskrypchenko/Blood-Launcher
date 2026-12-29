@@ -1,0 +1,97 @@
+/// What apps call themselves besides the name of their file: in the languages of the app and of the user, and in former times.
+namespace blouncher
+
+extern service Plists {
+    @objc_class("NSDictionary") fn lists() -> Obj
+    @objc("dictionaryWithContentsOfURL:error:") fn read(c: Obj, url: Obj, error: u64) -> Option<Obj>
+    @objc("preferredLanguages") fn wanted(locales: Obj) -> Obj
+}
+
+/// The names read since the start, by the path of the app. Files are read only for an app not seen before.
+struct AppNames { known: Map<str, Vec<str>> = Map.new() }
+
+const NAME_KEYS: [str; 2] = ["CFBundleDisplayName", "CFBundleName"]
+
+/// A name without what can't be seen in it, or "" for what isn't one: some apps leave the key of a translation there.
+fn clean_name(raw: str) -> str {
+    let name = ""
+    for c in std.text.chars(raw) {
+        // Zeros at the end, and marks for the direction of text.
+        if c < 32 || (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || c == 0xfeff { continue }
+        if c == 0xa0 || c == 0x202f { name.push(" ") } else if c == 0x2011 { name.push("-") } else { std.text.push_char(mut name, c) }
+    }
+    let whole = std.text.trim(name).clone()
+    let is_key = std.text.contains(whole, "_") && !std.text.contains(whole, " ") && std.text.upper(whole) == whole
+    if is_key || whole.len() > 100 { "" } else { whole }
+}
+
+/// Adds a name, unless it is the one of the file or there already.
+fn add_name(mut names: Vec<str>, own: str, raw: str) {
+    let name = clean_name(raw)
+    if name.len() > 0 && std.text.lower(name) != std.text.lower(own) && !has_name(names, name) { names.push(name) }
+}
+
+priv fn plist(path: str) -> Option<Obj> needs { Plists, Facts, Place } { Plists.read(Plists.lists(), Facts.file(Facts.urls(), ns(path)), 0) }
+
+/// The text under `key`, or "" when something else is there.
+priv fn text_at(list: Obj, key: Obj) -> str needs { Board, Facts, Place } {
+    if Facts.value(list, key) is .Some(o) { if Board.is_a(o, Place.strings()) { return text_of(.Some(o)) } }
+    ""
+}
+
+/// The languages to read names in: those of the app, and the first one of the user, as "pt-BR" and "pt".
+priv fn name_languages() -> Vec<str> needs { Plists, Board, Place } {
+    let all: Vec<str> = ["en", "uk", "ru"]
+    let wanted = Plists.wanted(Place.locales())
+    if Board.count(wanted) > 0 {
+        let first = text_of(.Some(Board.at(wanted, 0)))
+        for each in [first.clone(), std.text.split(first, "-")[0].clone()] { if each.len() > 0 && !all.contains(each) { all.push(each.clone()) } }
+    }
+    all
+}
+
+/// Every other name of the app at `path`, whose file is named `own`.
+priv fn names_of(path: str, own: str, languages: Vec<str>) -> Vec<str> needs { Plists, Board, Facts, Place } {
+    let pool = Place.pool()
+    defer Place.drain(pool)
+    let names: Vec<str> = []
+    let .Some(info) = plist("$path/Contents/Info.plist") else { return names }
+    let lists: Vec<Obj> = []
+    // Apps of macOS have all languages in one file, and other apps have a folder for each.
+    let table = plist("$path/Contents/Resources/InfoPlist.loctable")
+    for language in languages {
+        let found = if table is .Some(t) { Facts.value(t, ns(std.text.replace(language, "-", "_"))) } else { plist("$path/Contents/Resources/$language.lproj/InfoPlist.strings") }
+        if found is .Some(list) { lists.push(list) }
+    }
+    for key in NAME_KEYS {
+        add_name(mut names, own, text_at(info, ns(key)))
+        for list in lists { add_name(mut names, own, text_at(list, ns(key))) }
+    }
+    if Facts.value(info, ns("CFBundleAlternateNames")) is .Some(others) {
+        if !Board.is_a(others, Board.arrays()) { return names }
+        for i in 0..std.num.min<u64>(Board.count(others), 16) {
+            let each = Board.at(others, i)
+            if !Board.is_a(each, Place.strings()) { continue }
+            add_name(mut names, own, text_of(.Some(each)))
+            for list in lists { add_name(mut names, own, text_at(list, each)) }
+        }
+    }
+    names
+}
+
+/// Gives every app its other names, by which it is found too.
+fn AppNames.name(mut a: AppNames, mut items: Vec<Item>) needs { Plists, Board, Facts, Place } {
+    let pool = Place.pool()
+    defer Place.drain(pool)
+    let languages: Vec<str> = []
+    for item in mut items {
+        if !(item.action is .Open) { continue }
+        if !a.known.contains_str(item.key) {
+            if languages.len() == 0 { languages = name_languages() }
+            a.known.insert(item.key.clone(), names_of(item.key, item.name, languages))
+        }
+        let names = a.known.get(item.key) ?? []
+        for name in names { item.terms.push(folded(name)) }
+        item.others = names
+    }
+}

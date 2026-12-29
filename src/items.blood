@@ -31,16 +31,22 @@ pub struct Item {
     name: str
     action: Action = .Open
     symbol: str = ""
-    /// Lowercase name, then lowercase keywords. Only these are searched.
+    /// Lowercase names, then lowercase keywords. Only these are searched.
     terms: Vec<Vec<u8>>
+    /// How many of `terms` are names. A command has one in each language of the app.
+    named: u64 = 1
+    /// What else an app calls itself: in other languages, or in former times.
+    others: Vec<str> = []
     /// Names the user gave it.
     aliases: Vec<str> = []
 }
 
-/// The first alias that begins with what is typed.
+/// The first alias that begins with what is typed. When the name says nothing of it, also another name of the app.
 fn Item.alias(item: Item, query: str) -> Option<str> {
     let typed = std.text.lower(std.text.trim(query))
-    if typed.len() > 0 { for a in item.aliases { if std.text.starts_with(std.text.lower(a), typed) { return .Some(a.clone()) } } }
+    if typed.len() == 0 { return .None }
+    for a in item.aliases { if std.text.starts_with(std.text.lower(a), typed) { return .Some(a.clone()) } }
+    if !std.text.contains(std.text.lower(item.name), typed) { for o in item.others { if std.text.starts_with(std.text.lower(o), typed) { return .Some(o.clone()) } } }
     .None
 }
 
@@ -59,7 +65,7 @@ priv fn folded(s: str) -> Vec<u8> { std.bytes.of_str(std.text.lower(s)) }
 priv fn command(mut list: Vec<Item>, l: Lang, key: str, en: str, uk: str, ru: str, action: Action, symbol: str, words: Vec<str>) {
     let terms: Vec<Vec<u8>> = [folded(en), folded(uk), folded(ru)]
     for word in words { terms.push(folded(word)) }
-    list.push(Item { key: key.clone(), name: l.say(en, uk, ru), action: action.clone(), symbol: symbol.clone(), terms })
+    list.push(Item { key: key.clone(), name: l.say(en, uk, ru), action: action.clone(), symbol: symbol.clone(), terms, named: LANGS.len() })
 }
 
 priv fn span(minutes: u64, l: Lang) -> str {
@@ -135,7 +141,18 @@ pub fn scan(home: str) -> Vec<Item> needs { std.sys.Fs } {
     found
 }
 
-/// 0 for no match. Tiers are 1000 apart: prefix, word start, substring, subsequence.
+/// How a name answers to what is typed, best first. A habit reorders within these and never across.
+const BEGINS: i64 = 6000
+const WORD: i64 = 5000
+const INSIDE: i64 = 4000
+/// Two letters in the wrong order.
+const SWAPPED: i64 = 3000
+/// All the letters in their order, with others between them.
+const SCATTERED: i64 = 2000
+/// Other slips of the hand.
+const SLIPPED: i64 = 1000
+
+/// 0 for no match.
 pub fn score(needle: [u8], hay: [u8]) -> i64 {
     let n = needle.len()
     let h = hay.len()
@@ -146,35 +163,113 @@ pub fn score(needle: [u8], hay: [u8]) -> i64 {
         let i: u64 = 0
         while i < n && hay[start + i] == needle[i] { i += 1 }
         if i == n {
-            if start == 0 { return 4000 + shorter }
-            if hay[start - 1] == 32u8 { return 3000 + shorter }
+            if start == 0 { return BEGINS + shorter }
+            if hay[start - 1] == 32u8 { return WORD + shorter }
             substring = true
         }
     }
-    if substring { return 2000 + shorter }
+    if substring { return INSIDE + shorter }
     let i: u64 = 0
     for byte in hay { if i < n && byte == needle[i] { i += 1 } }
-    if i == n { 1000 + shorter } else { 0 }
+    if i == n { SCATTERED + shorter } else { 0 }
+}
+
+/// Slips are forgiven from this many letters on, and two of them from the second number on.
+const SLIP_FROM: u64 = 4
+const TWO_SLIPS_FROM: u64 = 8
+
+/// Whether the word at `from` begins with `typed` but for two neighbours that changed places.
+priv fn is_swapped(typed: Vec<u32>, name: Vec<u32>, from: u64) -> bool {
+    let n = typed.len()
+    if from + n > name.len() { return false }
+    let i: u64 = 0
+    while i < n && typed[i] == name[from + i] { i += 1 }
+    if i + 1 >= n || typed[i] != name[from + i + 1] || typed[i + 1] != name[from + i] { return false }
+    for k in (i + 2)..n { if typed[k] != name[from + k] { return false } }
+    true
+}
+
+/// How many letters are missing, extra, wrong or swapped in `typed`, next to the closest beginning of the word at `from`.
+priv fn slips(typed: Vec<u32>, name: Vec<u32>, from: u64) -> u64 {
+    let n = typed.len()
+    let m = std.num.min<u64>(name.len() - from, n + 2)
+    let before: Vec<u64> = []
+    let last: Vec<u64> = []
+    for j in 0..(m + 1) { last.push(j); before.push(0) }
+    for i in 1..(n + 1) {
+        let row: Vec<u64> = [i]
+        for j in 1..(m + 1) {
+            let same = typed[i - 1] == name[from + j - 1]
+            let best = std.num.min<u64>(last[j - 1] + (if same { 0 } else { 1 }), std.num.min<u64>(last[j], row[j - 1]) + 1)
+            if i > 1 && j > 1 && typed[i - 1] == name[from + j - 2] && typed[i - 2] == name[from + j - 1] { best = std.num.min<u64>(best, before[j - 2] + 1) }
+            row.push(best)
+        }
+        before = last
+        last = row
+    }
+    let least = n
+    for each in last { least = std.num.min<u64>(least, each) }
+    least
+}
+
+/// 0 unless a word of `term` begins with what a hasty hand meant by `typed`.
+fn guess(typed: Vec<u32>, term: [u8]) -> i64 {
+    let n = typed.len()
+    if n < SLIP_FROM || term.len() + 2 < n { return 0 }
+    let name = letters_of(std.text.from_utf8_lossy(term))
+    let shorter = 99 - std.num.min<u64>(name.len(), 99).to_i64()
+    let best: i64 = 0
+    for from in 0..name.len() {
+        if (from > 0 && name[from - 1] != ' ') || name.len() - from + 2 < n { continue }
+        if is_swapped(typed, name, from) { return SWAPPED + shorter }
+        let count = slips(typed, name, from)
+        let first = typed[0] == name[from]
+        // The first letter is seldom wrong, and a short word without it could be any.
+        let close = count == 1 && (first || n > SLIP_FROM)
+        if close { best = std.num.max<i64>(best, SLIPPED + shorter) }
+        else if count == 2 && first && n >= TWO_SLIPS_FROM { best = std.num.max<i64>(best, SLIPPED + shorter - 100) }
+    }
+    best
 }
 
 /// Added to an alias that is typed in full, or from its third letter on. It beats every habit: the user said what is meant.
 /// With one or two letters it is only a name among others.
 const BY_ALIAS: i64 = 30000
 
-/// 0 unless a word of an alias begins with what is typed.
-priv fn alias_score(needle: [u8], typed: u64, aliases: Vec<str>) -> i64 {
+/// 0 unless a word of an alias begins with what is typed, or with what was meant when there is `meant`.
+priv fn alias_score(needle: [u8], typed: u64, aliases: Vec<str>, meant: Vec<u32>) -> i64 {
     let best: i64 = 0
     for a in aliases {
         let name = folded(a)
         let at = score(needle, name.view_of())
-        if at < 3000 { continue }
-        if at >= 4000 && (typed >= 3 || needle.len() == name.len()) { at += BY_ALIAS }
+        if at < WORD { best = std.num.max<i64>(best, guess(meant, name.view_of())); continue }
+        if at >= BEGINS && (typed >= 3 || needle.len() == name.len()) { at += BY_ALIAS }
         best = std.num.max<i64>(best, at)
     }
     best
 }
 
+/// How an item answers to what is typed. With `meant` slips of the hand are forgiven too.
+priv fn rate(item: Item, needle: [u8], typed: u64, meant: Vec<u32>) -> i64 {
+    let best: i64 = 0
+    let hidden: i64 = 0
+    for n in 0..item.terms.len() {
+        let at = std.num.max<i64>(score(needle, item.terms[n].view_of()), guess(meant, item.terms[n].view_of()))
+        if n < item.named { best = std.num.max<i64>(best, at) } else { hidden = std.num.max<i64>(hidden, at) }
+    }
+    // What is found only by a word nobody sees comes after what has it in its name.
+    hidden -= if hidden / 1000 > best / 1000 { UNSEEN } else { 1 }
+    best = std.num.max<i64>(best, hidden)
+    best = std.num.max<i64>(best, alias_score(needle, typed, item.aliases, meant))
+    // To do something is wanted more often than to set it up.
+    if best > 0 && item.action is .Prefs(.Some(_)) { best -= 100 }
+    best
+}
+
+const UNSEEN: i64 = 500
+
 /// Indexes of the best `limit` items, best first. What was opened for this query before comes first.
+/// Slips of the hand are looked for only when nothing has what is typed as it is.
 /// Other usage reorders within a tier and never across tiers.
 /// With no query, used items come first and commands stay out unless used.
 /// Allowing sleep is offered only while `awake`, so it can't outrank turning Caffeine on.
@@ -182,6 +277,15 @@ pub fn search(query: str, items: Vec<Item>, usage: Usage, awake: bool, now: i64,
     let needle = folded(std.text.trim(query))
     let learned = usage.learned(query, now)
     let typed = std.text.char_count(std.text.trim(query))
+    let rates: Vec<i64> = []
+    if !needle.is_empty() {
+        let most: i64 = 0
+        for item in items { let at = rate(item, needle.view_of(), typed, []); rates.push(at); most = std.num.max<i64>(most, at) }
+        if most < INSIDE - UNSEEN && typed >= SLIP_FROM {
+            let meant = letters_of(std.text.trim(query))
+            for i in 0..items.len() { rates[i] = rate(items[i], needle.view_of(), typed, meant) }
+        }
+    }
     let hits: Vec<Hit> = []
     for i in 0..items.len() {
         if items[i].action == .Sleep && !awake { continue }
@@ -189,20 +293,11 @@ pub fn search(query: str, items: Vec<Item>, usage: Usage, awake: bool, now: i64,
         if needle.is_empty() {
             if boost > 0 || items[i].action == .Open { hits.push(Hit { score: boost, index: i }) }
         } else {
-            let best: i64 = 0
-            let hidden: i64 = 0
-            for n in 0..items[i].terms.len() {
-                let at = score(needle.view_of(), items[i].terms[n].view_of())
-                if n < LANGS.len() { best = std.num.max<i64>(best, at) } else { hidden = std.num.max<i64>(hidden, at) }
-            }
-            // A command found only by a word nobody sees comes after what has it in its name.
-            if hidden / 1000 > best / 1000 { hidden -= 500 }
-            best = std.num.max<i64>(best, hidden)
-            best = std.num.max<i64>(best, alias_score(needle.view_of(), typed, items[i].aliases))
-            // To do something is wanted more often than to set it up.
-            if best > 0 && items[i].action is .Prefs(.Some(_)) { best -= 100 }
-            if best > 0 { for l in learned { if l.key == items[i].key { best += l.score } } }
-            if best > 0 { hits.push(Hit { score: best + boost, index: i }) }
+            if rates[i] == 0 { continue }
+            let best = rates[i] + boost
+            // Among the choices for this very query only how often and how lately each was made counts.
+            for l in learned { if l.key == items[i].key { best = if l.is_same && rates[i] < BY_ALIAS { l.score } else { best + l.score } } }
+            hits.push(Hit { score: best, index: i })
         }
     }
     hits.sort_by { a, b => if a.score == b.score { a.index.cmp(b.index) } else { b.score.cmp(a.score) } }

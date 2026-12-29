@@ -11,6 +11,8 @@ void clip_read_words(const uint8_t *bytes, size_t len);
 uint64_t clip_words(void);
 uint64_t clip_grabbed(void);
 void clip_copy_selected(void);
+void clip_aim(void);
+void clip_type(const uint8_t *bytes, size_t len);
 
 static int g_bad, g_all;
 static NSPasteboard *board;
@@ -34,6 +36,16 @@ static bool wait_for(bool (^ready)(void)) {
     }
     return true;
 }
+
+/// Keeps its promise only when asked, and remembers that it was.
+@interface Promise : NSObject <NSPasteboardItemDataProvider>
+@property bool asked;
+@end
+@implementation Promise
+- (void)pasteboard:(NSPasteboard *)from item:(NSPasteboardItem *)item provideDataForType:(NSPasteboardType)type { (void)from; self.asked = true; [item setString:@"made" forType:type]; }
+@end
+
+static void type_in(NSString *what) { clip_type((const uint8_t *)what.UTF8String, strlen(what.UTF8String)); }
 
 static void pass_time(double seconds) { [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]]; }
 
@@ -130,6 +142,10 @@ int main(int argc, char **argv) {
         for (NSString *secret in @[@"org.nspasteboard.ConcealedType", @"org.nspasteboard.TransientType", @"com.apple.is-sensitive"]) copy(secret, @[@{ string: @"secret", secret: @"" }], @[]);
         NSString *most = [@"" stringByPaddingToLength:32000 withString:@"я" startingAtIndex:0];
         copy(@"longest text", @[@{ string: most }], @[[@"0 " stringByAppendingString:most]]);
+        // Put together here, so that nothing takes this file for a leak.
+        NSString *key = [@"gh" stringByAppendingString:@"p_a8Kd03mZqX7vR2bN9cTf5HjW1yPs6GuE4LoB"];
+        copy(@"a key", @[@{ string: [NSString stringWithFormat:@"TOKEN=%@", key] }], @[]);
+        copy(@"a key in formatted text", @[@{ NSPasteboardTypeRTF: [NSString stringWithFormat:@"{\\rtf1 %@}", key] }], @[]);
         copy(@"too long text", @[@{ string: [most stringByAppendingString:@"!"] }], @[]);
         } else if (part == 2) {
         copy(@"file before its name", @[@{ file: link_a, string: @"Отчёт a.txt" }], @[[@"2 " stringByAppendingString:a]]);
@@ -182,6 +198,27 @@ int main(int argc, char **argv) {
         check(@"nor is putting it back", !clip_changed());
         clip_copy_selected();
         check(@"nothing selected", wait_for(^bool { return !taken(clip_grabbed()).length; }) && [[board stringForType:string] isEqual:@"mine"]);
+
+        // Dictated text goes through the clipboard and gives it back.
+        clip_aim();
+        type_in(@"сказано");
+        check(@"text comes through the clipboard", [[board stringForType:string] isEqual:@"сказано"]);
+        check(@"which is then put back", wait_for(^bool { return [[board stringForType:string] isEqual:@"mine"] && [[board stringForType:NSPasteboardTypeHTML] isEqual:@"<i>mine</i>"]; }) && !clip_changed());
+        // What an app has only promised can't be given back, so the clipboard isn't touched, nor the app asked.
+        Promise *promise = [Promise new];
+        NSPasteboardItem *promised = [NSPasteboardItem new];
+        [promised setDataProvider:promise forTypes:@[@"com.apple.pasteboard.promised-file-url"]];
+        [promised setString:@"photo" forType:string];
+        [board clearContents];
+        [board writeObjects:@[promised]];
+        count = board.changeCount;
+        type_in(@"сказано 👍🏽");
+        pass_time(0.1);
+        check(@"promised files stay on the clipboard", board.changeCount == count && !promise.asked);
+        // A line end would act as a key.
+        type_in(@"раз\nдва");
+        check(@"text of more lines still goes through it", [[board stringForType:string] isEqual:@"раз\nдва"]);
+        check(@"and nobody is asked for the files", wait_for(^bool { return [[board stringForType:string] isEqual:@"photo"]; }) && !promise.asked);
 
         }
         [task terminate];

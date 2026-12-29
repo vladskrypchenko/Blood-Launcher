@@ -21,7 +21,7 @@ priv fn watch(mut c: blouncher.Copies, home: str, turns: Option<u64>) -> Vec<str
         if turns is .Some(most) { if count == most { return all } }
         count = count + 1
         turn()
-        let copied = c.notice(home)
+        let copied = c.notice(home, true)
         let ready = c.take()
         for each in ready {
             let line = if each.kind == .Image { "${each.kind.code()} ${each.note} ${each.text}" } else { "${each.kind.code()} ${each.text}" }
@@ -74,7 +74,7 @@ pub fn main() -> u8 {
         if word == "over" {
             // A copy the timer has not come to yet, and then our own write over it.
             blouncher.Talk.copy(std.bytes.of_str("just copied").view_of())
-            let seen = c.notice(home)
+            let seen = c.notice(home, true)
             let _ = blouncher.Clip.write(0, 0, std.bytes.of_str("over it").view_of())
             say("$seen ${watch(mut c, home, .Some(20))}")
             return 0

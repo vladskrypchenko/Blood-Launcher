@@ -19,7 +19,7 @@ Package {
             "componentsSeparatedByString:", "availableTypeFromArray:", "pasteboardItems", "stringForType:", "propertyListForType:", "filePathURL", "path", "precomposedStringWithCanonicalMapping", "frontmostApplication", "bundleIdentifier", "length", "dataUsingEncoding:", "getBytes:length:"
             "displayNameAtPath:", "arrayWithObject:", "resourceValuesForKeys:error:", "objectForKey:", "integerValue", "stringFromByteCount:countStyle:", "URLForApplicationWithBundleIdentifier:", "activateFileViewerSelectingURLs:", "openURL:"
             "date", "timeIntervalSince1970", "currentCalendar", "startOfDayForDate:", "dateByAddingUnit:value:toDate:options:", "components:fromDate:", "dateFromComponents:", "new", "localeWithLocaleIdentifier:", "setLocale:", "setDoesRelativeDateFormatting:", "setDateStyle:", "setTimeStyle:", "stringFromDate:", "NLLanguageRecognizer", "dominantLanguageForString:"
-            "runningApplicationWithProcessIdentifier:", "localizedName"
+            "runningApplicationWithProcessIdentifier:", "localizedName", "dictionaryWithContentsOfURL:error:", "preferredLanguages"
             "mouseLocation", "screens", "mainScreen", "count", "objectAtIndex:", "frame", "visibleFrame"
         ]
         macos: Link {

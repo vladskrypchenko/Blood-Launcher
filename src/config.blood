@@ -289,6 +289,7 @@ fn Config.read(text: str) -> Config {
             wrong = "7, 30, 90 or 0 for good is wanted"
             if e.value is .Number(n) { for d in DAYS { if d.to_i64() == n { s.days = d; wrong = "" } } }
         }
+        else if key == "clipboard.skip_secrets" { wrong = take_flag(e, mut s.wary) }
         else if key == "accounts.claude" { let at = take_one(e, ["subscription", "api_key"]); wrong = at.1.clone(); s.by_key = at.0 == 1 }
         else { wrong = "there is no such setting" }
         if wrong.len() > 0 { c.problems.push("line ${e.line}: $key: $wrong") }
@@ -413,6 +414,8 @@ model = ${quoted(s.writer.id())}
 [clipboard]
 # How long both histories are kept: 7, 30, 90, or 0 for good. A shorter time deletes what is older at once.
 keep_days = ${s.days}
+# Keeps copies with an API key, a token or a private key in them out of the history.
+skip_secrets = ${s.wary}
 
 [accounts]
 # Claude through \"subscription\", which is Claude Code, or \"api_key\", with a key from the settings window.

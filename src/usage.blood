@@ -6,6 +6,9 @@ const FADE_S: i64 = 1209600
 /// Queries kept. The one with the least weight goes first.
 const MAX_LEARNED: u64 = 500
 
+/// The most weight one query gives an item, so that a long habit still ends soon after the user has changed their mind.
+const MOST_WEIGHT: i64 = 8000
+
 /// Added to what was opened before for this very query, and for a longer one it begins. Both beat any match tier.
 const SAME_QUERY: i64 = 20000
 const LONGER_QUERY: i64 = 10000
@@ -15,7 +18,8 @@ struct Used { key: str, query: str = "", weight: i64, at: i64 }
 
 pub struct Usage { priv list: Vec<Used> = [] }
 
-pub struct Learned { key: str, score: i64 }
+/// `is_same` is for this very query and not only a longer one.
+pub struct Learned { key: str, score: i64, is_same: bool }
 
 /// `weight` is in thousandths of one launch.
 priv fn faded(u: Used, now: i64) -> i64 {
@@ -50,10 +54,11 @@ pub fn Usage.learned(u: Usage, query: str, now: i64) -> Vec<Learned> {
     if typed.len() == 0 { return out }
     for used in u.list {
         if !std.text.starts_with(used.query, typed) { continue }
-        let score = within_tier(faded(used, now)) + (if used.query == typed { SAME_QUERY } else { LONGER_QUERY })
+        let is_same = used.query == typed
+        let score = within_tier(faded(used, now)) + (if is_same { SAME_QUERY } else { LONGER_QUERY })
         let known = false
-        for l in mut out { if l.key == used.key { known = true; l.score = std.num.max<i64>(l.score, score) } }
-        if !known { out.push(Learned { key: used.key.clone(), score }) }
+        for l in mut out { if l.key == used.key { known = true; if score > l.score { l.score = score; l.is_same = is_same } } }
+        if !known { out.push(Learned { key: used.key.clone(), score, is_same }) }
     }
     out
 }
@@ -70,6 +75,13 @@ pub fn Usage.record(mut u: Usage, key: str, query: str, now: i64) {
     u.add(key, "", now)
     let typed = plain_query(query)
     if typed.len() == 0 { return }
+    // Another choice for the same query counts against the earlier ones. One slip changes nothing, the second time does.
+    for used in mut u.list {
+        if used.query != typed { continue }
+        let left = std.num.min<i64>(faded(used, now), MOST_WEIGHT)
+        used.weight = if used.key == key { std.num.min<i64>(left, MOST_WEIGHT - 1000) } else { std.num.max<i64>(left * 7 / 20, 1) }
+        used.at = now
+    }
     u.add(key, typed, now)
     let count: u64 = 0
     let least: u64 = 0

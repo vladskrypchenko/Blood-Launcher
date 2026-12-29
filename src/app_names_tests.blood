@@ -1,0 +1,23 @@
+namespace blouncher
+
+test "names of apps are cleaned, and keys of translations are none" {
+    assert clean_name("Visual\u{a0}Studio Code") == "Visual Studio Code" && clean_name(" \u{200e}WhatsApp\u{0}") == "WhatsApp" && clean_name("Audio\u{2011}MIDI") == "Audio-MIDI"
+    for s in ["", "  ", "ALTERNATE_NAME_1", "APP_NAME"] { assert clean_name(s) == "" }
+    for s in ["VLC", "IINA", "Калькулятор", "snake_case App"] { assert clean_name(s) == s }
+}
+
+test "only new names are added" {
+    let names: Vec<str> = []
+    for s in ["calendar", "iCal", "ICAL", "Календар", "Calendar", ""] { add_name(mut names, "Calendar", s) }
+    assert names == ["iCal", "Календар"]
+}
+
+test "an app is found by its other names, after those that have it in their own" {
+    let calendar = Item { key: "c", name: "Calendar", terms: [folded("Calendar"), folded("iCal"), folded("Календар")], others: ["iCal", "Календар"] }
+    let items: Vec<Item> = [calendar, Item { key: "i", name: "iCalc", terms: [folded("iCalc")] }]
+    let found = search("ical", items, Usage {}, false, 0, 8)
+    assert found == [1, 0]
+    assert search("календ", items, Usage {}, false, 0, 8) == [0] && items[0].alias("календ") == .Some("Календар")
+    // Its own name says it already.
+    assert items[0].alias("cal") is .None && items[0].alias("") is .None
+}

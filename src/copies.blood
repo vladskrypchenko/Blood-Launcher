@@ -114,7 +114,8 @@ priv fn copied_files(board: Obj, app: str, pictured: bool, home: str) -> Vec<str
 
 /// Looks at what was copied since the last time. Runs before anything else in the app, as that may put something over it.
 /// Returns whether there was a copy, kept or not.
-fn Copies.notice(mut c: Copies, home: str) -> bool needs { Board, Place, Clip, std.sys.Fs } {
+/// With `wary` text that has a key or a token in it is not kept.
+fn Copies.notice(mut c: Copies, home: str, wary: bool) -> bool needs { Board, Place, Clip, std.sys.Fs } {
     if Board.changed() == 0 { return false }
     let pool = Place.pool()
     defer Place.drain(pool)
@@ -133,11 +134,11 @@ fn Copies.notice(mut c: Copies, home: str) -> bool needs { Board, Place, Clip, s
         // Not worth taking over just to count.
         if Board.units(plain) > MAX_TEXT * 16 { return true }
         let text = whole_text(plain)
-        if !is_blank(text) { if is_short(text) { c.all.push(Copy { kind: kind_of(text), text, app }) }; return true }
+        if !is_blank(text) { if is_short(text) && !(wary && has_secret(text)) { c.all.push(Copy { kind: kind_of(text), text, app }) }; return true }
     }
     if picture is .Some(kind) { if Board.save_picture(if text_of(.Some(kind)) == TYPE_PNG { 1 } else { 0 }) == 1 { c.all.push(Copy { kind: .Image, app, waits: true }); return true } }
     let text = reply(Board.rich())
-    if !is_blank(text) && is_short(text) { c.all.push(Copy { kind: kind_of(text), text, app }) }
+    if !is_blank(text) && is_short(text) && !(wary && has_secret(text)) { c.all.push(Copy { kind: kind_of(text), text, app }) }
     true
 }
 

@@ -77,6 +77,47 @@ test "usage fades and survives a round trip" {
     assert Usage.decode("junk\nx\ty\tz\n1\t2").encode() == ""
 }
 
+priv fn first_for(query: str, names: [str]) -> str {
+    let items = [app(n) for n in names]
+    let found = search(query, items, Usage {}, false, 0, 1)
+    if found.len() > 0 { items[found[0]].name.clone() } else { "" }
+}
+
+test "slips of the hand are forgiven" {
+    let apps: [str; 9] = ["Google Chrome", "Safari", "Terminal", "Telegram", "Visual Studio Code", "Калькулятор", "Заметки", "Monitor", "Font Book"]
+    for each in [
+        ("chorme", "Google Chrome"), ("hcrome", "Google Chrome"), ("chrme", "Google Chrome"), ("chromw", "Google Chrome"), ("chrrome", "Google Chrome"), ("sfaari", "Safari"), ("safary", "Safari"), ("temrinal", "Terminal"), ("telegarm", "Telegram"), ("visaul", "Visual Studio Code"), ("studoi", "Visual Studio Code")
+        ("калкулятор", "Калькулятор"), ("калькулятр", "Калькулятор"), ("кальулятро", "Калькулятор"), ("зметки", "Заметки"), ("заметик", "Заметки"), ("SFAARI", "Safari")
+    ] { assert first_for(each.0, apps) == each.1 }
+    // Too short, or too far from any name.
+    for query in ["sfz", "xyzw", "bank", "chairman", "сафари", "termometer"] { assert first_for(query, apps) == "" }
+}
+
+test "a slip counts only when nothing has the letters as typed" {
+    // "form" is one slip from "font" and there in "Platform".
+    assert search("form", [app("Font Book"), app("Platform")], Usage {}, false, 0, 8) == [1]
+    // Swapped letters are likelier than ones left out.
+    assert search("maps", [app("Magic Apps"), app("Amps")], Usage {}, false, 0, 8) == [1, 0]
+    let items: Vec<Item> = [app("iTerm")]
+    items[0].aliases = ["shell"]
+    assert search("shlel", items, Usage {}, false, 0, 8) == [0]
+}
+
+test "a new choice soon wins over an old habit" {
+    let items: Vec<Item> = [app("Safari"), app("Slack")]
+    let u = Usage {}
+    for _ in 0..500u64 { u.record("Safari", "s", 0) }
+    // Once may be a mistake.
+    u.record("Slack", "s", 60)
+    assert search("s", items, u, false, 60, 8)[0] == 0
+    u.record("Slack", "s", 120)
+    assert search("s", items, u, false, 120, 8)[0] == 1
+    // What was opened for other queries, and in all, stays as it was.
+    let before = u.boost("Safari", 120)
+    u.record("Slack", "s", 120)
+    assert u.boost("Safari", 120) == before
+}
+
 test "what was opened for a query comes first for it" {
     let items: Vec<Item> = [app("Safari"), app("Slack"), app("Notes Archive")]
     let u = Usage {}
