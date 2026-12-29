@@ -1,5 +1,6 @@
 /// Asks stand-ins for the models the way the app does, for scripts/test-voice.sh. The app itself has none of this.
 /// Usage: ask-check claude URL | code TOOL FOLDER | codex TOOL FOLDER MODEL | both URL TOOL FOLDER | look TOOL FOLDER
+/// | here FOLDER FROM INTO TEXT | waits FOLDER, for scripts/test-tongue.sh
 namespace blouncher.check
 
 extern service Turn { fn run(mode: blouncher.Obj, seconds: f64, once: bool) -> i32 = "CFRunLoopRunInMode"; }
@@ -20,7 +21,7 @@ priv fn hear(mut a: blouncher.Asker, seconds: f64) -> str needs { Turn, blounche
     while blouncher.Ask.now() < until {
         turn()
         for said in a.listen() {
-            match said { .Piece(piece) => all.push(piece), .Done => { return "$all|done" }, .Failed(why) => { return "$all|failed: $why" } }
+            match said { .Loading(_) => {}, .Piece(piece) => all.push(piece), .Done => { return "$all|done" }, .Failed(why) => { return "$all|failed: $why" } }
         }
     }
     "$all|nothing"
@@ -36,7 +37,7 @@ priv fn answer(way: blouncher.Way, stand_in: str, model: str, message: str, fold
 pub fn main() -> u8 {
     provide { std.sys.Host, Turn, blouncher.Ask, blouncher.Place } {
         let word: Vec<str> = []
-        for i in 0..4 { word.push(std.sys.Env.arg(i) ?? "") }
+        for i in 0..5 { word.push(std.sys.Env.arg(i) ?? "") }
         let out = ""
         if word[0] == "claude" { out = answer(.ClaudeKey, word[1], "claude-haiku-5-5", "<dictation>привет</dictation>", "") }
         else if word[0] == "codex" { out = answer(.Codex, word[1], word[3], "<text>привет</text>", word[2]) }
@@ -52,6 +53,22 @@ pub fn main() -> u8 {
             voice.send("<dictation>привет</dictation>")
             voice.drop()
             out.push("+${hear(mut voice, 1.0)}")
+        }
+        else if word[0] == "here" {
+            let a = blouncher.Asker { who: blouncher.FOR_TEXT }
+            a.translate(word[4], word[2], blouncher.tongue_of(word[3]) ?? 0, .En, word[1])
+            out = hear(mut a, 60.0)
+        }
+        else if word[0] == "waits" {
+            // The second one waits for the download of the first, and then has its own. A dropped one says nothing.
+            let voice = blouncher.Asker { who: blouncher.FOR_VOICE }
+            let text = blouncher.Asker { who: blouncher.FOR_TEXT }
+            voice.translate("Привет!", "ru", 0, .En, word[1])
+            text.translate("Дякую!", "uk", 0, .En, word[1])
+            out = "${hear(mut voice, 60.0)}+${hear(mut text, 60.0)}"
+            text.translate("Дякую!", "uk", 0, .En, word[1])
+            text.drop()
+            out.push("+${hear(mut text, 1.0)}")
         }
         else if word[0] == "look" {
             let c = blouncher.Codex { stand_in: word[1].clone() }

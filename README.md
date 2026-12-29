@@ -71,7 +71,7 @@ It understands Ukrainian and Russian too: `20% від 350`, `сколько дн
 - It translates into 39 languages. Pick up to ten and give each its own shortcut.
 - The result is a message, not a transcript. Fillers go, corrections are applied, and the tone fits the app you write in.
 - Speech is recognized on your Mac by [TinyASR](https://github.com/dkaraush/tinyasr), or by [Soniox](https://soniox.com) if you add a key.
-- Claude or ChatGPT translates, through the subscription you have in Claude Code or Codex, or with a Claude API key. You choose the model.
+- Claude or ChatGPT translates, through the subscription you have in Claude Code or Codex, or with a Claude API key. Or [TinyTranslate](https://github.com/dkaraush/tinytranslate) does it on your Mac, free and without the internet. You choose.
 
 ## Rewrite
 
@@ -142,8 +142,9 @@ What we learned on the way, rough spots included, is in [the notes on Blood 0.0.
 | Settings | Stay in `~/.config/blouncher/config.toml`. Keys are in the Keychain. |
 | Speech with TinyASR | Never leaves the Mac. |
 | Speech with Soniox | The sound goes to Soniox while you record. |
-| Translation | What you said, the name of the app and of its window, and the text before the cursor go to the model you chose, Claude or ChatGPT. |
-| Selected text | Only when you press the shortcut: the text, your request and the name of the app go to the model you chose. |
+| Translation with TinyTranslate | Never leaves the Mac. |
+| Translation with Claude or ChatGPT | What you said, the name of the app and of its window, and the text before the cursor go to the model you chose. |
+| Selected text | Only when you press the shortcut: the text, your request and the name of the app go to the model you chose. A translation with TinyTranslate stays on the Mac. |
 | Exchange rates | Only when you ask about money, twice a day at most, the app downloads the [list of the day](https://github.com/fawazahmed0/exchange-api) from jsDelivr or Cloudflare. What you typed is not sent. |
 | Looking for updates | A few times a day at most, the app asks GitHub for the number of the latest version. It sends nothing about you. You can turn it off. |
 
@@ -164,7 +165,7 @@ The script downloads the right Blood compiler, checks its SHA-256, runs the test
 - [Blood](https://github.com/anomalyco/blood) for the language, and [blood-lang.org](https://blood-lang.org) for the look of this page. Blouncher is not affiliated with it.
 - [Bloodlight](https://github.com/sutekimeppou/bloodlight) for how to show a panel without a flash.
 - [Console](https://github.com/traf/console) for the idea of staying awake with the lid closed.
-- [TinyASR](https://github.com/dkaraush/tinyasr) for speech that fits in 35 MB.
+- [TinyASR](https://github.com/dkaraush/tinyasr) for speech that fits in 35 MB, and [TinyTranslate](https://github.com/dkaraush/tinytranslate) for translation that fits in 47.
 - The [Unicode CLDR](https://cldr.unicode.org) for the names of countries and cities, under the [Unicode License](https://www.unicode.org/license.txt).
 
 ## License

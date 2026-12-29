@@ -41,10 +41,13 @@ cp src/lid/dev.blouncher.lid.plist $app/Library/LaunchDaemons/
 clang -fobjc-arc -O2 -Wall -Wextra -Werror -mmacosx-version-min=26.0 src/lid/helper.m src/power.c \
   -framework Foundation -framework IOKit -o $app/MacOS/blouncher-lid
 clang -O2 -Wall -Wextra -Werror -mmacosx-version-min=26.0 src/ear/ear.c -Lsrc/tinyasr -ltinyasr -o $app/MacOS/blouncher-ear
+clang -O2 -Wall -Wextra -Werror -Wl,-dead_strip -mmacosx-version-min=26.0 src/tongue/tongue.c -Lsrc/tinytranslate -ltinytranslate -o $app/MacOS/blouncher-tongue
+strip -x $app/MacOS/blouncher-tongue
 # A stable identity lets macOS remember permissions between builds. Ad hoc works, but forgets them.
 identity=$(security find-identity -v -p codesigning | sed -nE 's/.*([0-9A-F]{40}) "Apple Development.*/\1/p' | head -1)
 # The hardened runtime keeps other programs from loading code into the app and using its helper.
 codesign -f -o runtime -i dev.blouncher.ear -s "${identity:--}" $app/MacOS/blouncher-ear
+codesign -f -o runtime -i dev.blouncher.tongue -s "${identity:--}" $app/MacOS/blouncher-tongue
 codesign -f -o runtime -i dev.blouncher.lid -s "${identity:--}" $app/MacOS/blouncher-lid
 codesign -f -o runtime --entitlements src/app.entitlements -s "${identity:--}" build/$NAME.app
 codesign --verify --strict --deep build/$NAME.app

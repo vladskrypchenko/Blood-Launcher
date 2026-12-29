@@ -112,6 +112,7 @@ Choose them in **Settings → Dictation** for translations and in **Settings →
 
 - **Claude** works through Claude Code with your subscription, or with an API key.
 - **ChatGPT** works through Codex with your subscription. It is a part of the ChatGPT app, or can be installed apart. The list shows the models of your account.
+- **TinyTranslate** translates on this Mac, both speech and selected text: free, without the internet, in about a tenth of a second. It can't do requests. See below.
 - Your instructions, plugins and tools in Claude Code and Codex are left out, and nothing is saved there.
 
 ## Clipboard history
@@ -130,6 +131,9 @@ Choose them in **Settings → Dictation** for translations and in **Settings →
 - **TinyASR** sends nothing anywhere. Its model, 35 MB, is downloaded once and checked. It takes about 150 MB of memory and quits after an idle minute.
 - **Soniox** needs a key and gets the sound while you record.
 - **Translation** needs [a model](#models). Pick up to ten of 39 languages. Kazakh is not among them: Haiku answered in Russian or Ukrainian about every other time.
+- **TinyTranslate** is chosen like any other model. Its files are downloaded once and checked: about 47 MB for the first pair of languages, and up to 18 MB for each further one.
+- It keeps links, addresses, code and line breaks. But it translates what was said, fillers and corrections included, and doesn't know which app you write in. It is weaker with slang and jargon than Claude or ChatGPT, and from Ukrainian into English than from Russian.
+- It has to be told the language of the text. macOS works that out, which can go wrong with a word or two.
 - Dictation doesn't start in password fields.
 
 ## Staying awake

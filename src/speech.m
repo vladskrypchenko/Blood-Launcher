@@ -1,8 +1,6 @@
 // Turning sound into words, on this Mac with TinyASR or in the cloud with Soniox. Both say the same:
 // words that are final, and a guess at the ones after them. Everything here runs on g_speech.
-#import <CommonCrypto/CommonDigest.h>
 #import <Foundation/Foundation.h>
-#include <zlib.h>
 #include "mac.h"
 #include "ear/ear.h"
 
@@ -251,88 +249,20 @@ void speech_cancel(void) {
 
 // MARK: The model
 
-struct piece { const char *from, *to, *sha256; int64_t size; };
 /// English, Russian and Ukrainian. Pinned like the library in src/tinyasr.
-static const struct piece MODEL[2] = {
-    { "en-ru-uk.tzf.gz", "model.tzf", "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53", 33400935 },
-    { "silero_vad.onnx.gz", "silero_vad.onnx", "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13", 1936861 },
-};
+static NSArray<Piece *> *model(void) {
+    return @[
+        [Piece of:@"en-ru-uk.tzf.gz" to:@"model.tzf" sum:@"5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53" size:33400935],
+        [Piece of:@"silero_vad.onnx.gz" to:@"silero_vad.onnx" sum:@"4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13" size:1936861],
+    ];
+}
 NSString *g_model_url = @"https://raw.githubusercontent.com/dkaraush/tinyasr/074a32767c4e9a1088355399156372b38ee09354/models/";
-
-static NSData *unpacked(NSData *data) {
-    NSMutableData *out = [NSMutableData dataWithLength:data.length * 2];
-    z_stream z = { .next_in = (Bytef *)data.bytes, .avail_in = (uInt)data.length };
-    if (inflateInit2(&z, 16 + MAX_WBITS) != Z_OK) return nil;
-    int status = Z_OK;
-    while (status == Z_OK) {
-        if (z.total_out == out.length) out.length *= 2;
-        z.next_out = (Bytef *)out.mutableBytes + z.total_out;
-        z.avail_out = (uInt)(out.length - z.total_out);
-        status = inflate(&z, Z_NO_FLUSH);
-    }
-    out.length = z.total_out;
-    inflateEnd(&z);
-    return status == Z_STREAM_END ? out : nil;
-}
-
-static bool is_genuine(NSData *data, const char *sha256) {
-    unsigned char sum[CC_SHA256_DIGEST_LENGTH];
-    CC_SHA256(data.bytes, (CC_LONG)data.length, sum);
-    char hex[2 * sizeof(sum) + 1];
-    for (size_t i = 0; i < sizeof(sum); i++) snprintf(hex + 2 * i, 3, "%02x", sum[i]);
-    return strcmp(hex, sha256) == 0;
-}
-
-@interface Fetch : NSObject <NSURLSessionDownloadDelegate>
-@property NSString *folder;
-@property NSURLSession *session;
-@property int step;
-@property int64_t percent;
-@end
-
 static Fetch *g_fetch;
-
-@implementation Fetch
-- (void)next {
-    NSString *from = [g_model_url stringByAppendingString:@(MODEL[self.step].from)];
-    [[self.session downloadTaskWithURL:[NSURL URLWithString:from]] resume];
-}
-- (void)end:(NSString *)why {
-    [self.session invalidateAndCancel];
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (g_fetch != self) return;
-        g_fetch = nil;
-        voice_tell(why ? VOICE_FAILED : VOICE_LOADED, why ?: @"100", nil);
-    });
-}
-- (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)task didWriteData:(int64_t)more totalBytesWritten:(int64_t)done totalBytesExpectedToWrite:(int64_t)all {
-    (void)session; (void)task; (void)more; (void)all;
-    if (self.step == 1) done += MODEL[0].size;
-    int64_t percent = MIN(99, done * 100 / (MODEL[0].size + MODEL[1].size));
-    if (percent == self.percent) return;
-    self.percent = percent;
-    dispatch_async(dispatch_get_main_queue(), ^{ if (g_fetch == self) voice_tell(VOICE_LOADED, @(percent).stringValue, nil); });
-}
-- (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)task didFinishDownloadingToURL:(NSURL *)at {
-    (void)session; (void)task;
-    NSData *data = [NSData dataWithContentsOfURL:at];
-    if (!is_genuine(data, MODEL[self.step].sha256)) { [self end:say(@"The model came damaged. Try again", @"Модель завантажилася з помилкою. Спробуй ще раз", @"Модель скачалась с ошибкой. Попробуй ещё раз")]; return; }
-    if (![unpacked(data) writeToFile:[self.folder stringByAppendingPathComponent:@(MODEL[self.step].to)] atomically:YES]) { [self end:say(@"The model was not saved. Is there room on the disk?", @"Модель не збереглася. Чи вистачає місця на диску?", @"Модель не сохранилась. Хватает ли места на диске?")]; return; }
-    self.step++;
-    if (self.step < 2) [self next]; else [self end:nil];
-}
-- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
-    (void)session; (void)task;
-    if (error && error.code != NSURLErrorCancelled) [self end:say(@"The model was not downloaded. Check the internet", @"Модель не завантажилася. Перевір інтернет", @"Модель не скачалась. Проверь интернет")];
-}
-@end
 
 /// Whether the model is in `folder`.
 uint64_t voice_has_model(const uint8_t *folder, size_t len) {
     @autoreleasepool {
-        for (int i = 0; i < 2; i++) {
-            if (![NSFileManager.defaultManager fileExistsAtPath:[text(folder, len) stringByAppendingPathComponent:@(MODEL[i].to)]]) return 0;
-        }
+        for (Piece *piece in model()) if (![NSFileManager.defaultManager fileExistsAtPath:[text(folder, len) stringByAppendingPathComponent:piece.to]]) return 0;
         return 1;
     }
 }
@@ -341,17 +271,14 @@ uint64_t voice_has_model(const uint8_t *folder, size_t len) {
 void voice_fetch_model(const uint8_t *folder, size_t len) {
     @autoreleasepool {
         if (g_fetch) return;
-        g_fetch = [Fetch new];
-        g_fetch.folder = text(folder, len);
-        g_fetch.percent = -1;
-        g_fetch.session = private_session(g_fetch, nil);
-        [NSFileManager.defaultManager createDirectoryAtPath:g_fetch.folder withIntermediateDirectories:YES attributes:nil error:nil];
-        [g_fetch next];
+        g_fetch = [Fetch begin:model() from:g_model_url to:text(folder, len) tell:^(int64_t percent, NSString *why) {
+            if (why || percent == 100) g_fetch = nil;
+            voice_tell(why ? VOICE_FAILED : VOICE_LOADED, why ?: @(percent).stringValue, nil);
+        }];
     }
 }
 
 void voice_stop_fetch(void) {
-    Fetch *fetch = g_fetch;
+    [g_fetch stop];
     g_fetch = nil;
-    [fetch.session invalidateAndCancel];
 }

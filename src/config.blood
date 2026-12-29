@@ -193,7 +193,9 @@ priv fn take_one(e: Given, names: Vec<str>) -> (u64, str) {
     (0, "one of $all is wanted")
 }
 
-priv fn take_model(e: Given, mut to: Model) -> str {
+/// Any model, or for `requests` any that can do more than translate.
+priv fn take_model(e: Given, mut to: Model, requests: bool) -> str {
+    if requests && e.value == .Text(HERE.clone()) { return "$HERE can only translate" }
     if e.value is .Text(id) && model_of(id) is .Some(m) { to = m; "" } else { "the id of a model is wanted, like \"${CLAUDES[0].0}\"" }
 }
 
@@ -250,10 +252,10 @@ fn Config.read(text: str) -> Config {
         else if key == "dictation.engine" { let at = take_one(e, ["mac", "soniox"]); wrong = at.1.clone(); s.cloud = at.0 == 1 }
         else if key == "dictation.sounds" { wrong = take_flag(e, mut s.chimes) }
         else if key == "dictation.quiet_others" { wrong = take_flag(e, mut s.quiets) }
-        else if key == "translation.model" { wrong = take_model(e, mut s.model) }
+        else if key == "translation.model" { wrong = take_model(e, mut s.model, false) }
         else if key == "selected_text.translate_at_once" { wrong = take_flag(e, mut s.at_once) }
         else if key == "selected_text.translate_into" { let at = take_one(e, codes(TONGUES.len())); wrong = at.1.clone(); s.into = at.0 }
-        else if key == "selected_text.model" { wrong = take_model(e, mut s.writer) }
+        else if key == "selected_text.model" { wrong = take_model(e, mut s.writer, true) }
         else if key == "clipboard.keep_days" {
             wrong = "7, 30, 90 or 0 for good is wanted"
             if e.value is .Number(n) { for d in DAYS { if d.to_i64() == n { s.days = d; wrong = "" } } }
@@ -327,7 +329,8 @@ quiet_others = ${s.quiets}
 
 [translation]
 # For speech and for selected text. \"claude-haiku-5-5\", \"claude-sonnet-5-6\", \"claude-opus-5-6\",
-# or a ChatGPT model by its id in Codex, like \"gpt-6.1-terra\".
+# a ChatGPT model by its id in Codex, like \"gpt-6.1-terra\", or \"$HERE\", which works on this Mac without the internet.
+# That one is faster and free, but it doesn't tidy up speech and is weaker with slang.
 model = ${quoted(s.model.id())}
 
 # What to translate speech into, up to $MOST_TARGETS, each with its shortcut or \"\". Codes:
@@ -341,7 +344,7 @@ model = ${quoted(s.model.id())}
 translate_at_once = ${s.at_once}
 # Any of the codes above.
 translate_into = ${quoted(TONGUES[s.into].code)}
-# For requests like \"shorter\". The same models as above.
+# For requests like \"shorter\". The same models as above, except \"$HERE\".
 model = ${quoted(s.writer.id())}
 
 [clipboard]

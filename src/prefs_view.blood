@@ -182,7 +182,13 @@ priv fn choice(mut v: ui.View<Msg>, name: str, what: Picking) {
 priv fn draw_model(mut v: ui.View<Msg>, p: Prefs, s: Settings, title: str, hint: str, what: Picking) {
     let m = if what == .Writer { s.writer } else { s.model }
     let lost = !p.known.reaches(s.way(m))
-    setting(mut v, "model", title, if lost { s.ui.say("It can't be reached yet. See AI Accounts", "Поки недоступна. Див. «Акаунти ШІ»", "Пока недоступна. См. «Аккаунты ИИ»") } else { hint.clone() }, lost) { mut v => choice(mut v, m.name(), what) }
+    let failed = m.is_here() && p.packs_why.len() > 0
+    let about = if lost { s.ui.say("It can't be reached yet. See AI Accounts", "Поки недоступна. Див. «Акаунти ШІ»", "Пока недоступна. См. «Аккаунты ИИ»") }
+        else if failed { p.packs_why.clone() }
+        else if m.is_here() && p.known.packs < 100 { loading_note(s.ui, p.known.packs) }
+        else if m.is_here() { s.ui.say("Free and private. Weaker with slang", "Працює без інтернету. Гірше знає сленг", "Работает без интернета. Хуже знает сленг") }
+        else { hint.clone() }
+    setting(mut v, if what == .Writer { "writer" } else { "model" }, title, about, lost || failed) { mut v => choice(mut v, m.name(), what) }
 }
 
 priv fn on_off(b: bool) -> u64 { if b { 1 } else { 0 } }
@@ -303,7 +309,9 @@ priv fn draw_texts(mut v: ui.View<Msg>, p: Prefs, s: Settings) {
         setting(mut v, "into", l.say("Translate into", "Перекладати на", "Переводить на"), l.say("Text already in it goes into the next language of Dictation", "Текст цією мовою піде на наступну мову з «Диктування»", "Текст на нём пойдёт на следующий язык из «Диктовки»"), false) { mut v => choice(mut v, TONGUES[s.into].name, .Into) }
     }
     card(mut v, "models", "") { mut v =>
-        draw_model(mut v, p, s, l.say("Model for requests", "Модель для запитів", "Модель для запросов"), l.say("Translations use the one from Dictation", "Для перекладу діє модель із «Диктування»", "Для перевода действует модель из «Диктовки»"), .Writer)
+        draw_model(mut v, p, s, l.say("Translation model", "Модель для перекладу", "Модель для перевода"), l.say("The same one translates speech", "Та сама перекладає й мовлення", "Та же переводит и речь"), .Model)
+        split_line(mut v, "a")
+        draw_model(mut v, p, s, l.say("Model for requests", "Модель для запитів", "Модель для запросов"), l.say("Does what you write about the text", "Виконує те, що ти пишеш про текст", "Делает то, что ты пишешь о тексте"), .Writer)
     }
 }
 

@@ -1,0 +1,47 @@
+namespace blouncher
+
+test "every language of the app has its files" {
+    for t in TONGUES { let .Some(i) = pack_of(t.code) else { assert false; continue }; assert PACKS[i].words.len() == 40 && PACKS[i].reads.len() == 40 && PACKS[i].writes.len() == 40 }
+    assert pack_of("xx") == .None && CORE_SUM.len() == 40 && PACKS_FROM.len() == 40
+}
+
+test "a translation needs the core and two files of each language" {
+    let lines = std.text.split(pack_list(["ru"], ["en"]), "\n")
+    assert [std.text.split(l, " ")[0].clone() for l in lines] == ["core.ttpack", "ru.ttpack", "ru_in.ttpack", "en.ttpack", "en_out.ttpack"]
+    for l in lines { let part = std.text.split(l, " "); assert part.len() == 3 && part[1].len() == 40 && (std.num.parse_u64(part[2]) ?? 0) > 1000000 }
+    // Nothing is there twice, and an unknown language is left out.
+    assert std.text.split(pack_list(["en", "ru", "xx"], ["en", "ru"]), "\n").len() == 7
+    let likely = likely_packs(Settings { speech: 2 })
+    assert std.text.contains(likely, "ru_in.") && std.text.contains(likely, "en_in.") && std.text.contains(likely, "en_out.") && std.text.contains(likely, "uk_out.") && !std.text.contains(likely, "ru_out.")
+    assert tongue_words("f", "en", "sr") == ["f/core.ttpack", "f/en.ttpack", "f/en_in.ttpack", "f/sr.ttpack", "f/sr_out.ttpack", "128"]
+}
+
+test "the language of a few words" {
+    for each in [("bg", "Привет", "ru"), ("bg", "Это да", "ru"), ("bg", "Добрі", "uk"), ("pl", "OK", "en"), ("tr", "LGTM", "en"), ("kk", "Сәлем", "kk"), ("de", "Danke", "de"), ("fr", "Merci beaucoup", "fr"), ("de", "für", "de"), ("ja", "はい", "ja"), ("uk", "Так", "uk"), ("", "42", ""), ("bg", "Искам да поръчам пица", "bg")] {
+        assert settled_language(each.0, each.1, 0) == each.2
+    }
+    assert settled_language("bg", "Добре", 1) == "uk" && settled_language("bg", "Да", 2) == "ru"
+    assert spoken_language("bg", "Да, давай созвонимся завтра в три", 2) == "ru" && spoken_language("de", "Fix the build and deploy it", 2) == "en" && spoken_language("uk", "Так", 2) == "uk"
+}
+
+test "the translator says lines, and its end" {
+    let a = Asker { way: .Here, asked: true }
+    a.hear(raw("Hi\n{\"type\":1}\n\n  So").view_of())
+    a.hear(raw(" long\n\u{4}\nmore\n").view_of())
+    assert a.news == [.Piece("Hi\n"), .Piece("{\"type\":1}\n"), .Piece("\n"), .Piece("  So long\n"), .Done]
+    assert a.text_in("Hi <English>\n", "English") == "Hi <English>" && Asker {}.text_in("<English>Hi</English>", "English") == "Hi"
+    let b = Asker { way: .Here, asked: true }
+    b.hear(raw("Hi\n").view_of())
+    b.hang_up(false)
+    assert b.news == [.Piece("Hi\n"), .Failed("The translator quit without an answer")]
+}
+
+test "the translator is a model for translations only" {
+    let m = here_model()
+    assert m.name() == "TinyTranslate" && Settings {}.way(m) == .Here && !m.is_claude() && Known { tool: 0, codex: CODEX_NONE }.reaches(.Here)
+    let all = offers("gpt-6-luna\tLuna", true)
+    assert all[all.len() - 1].id == HERE && offers("", false).len() == CLAUDES.len() && offers("", true).len() == CLAUDES.len() + 1
+    assert std.text.ends_with(model_menu(all, m, .En), "#ChatGPT\nGPT-6 Luna\n#On this Mac\n✓TinyTranslate\n") && !std.text.contains(model_menu(offers("", true), m, .En), "ChatGPT")
+    assert Config.read("[translation]\nmodel = \"tinytranslate\"").settings.model == m
+    assert Config.read("[selected_text]\nmodel = \"tinytranslate\"").problems == ["line 2: selected_text.model: tinytranslate can only translate"]
+}

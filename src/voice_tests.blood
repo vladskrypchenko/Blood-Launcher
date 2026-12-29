@@ -39,8 +39,8 @@ test "the model gets the language, the place and the speech" {
 
 test "the message is taken out of its tags, also while it comes" {
     let whole = "<English>I <3 it, see you.\nBye</English>"
-    assert translated(whole, 1) == "I <3 it, see you.\nBye"
-    for n in 0..whole.len() { assert std.text.starts_with("I <3 it, see you.\nBye", translated(whole[..n], 1)) }
-    assert translated("<English>Привет</English>\n\nWait, that's Russian:\n\n<English>Hi</English>", 1) == "Hi"
-    assert translated("Hi", 1) == "Hi" && translated("", 1) == ""
+    assert within(whole, "English") == "I <3 it, see you.\nBye"
+    for n in 0..whole.len() { assert std.text.starts_with("I <3 it, see you.\nBye", within(whole[..n], "English")) }
+    assert within("<English>Привет</English>\n\nWait, that's Russian:\n\n<English>Hi</English>", "English") == "Hi"
+    assert within("Hi", "English") == "Hi" && within("", "English") == ""
 }

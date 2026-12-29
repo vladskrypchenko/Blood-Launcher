@@ -85,7 +85,10 @@ fn draw_work(w: Work, s: Settings, beat: u64, mut v: ui.View<Msg>) {
         }
         v.text_box("asked", "${if w.into is .Some(to) { TONGUES[to].name.clone() } else { one_line(w.asked) }}  ·  ${w.model.name()}", .Fill, .Fixed(16.0), dim)
         if w.stage == .Failed { v.text_box("why", w.why, .Fill, .Hug, amber) }
-        else if w.answer.len() == 0 { draw_wait(mut v, beat) }
+        else if w.answer.len() == 0 {
+            if w.loaded is .Some(percent) { v.text_box("loaded", loading_note(l, percent), .Fill, .Hug, calm) }
+            draw_wait(mut v, beat)
+        }
         else { v.text_box("text", w.answer, .Fill, .Hug, body) }
     }
     line(mut v, "line2", .Fill, .Fixed(1.0))

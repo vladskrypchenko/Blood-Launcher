@@ -1,5 +1,6 @@
 /// Asking a language model: Claude by subscription through Claude Code or by API key, or ChatGPT by subscription through Codex.
-/// All answer in lines of JSON, which ask.m only carries. Dictation and selected text ask apart, so neither stops the other.
+/// Or having a text translated on this Mac.
+/// The models answer in lines of JSON, which ask.m only carries. Dictation and selected text ask apart, so neither stops the other.
 namespace blouncher
 
 extern service Ask {
@@ -14,6 +15,10 @@ extern service Ask {
     fn drop(who: u64) = "ask_drop";
     fn wake(seconds: f64) = "ask_wake";
     fn now() -> f64 = "CACurrentMediaTime";
+    /// Whether all these files are there. Those that aren't are then downloaded.
+    fn packs(list: [u8], url: [u8], folder: [u8]) -> u64 = "packs_ready";
+    fn packs_percent() -> u64 = "packs_percent";
+    fn packs_why() -> Obj = "packs_why";
 
     @objc_class("NSFileManager") fn managers() -> Obj
     @objc("defaultManager") fn files(c: Obj) -> Obj
@@ -21,6 +26,7 @@ extern service Ask {
     @objc("stringByExpandingTildeInPath") fn full(path: Obj) -> Obj
     @objc_class("NSBundle") fn bundles() -> Obj
     @objc("mainBundle") fn bundle(c: Obj) -> Obj
+    @objc("executablePath") fn program(bundle: Obj) -> Option<Obj>
     @objc("objectForInfoDictionaryKey:") fn info(bundle: Obj, key: Obj) -> Option<Obj>
 }
 
@@ -87,9 +93,14 @@ fn Lines.cut(mut l: Lines, data: [u8]) -> Vec<str> {
 @derive(Eq)
 enum Said {
     Piece(str)
+    /// How much of the translator is downloaded. The text waits for the rest.
+    Loading(u64)
     Done
     Failed(str)
 }
+
+/// A text that waits for the translator on this Mac: the text, and the codes of its language and of the wanted one.
+struct Job { text: str, from: str, into: str }
 
 /// One request at a time, what it takes and what has come of it.
 struct Asker {
@@ -107,6 +118,10 @@ struct Asker {
     message: Option<str> = .None
     thread: Option<str> = .None
     plain: bool = false
+    /// The translator on this Mac: the text until it is sent, where the files are, and how many of them were there.
+    job: Option<Job> = .None
+    folder: str = ""
+    percent: u64 = 0
     /// What went wrong before it was asked.
     why: Option<str> = .None
     heard_at: f64 = 0.0
@@ -129,11 +144,13 @@ fn Asker.end(mut a: Asker, why: Option<str>) {
 priv fn Asker.say(mut a: Asker, piece: str) { if !a.over && a.asked && piece.len() > 0 { a.news.push(.Piece(piece.clone())) } }
 
 priv fn Asker.quit_note(a: Asker) -> str {
+    if a.way == .Here { return a.ui.say("The translator quit without an answer", "Перекладач закрився, не відповівши", "Переводчик закрылся, не ответив") }
     if a.way == .Codex { a.ui.say("Codex quit without an answer", "Codex закрився, не відповівши", "Codex закрылся, не ответив") }
     else { a.ui.say("Claude Code quit without an answer", "Claude Code закрився, не відповівши", "Claude Code закрылся, не ответив") }
 }
 
 priv fn Asker.silence_note(a: Asker) -> str {
+    if a.way == .Here { return a.ui.say("The translator did not answer", "Перекладач не відповів", "Переводчик не ответил") }
     if a.way == .Codex { a.ui.say("ChatGPT did not answer", "ChatGPT не відповів", "ChatGPT не ответил") }
     else { a.ui.say("Claude did not answer", "Claude не відповів", "Claude не ответил") }
 }
@@ -141,6 +158,7 @@ priv fn Asker.silence_note(a: Asker) -> str {
 /// Takes an answer as it comes.
 fn Asker.hear(mut a: Asker, data: [u8]) {
     for line in a.lines.cut(data) {
+        if a.way == .Here { if line == TONGUE_OVER { a.end(.None) } else { a.say("$line\n") }; continue }
         // The API puts "data: " before the same JSON.
         let bare = std.text.strip_prefix(line, "data: ") catch { _ => line.clone() }
         if !std.text.starts_with(bare, "{") { continue }
@@ -385,7 +403,8 @@ fn Asker.mind(mut a: Asker, now: f64) -> Option<f64> {
 }
 
 /// What has been said since the last time.
-fn Asker.listen(mut a: Asker) -> Vec<Said> needs { Ask, std.sys.Stdio } {
+fn Asker.listen(mut a: Asker) -> Vec<Said> needs { Ask, Place, std.sys.Stdio } {
+    a.mind_job()
     let data = come(a.who)
     if data.len() > 0 { a.heard_at = Ask.now(); a.hear(data.view_of()); a.tell() }
     let end = Ask.over(a.who)
@@ -397,6 +416,70 @@ fn Asker.listen(mut a: Asker) -> Vec<Said> needs { Ask, std.sys.Stdio } {
     a.news = []
     out
 }
+
+// MARK: On this Mac
+
+priv fn tongue_tool() -> str needs { Ask, Place } {
+    let pool = Place.pool()
+    defer Place.drain(pool)
+    let own = text_of(Ask.program(Ask.bundle(Ask.bundles())))
+    let name = std.text.split(own, "/")[std.text.split(own, "/").len() - 1].len()
+    "${own[..own.len() - name]}blouncher-tongue"
+}
+
+/// Whether the files of `list` are there. If not, they are downloaded.
+fn fetch_packs(list: str, folder: str) -> bool needs { Ask } { Ask.packs(raw(list).view_of(), raw("$PACKS_URL$PACKS_FROM/models/").view_of(), raw(packs_folder(folder)).view_of()) == 1 }
+
+/// Translates `text` on this Mac, from the language `from` into the one at `into` of TONGUES. Asker.listen has the answer, as with a model.
+fn Asker.translate(mut a: Asker, text: str, from: str, into: u64, ui: Lang, folder: str) needs { Ask, Place } {
+    a.drop()
+    a.way = .Here
+    a.ui = ui
+    a.folder = folder.clone()
+    a.asked = true
+    a.heard_at = Ask.now()
+    let code = TONGUES[into].code.clone()
+    if from == code { a.say(text); a.end(.None) }
+    else if from.len() == 0 { a.end(.Some(ui.say("It is not clear what language this is", "Не зрозуміло, якою мовою цей текст", "Непонятно, на каком языке этот текст"))) }
+    else if pack_of(from) is .None { a.end(.Some(ui.say("This language can't be translated on this Mac", "Цю мову на цьому Mac не перекласти", "Этот язык на этом Mac не перевести"))) }
+    else { a.job = .Some(Job { text: text.clone(), from: from.clone(), into: code }); a.percent = 101; a.start_job() }
+    a.wakes_at = a.heard_at + WAIT_S
+    Ask.wake(if a.over { 0.0 } else { WAIT_S + 0.1 })
+}
+
+/// Starts the translator once all its files are there. Until then says how far they are.
+priv fn Asker.start_job(mut a: Asker) needs { Ask, Place } {
+    let .Some(job) = a.job.clone() else { return }
+    if !fetch_packs(pack_list([job.from.clone()], [job.into.clone()]), a.folder) {
+        let percent = Ask.packs_percent()
+        if percent != a.percent { a.percent = percent; a.heard_at = Ask.now(); a.news.push(.Loading(percent)) }
+        return
+    }
+    a.job = .None
+    let path = if a.stand_in.len() > 0 { a.stand_in.clone() } else { tongue_tool() }
+    a.runs = run_tool(a.who, path, tongue_words(packs_folder(a.folder), job.from, job.into), packs_folder(a.folder), "", false)
+    if !a.runs { a.end(.Some(a.ui.say("The translator did not start", "Перекладач не запустився", "Переводчик не запустился"))); return }
+    a.out.push(job.text.clone())
+    a.tell()
+    Ask.close(a.who)
+}
+
+/// Why the last download failed, or "".
+fn packs_fault() -> str needs { Ask, Place } {
+    let pool = Place.pool()
+    defer Place.drain(pool)
+    text_of(.Some(Ask.packs_why()))
+}
+
+/// Goes on when a download has moved or ended, whoever began it.
+priv fn Asker.mind_job(mut a: Asker) needs { Ask, Place } {
+    if a.job is .None { return }
+    let why = packs_fault()
+    if why.len() > 0 { a.job = .None; a.end(.Some(why)) } else { a.start_job() }
+}
+
+/// The text in what was `said` so far. A model puts it into `<tag>`, the translator has nothing else to say.
+fn Asker.text_in(a: Asker, said: str, tag: str) -> str { if a.way == .Here { std.text.trim(said).clone() } else { within(said, tag) } }
 
 // MARK: What Codex can do
 

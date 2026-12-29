@@ -252,12 +252,12 @@ fn Page.words(p: Page) -> Vec<str> {
 
 /// What macOS and the services say. Looked up while the window is open.
 @derive(Copy, Eq)
-struct Known { mic: u64 = 1, access: u64 = 1, lid: u64 = 3, login: u64 = 0, tool: u64 = 1, soniox: u64 = 0, claude: u64 = 0, codex: u64 = 1, taken: u64 = 0 }
+struct Known { mic: u64 = 1, access: u64 = 1, lid: u64 = 3, login: u64 = 0, tool: u64 = 1, soniox: u64 = 0, claude: u64 = 0, codex: u64 = 1, taken: u64 = 0, packs: u64 = 100 }
 
 fn Known.look(codex: Codex) -> Known needs { Host, Ask, Place } {
     Known {
         mic: Host.fact(FACT_MIC), access: Host.fact(FACT_ACCESS), lid: Host.fact(FACT_LID), login: Host.fact(FACT_LOGIN), tool: if claude_tool().len() > 0 { 1 } else { 0 }
-        soniox: Host.key(raw("soniox").view_of()), claude: Host.key(raw("anthropic").view_of()), codex: codex.now(), taken: Host.hold_keys()
+        soniox: Host.key(raw("soniox").view_of()), claude: Host.key(raw("anthropic").view_of()), codex: codex.now(), taken: Host.hold_keys(), packs: Ask.packs_percent()
     }
 }
 
@@ -267,6 +267,7 @@ fn Known.reaches(k: Known, w: Way) -> bool {
         .ClaudeCode => k.tool != 0
         .ClaudeKey => k.claude != KEY_NONE && k.claude != KEY_BAD
         .Codex => k.codex != CODEX_NONE && k.codex != CODEX_OUT
+        .Here => true
     }
 }
 
@@ -305,6 +306,8 @@ struct Prefs {
     note_at: u64 = 0
     note: str = ""
     known: Known = Known {}
+    /// Why the translator was not downloaded, or "".
+    packs_why: str = ""
     /// The ChatGPT plan, like "plus".
     plan: str = ""
     /// The hotkeys as they are drawn, by slot: "⌥ Space", or "" without one.
@@ -334,6 +337,7 @@ fn key_name(c: Chord) -> str needs { Host, Clip } { if c.is_set() { reply(Host.n
 fn Prefs.refresh(mut p: Prefs, s: Settings, codex: Codex) needs { Host, Clip, Ask, Place } {
     if p.recording is .None { p.known = Known.look(codex) }
     p.plan = codex.plan.clone()
+    p.packs_why = packs_fault()
     p.names = []
     for i in 0..(SLOT_TARGETS + s.count) { p.names.push(key_name(s.chord(i))) }
     let service: Option<Service> = if p.page == .Dictation && s.cloud { .Some(.Soniox) } else if p.page == .Accounts && s.by_key { .Some(.Claude) } else { .None }

@@ -8,18 +8,20 @@
 |---|---|
 | `scripts/build.sh` | Everything above |
 | `scripts/test-voice.sh` | Dictation, translation and typing. No microphone, keys or paid requests. Needs `bun`, and downloads the 35 MB speech model the first time |
+| `scripts/test-tongue.sh` | Translating on this Mac. Downloads 72 MB of models the first time |
 | `scripts/test-clip.sh` | Recording and pasting, on clipboards of their own |
 | `scripts/test-update.sh` | Replacing the app with a newer version, and refusing what isn't one. Needs a certificate |
 | `scripts/test-lid.sh` | The lid helper, without root and without touching the Mac's settings |
 | `scripts/memory.sh` | Memory after each kind of use |
 | `scripts/package.sh` | The archive, its checksum and the cask, in `build/release` |
 | `scripts/build-tinyasr.sh` | Builds `src/tinyasr/libtinyasr.a` again. Needs Rust |
+| `scripts/build-tinytranslate.sh` | The same for `src/tinytranslate`, and writes `src/packs.blood` |
 | `scripts/art.sh` | Draws the pictures of the README. Needs `uv` and Google Chrome |
 | `scripts/site.sh` | Puts [the website](https://blouncher.vlad.wf) together in `build/site`. `--publish` sends it to Netlify, after a release too: the page carries the version and the link to the archive. Needs `uv` |
 
 `swiftc -O scripts/drive.swift -o build/drive` builds a tool for live checks. It presses real keys, so run it only when nobody is using the Mac.
 
-For checks, `BLOUNCHER_DATA=folder` keeps the data apart, `BLOUNCHER_PASTEBOARD=name` uses another clipboard, `BLOUNCHER_SOUND=file` plays a file instead of the microphone, `BLOUNCHER_RELEASES=url` looks for updates elsewhere than on GitHub, and `BLOUNCHER_RATES=url` for exchange rates.
+For checks, `BLOUNCHER_DATA=folder` keeps the data apart, `BLOUNCHER_PASTEBOARD=name` uses another clipboard, `BLOUNCHER_SOUND=file` plays a file instead of the microphone, `BLOUNCHER_RELEASES=url` looks for updates elsewhere than on GitHub, `BLOUNCHER_RATES=url` for exchange rates, and `BLOUNCHER_PACKS=url` for the models of TinyTranslate.
 
 ## Files
 
@@ -47,7 +49,8 @@ For checks, `BLOUNCHER_DATA=folder` keeps the data apart, `BLOUNCHER_PASTEBOARD=
 | `src/rows.blood` | A list under headings, for both histories |
 | `src/models.blood` | Which models there are and how each is reached |
 | `src/ask.blood` | What Claude, Claude Code and `codex app-server` are asked, and what their answers mean |
-| `src/check/ask.blood` | Asks stand-ins for them the same way, for `scripts/test-voice.sh`. Not in the app |
+| `src/tongue.blood`, `src/packs.blood` | TinyTranslate: which files a translation needs, their sums, and which language a text is in |
+| `src/check/ask.blood` | Asks stand-ins for them the same way, for `scripts/test-voice.sh` and `scripts/test-tongue.sh`. Not in the app |
 | `src/prefs.blood`, `src/prefs_view.blood` | Settings: what there is and how it looks |
 | `src/config.blood` | The settings file: reading, checking and writing `config.toml` |
 | `src/update.blood`, `src/update.m` | Finding a newer version and putting it in place |
@@ -58,7 +61,9 @@ For checks, `BLOUNCHER_DATA=folder` keeps the data apart, `BLOUNCHER_PASTEBOARD=
 | `src/clip.m` | Watching the macOS clipboard, writing to it, pressing ⌘C and ⌘V, and pictures |
 | `src/voice.m`, `src/speech.m`, `src/capsule.m` | Microphone, recognition, the pill |
 | `src/ask.m` | Running Claude Code and Codex, sending requests to Claude, and the Keychain |
+| `src/fetch.m` | Downloading and checking the models of both |
 | `src/ear/ear.c` | A separate process with TinyASR |
+| `src/tongue/tongue.c` | A separate process with TinyTranslate. It lives for one text |
 | `src/lid/helper.m`, `src/power.c` | The root helper for a closed lid |
 | `art/` | The icon, and the pictures of the README |
 | `site/` | The website |

@@ -1,0 +1,75 @@
+/// Translating on this Mac with TinyTranslate: which of its files a translation needs, and which language a text is in.
+/// The program that translates is src/tongue, run and heard like the other tools in ask.blood.
+namespace blouncher
+
+/// The model of the settings that is no cloud model.
+const HERE: str = "tinytranslate"
+fn here_model() -> Model { model_of(HERE) ?? Model {} }
+
+const PACKS_URL: str = "https://raw.githubusercontent.com/dkaraush/tinytranslate/"
+
+/// About how many bytes the files of each kind have, for the percent of a download.
+const CORE_SIZE: u64 = 25400000
+const WORDS_SIZE: u64 = 3400000
+const READS_SIZE: u64 = 7000000
+const WRITES_SIZE: u64 = 7450000
+
+/// The end of the answer of src/tongue, matched there.
+const TONGUE_OVER: str = "\u{4}"
+
+fn pack_of(code: str) -> Option<u64> {
+    for i in 0..PACKS.len() { if PACKS[i].code == code { return .Some(i) } }
+    .None
+}
+
+/// Where the files are kept. Those of another version of the library must not get mixed in.
+fn packs_folder(folder: str) -> str { "$folder/translate/${PACKS_FROM[..8]}" }
+
+/// Lines for packs_ready: a name, a sum and a size. What reads the languages `from` and what writes those of `into`.
+fn pack_list(from: Vec<str>, into: Vec<str>) -> str {
+    let out = "core.ttpack $CORE_SUM $CORE_SIZE"
+    for code in from { if pack_of(code) is .Some(at) { add_line(mut out, "$code.ttpack ${PACKS[at].words} $WORDS_SIZE"); add_line(mut out, "${code}_in.ttpack ${PACKS[at].reads} $READS_SIZE") } }
+    for code in into { if pack_of(code) is .Some(at) { add_line(mut out, "$code.ttpack ${PACKS[at].words} $WORDS_SIZE"); add_line(mut out, "${code}_out.ttpack ${PACKS[at].writes} $WRITES_SIZE") } }
+    out
+}
+
+priv fn add_line(mut to: str, line: str) { if !std.text.contains(to, line) { to.push("\n$line") } }
+
+/// What is likely to be needed with these settings, to be there before the first translation. Other languages come when they are used.
+fn likely_packs(s: Settings) -> str {
+    let into = [TONGUES[i].code.clone() for i in chips(s)]
+    pack_list([TONGUES[s.speech].code.clone(), "en"], into)
+}
+
+/// What the program is told: the files in the order it wants them, and the manner. Serbian is in Latin letters here, as its name is in the list.
+fn tongue_words(folder: str, from: str, into: str) -> Vec<str> {
+    ["$folder/core.ttpack", "$folder/$from.ttpack", "$folder/${from}_in.ttpack", "$folder/$into.ttpack", "$folder/${into}_out.ttpack", if into == "sr" { "128" } else { "0" }]
+}
+
+// MARK: The language of a text
+
+priv fn has_any(text: str, signs: str) -> bool {
+    for c in std.text.chars(text) { for sign in std.text.chars(signs) { if c == sign { return true } } }
+    false
+}
+
+/// Corrects what macOS takes the language of a short text for: "Привет" is no Bulgarian and "OK" no Polish. `speech` is what the user speaks.
+fn settled_language(code: str, text: str, speech: u64) -> str {
+    if code == "en" || code == "uk" || code == "ru" || std.text.char_count(text) >= 16 { return code.clone() }
+    let low = std.text.lower(text)
+    // Letters that neither Ukrainian nor Russian has.
+    if has_any(low, "ўәғқңөұүһӣӯҷҳјљњђћџѓќѕ") { return code.clone() }
+    if has_any(low, "іїєґ") { return "uk" }
+    if has_any(low, "ыэё") { return "ru" }
+    if has_any(low, "абвгдежзийклмнопрстуфхцчшщьюя") { return if speech == 1 { "uk" } else { "ru" } }
+    if text.len() < 5 && has_any(low, "abcdefghijklmnopqrstuvwxyz") && std.text.char_count(text) == text.len() { return "en" }
+    code.clone()
+}
+
+/// The same for speech, which can only be in one of the three.
+fn spoken_language(code: str, text: str, speech: u64) -> str {
+    let out = settled_language(code, text, speech)
+    if out == "en" || out == "uk" || out == "ru" { return out }
+    let low = std.text.lower(text)
+    if has_any(low, "іїєґ") { "uk" } else if has_any(low, "аеиоуыэюя") { if speech == 1 { "uk" } else { "ru" } } else { "en" }
+}

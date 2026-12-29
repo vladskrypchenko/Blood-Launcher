@@ -273,7 +273,7 @@ fn take_selected(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac, 
     s.grab.settle()
     if s.grab.why == .Secret { tell_note(l.say("Text of password fields is left alone", "Текст із полів пароля не чіпаю", "Текст из полей пароля не трогаю")); return }
     if s.grab.why == .Rights { tell_note(l.say("To read the selected text, allow it: Settings → Permissions", "Щоб читати виділений текст, дай дозвіл: Параметри → Дозволи", "Чтобы читать выделенный текст, дай разрешение: Настройки → Доступы")); return }
-    s.work = Work.start(s.grab.text, s.grab.app, language_of(s.grab.text), s.settings, s.texts.log.requests(), s.folder)
+    s.work = Work.start(s.grab.text, s.grab.app, settled_language(language_of(s.grab.text), s.grab.text, s.settings.speech), s.settings, s.texts.log.requests(), s.folder)
     appear(mut s, .Work, true)
     cmds.focus(field_id())
 }
@@ -281,7 +281,8 @@ fn take_selected(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac, 
 /// Takes what the models have said. A finished text is kept.
 fn take_answer(mut s: State) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask } {
     s.voice.take_answer()
-    if s.codex.listen() && s.prefs.open { s.prefs.refresh(s.settings, s.codex) }
+    let loads = s.settings.model.is_here() && (Ask.packs_percent() != s.prefs.known.packs || packs_fault() != s.prefs.packs_why)
+    if (s.codex.listen() || loads) && s.prefs.open { s.prefs.refresh(s.settings, s.codex) }
     let now = Mac.now()
     if s.work.take(s.settings, s.folder, now) is .Some(done) {
         s.texts.log.add(done)
@@ -498,7 +499,7 @@ fn take_pick(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, 
     match s.picking {
         .Target => { add_target(mut s, at); return }
         .Model | .Writer => {
-            let all = offers(s.codex.models)
+            let all = offers(s.codex.models, s.picking == .Model)
             if at >= all.len() { return }
             let .Some(m) = model_of(all[at].id) else { return }
             if s.picking == .Model { next.model = m } else { next.writer = m }
@@ -516,7 +517,11 @@ fn take_pick(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, 
             return
         }
     }
-    if next != s.settings { apply(mut s, next); s.prefs.refresh(s.settings, s.codex) }
+    if next == s.settings && s.picking != .Model { return }
+    // Choosing it again tries a failed download again.
+    if next.model.is_here() { let _ = fetch_packs(likely_packs(next), s.folder) }
+    if next != s.settings { apply(mut s, next) }
+    s.prefs.refresh(s.settings, s.codex)
 }
 
 /// Adds the language picked in the menu and asks for its hotkey at once.
@@ -573,8 +578,8 @@ fn on_pref(mut s: State, msg: PrefMsg) needs { std.sys.Fs, std.sys.Stdio, Mac, P
         .SignIn => if !s.codex.login("${s.folder}/claude") { Host.site(raw("codex").view_of()) }
         .Choose(what) => {
             let lines = match what {
-                .Model => model_menu(offers(s.codex.models), s.settings.model)
-                .Writer => model_menu(offers(s.codex.models), s.settings.writer)
+                .Model => model_menu(offers(s.codex.models, true), s.settings.model, s.settings.ui)
+                .Writer => model_menu(offers(s.codex.models, false), s.settings.writer, s.settings.ui)
                 .Into => tongue_menu(.Some(s.settings.into))
                 _ => { let names = ""; for at in s.settings.addable() { names.push("${TONGUES[at].name}\n") }; names }
             }

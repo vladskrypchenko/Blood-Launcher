@@ -75,8 +75,8 @@ test "models are told apart, named and offered" {
     assert gpt.name() == "GPT-6.1 Terra" && (model_of("gpt-6-luna") ?? Model {}).name() == "GPT-6 Luna"
     assert model_of("") == .None && model_of("two words") == .None
     assert Settings {}.way(claude) == .ClaudeCode && Settings { by_key: true }.way(claude) == .ClaudeKey && Settings { by_key: true }.way(gpt) == .Codex
-    let all = offers("gpt-6.1-terra\tGPT-6.1 Terra\nbroken\n")
+    let all = offers("gpt-6.1-terra\tGPT-6.1 Terra\nbroken\n", false)
     assert all.len() == CLAUDES.len() + 1 && all[CLAUDES.len()].id == "gpt-6.1-terra"
-    let menu = model_menu(all, gpt)
+    let menu = model_menu(all, gpt, .En)
     assert std.text.contains(menu, "#ChatGPT\n✓GPT-6.1 Terra\n") && std.text.contains(menu, "#Claude\nClaude Haiku 5.5\n")
 }

@@ -52,6 +52,19 @@ NSString *clip_text(void);
 /// A session that writes nothing to disk.
 NSURLSession *private_session(id<NSURLSessionDelegate> delegate, NSOperationQueue *queue);
 
+/// A file to download: its place under the address, its name here, its sum and its size.
+@interface Piece : NSObject
+@property NSString *from, *to, *sum;
+@property int64_t size;
++ (Piece *)of:(NSString *)from to:(NSString *)to sum:(NSString *)sum size:(int64_t)size;
+@end
+
+/// A download of packed files into a folder. `tell` runs on the main thread: how far it is, 100 at the end, or why it failed.
+@interface Fetch : NSObject
++ (Fetch *)begin:(NSArray<Piece *> *)pieces from:(NSString *)url to:(NSString *)folder tell:(void (^)(int64_t percent, NSString *why))tell;
+- (void)stop;
+@end
+
 /// Takes the hotkeys that are free. Returns those another app holds, a bit for each.
 uint64_t keys_hold(void);
 /// Sees key events before the ui package does. Runs once.
