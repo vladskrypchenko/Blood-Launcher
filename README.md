@@ -11,12 +11,12 @@ Speech and translation can stay on your Mac, with [TinyASR](https://github.com/d
 </div>
 
 > [!WARNING]
-> **Blouncher is young, and Blood is early pre-alpha.** So far it has been tested on one Mac. Expect rough edges, and please [open an issue](https://github.com/vladskrypchenko/blouncher/issues) when you hit one.
+> **Blouncher is young, and Blood is early pre-alpha.** So far it has been tested on one Mac. Expect rough edges, and please [open an issue](https://github.com/vladskrypchenko/Blood-Launcher/issues) when you hit one.
 
 ## Install
 
 ```sh
-brew tap vladskrypchenko/blouncher https://github.com/vladskrypchenko/blouncher
+brew tap vladskrypchenko/blouncher https://github.com/vladskrypchenko/Blood-Launcher
 brew trust --cask vladskrypchenko/blouncher/blouncher
 brew install --cask vladskrypchenko/blouncher/blouncher
 ```
@@ -25,9 +25,9 @@ Homebrew asks for the second line before it installs anything from outside its o
 
 Apple hasn't notarized the app, so macOS blocks the first launch. Allow it in **System Settings → Privacy & Security → Open Anyway**. The menu, the settings and every message are in 🇺🇸 English, 🇺🇦 Українська and ru.
 
-<img src="docs/assets/numbers.svg" alt="10.5 ms from the shortcut to the panel. 3.1 MB to download, and 35 MB more for speech. 52 MB of memory with the panel open. 0.1% of a CPU core while it waits." width="100%">
+<img src="docs/assets/numbers.svg" alt="10.5 ms from the shortcut to the panel. 3.8 MB to download, and 35 MB more for speech. 52 MB of memory with the panel open. 0.1% of a CPU core while it waits." width="100%">
 
-<sub>The size is that of version 0.4.2, the rest was measured on an M4 with 0.2.0. The first number is the median of 25 openings, from macOS reporting the shortcut to the panel on the screen. The last one is an average over five idle minutes.</sub>
+<sub>The size is that of version 0.5.0, the rest was measured on an M4 with 0.2.0. The first number is the median of 25 openings, from macOS reporting the shortcut to the panel on the screen. The last one is an average over five idle minutes.</sub>
 
 ## Launch
 
@@ -36,6 +36,7 @@ Apple hasn't notarized the app, so macOS blocks the first launch. Allow it in **
 - <kbd>⌥</kbd> <kbd>Space</kbd> opens it over any app, full screen ones included.
 - It remembers what you opened for each query and puts it first next time. Old habits fade.
 - Pin up to nine apps with <kbd>⌘</kbd> <kbd>.</kbd>. They stay on top, and <kbd>⌘</kbd> <kbd>1</kbd> to <kbd>⌘</kbd> <kbd>9</kbd> open them.
+- Give an app an alias, so that "terminal" finds Ghostty, or a shortcut that opens it from anywhere. The settings have [a table of all apps](docs/guide.md#aliases-and-shortcuts-of-apps) for both.
 - **Mini mode** leaves only a rounded search field, which unfolds as you type. <kbd>⌘</kbd> <kbd>M</kbd> switches between the two.
 - Everything the app does is a command here too: dictation, translation, staying awake, each page of the settings.
 
@@ -78,7 +79,7 @@ It understands Ukrainian and Russian too: `20% від 350`, `сколько дн
 | **Listens** | [TinyASR](https://github.com/dkaraush/tinyasr), a 35 MB model for English, Ukrainian and Russian | [Soniox](https://soniox.com), with a key |
 | **Translates** | [TinyTranslate](https://github.com/dkaraush/tinytranslate), 47 MB for the first pair of languages | Claude or ChatGPT, through the subscription you have in Claude Code or Codex, or with a Claude API key |
 
-With TinyASR and TinyTranslate together, nothing you say leaves the Mac. TinyTranslate keeps fillers and slips, so for a tidied-up message choose Claude or ChatGPT. It comes with the version after 0.4.2. Until then, [build the app](#build-it) to try it.
+With TinyASR and TinyTranslate together, nothing you say leaves the Mac. TinyTranslate keeps fillers and slips, so for a tidied-up message choose Claude or ChatGPT.
 
 ## Rewrite
 
@@ -107,7 +108,7 @@ With TinyASR and TinyTranslate together, nothing you say leaves the Mac. TinyTra
 
 [Blood](https://github.com/anomalyco/blood) is a new systems language: memory-safe, compiled to native code, without a garbage collector. Blouncher is a bet that it can already carry a real Mac app.
 
-**What is in Blood:** search and ranking, the calculator, the clipboard history and what gets into it, talking to Claude and Codex, the dictation state machine, settings, and every view, drawn by Blood's own [`ui`](https://github.com/anomalyco/blood/tree/HEAD/pkg/ui) package. **What is in C and Objective-C:** what macOS wants classes and callbacks for, such as the menu bar, the microphone, global shortcuts and the Keychain. It is about 8,400 lines of the first and 2,900 of the second. There is no Electron and no web view.
+**What is in Blood:** search and ranking, the calculator, the clipboard history and what gets into it, talking to Claude and Codex, the dictation state machine, settings, and every view, drawn by Blood's own [`ui`](https://github.com/anomalyco/blood/tree/HEAD/pkg/ui) package. **What is in C and Objective-C:** what macOS wants classes and callbacks for, such as the menu bar, the microphone, global shortcuts and the Keychain. It is about 9,000 lines of the first and 3,000 of the second. There is no Electron and no web view.
 
 Rules are plain functions, so they read like rules:
 
@@ -160,7 +161,7 @@ There is no account and no analytics.
 ## Build it
 
 ```sh
-git clone https://github.com/vladskrypchenko/blouncher && cd blouncher
+git clone https://github.com/vladskrypchenko/Blood-Launcher && cd Blood-Launcher
 scripts/build.sh
 open build/Blouncher.app
 ```

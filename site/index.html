@@ -48,7 +48,7 @@
   <section id="install" aria-label="Install" data-tabs>
     <div class="tabs"><button type="button">download</button><button type="button">homebrew</button></div>
     <div class="box" data-tab>
-      <p>Blouncher {{version}} for Apple silicon, 3.1 MB</p>
+      <p>Blouncher {{version}} for Apple silicon, 3.8 MB</p>
       <a class="get" href="/download">download</a>
     </div>
     <div class="box" data-tab>
@@ -72,16 +72,17 @@ brew install --cask vladskrypchenko/blouncher/blouncher</code></pre>
     <p>native code, no garbage collector, no Electron, no web view.</p></div>
   <div class="numbers">
     <p><b>10.5</b><i>ms</i><span>from the shortcut to the panel</span></p>
-    <p><b>3.1</b><i>MB</i><span>to download. speech adds 35</span></p>
+    <p><b>3.8</b><i>MB</i><span>to download. speech adds 35</span></p>
     <p><b>52</b><i>MB</i><span>of memory with the panel open</span></p>
     <p><b>0.1</b><i>%</i><span>of a CPU core while it waits</span></p>
-    <p class="note">the size is that of version 0.4.2, the rest was measured on an M4 with 0.2.0. the first number is the median of 25 openings, the last one an average over five idle minutes.</p>
+    <p class="note">the size is that of version 0.5.0, the rest was measured on an M4 with 0.2.0. the first number is the median of 25 openings, the last one an average over five idle minutes.</p>
   </div>
 </section>
 
 <section class="row" id="launch">
   <div class="rail"><h2>launch</h2>
     <p>type a few letters. it learns what you open for each query and puts that first next time.</p>
+    <p>give an app an alias, so that “terminal” finds Ghostty, or a shortcut that opens it from anywhere.</p>
     <p class="keys"><kbd>⌥</kbd><kbd>space</kbd></p></div>
   <div data-tabs>
     <div class="tabs"><button type="button">try it</button><button type="button">the real one</button></div>
@@ -149,7 +150,8 @@ brew install --cask vladskrypchenko/blouncher/blouncher</code></pre>
       <li><b>39 languages.</b> pick up to ten and give each its own shortcut.</li>
       <li><b>a message, not a transcript.</b> fillers go, corrections are applied, the tone fits the app you write in.</li>
       <li><b>heard on your Mac</b> by <a href="https://github.com/dkaraush/tinyasr">TinyASR</a>, or by <a href="https://soniox.com">Soniox</a> if you add a key.</li>
-      <li><b>translated by Claude or ChatGPT,</b> through your subscription in Claude Code or Codex, or with a Claude API key.</li>
+      <li><b>translated on your Mac too,</b> free and without the internet, by <a href="https://github.com/dkaraush/tinytranslate">TinyTranslate</a>.</li>
+      <li><b>or by Claude or ChatGPT,</b> which also tidy up what you said, through your subscription in Claude Code or Codex, or with a Claude API key.</li>
       <li><b>any text you select</b> can be translated too, or rewritten as you ask: “make a Telegram post out of this”. press <kbd>⌥</kbd><kbd>T</kbd>.</li>
     </ul>
   </div>
@@ -188,7 +190,7 @@ brew install --cask vladskrypchenko/blouncher/blouncher</code></pre>
   <div class="rail"><h2>written in blood</h2>
     <p>a new systems language: memory safe, compiled, without a garbage collector. this app is a bet that it can already carry a real Mac app.</p>
     <p><a class="red" href="https://blood-lang.org">blood-lang.org<svg><use href="#out"/></svg></a></p>
-    <p><a class="red" href="{{repo}}/blob/main/docs/building.md#notes-on-blood-0025">what we learned<svg><use href="#out"/></svg></a></p></div>
+    <p><a class="red" href="{{repo}}/blob/main/docs/building.md#notes-on-blood-0026">what we learned<svg><use href="#out"/></svg></a></p></div>
   <div data-tabs>
     <div class="tabs"><button type="button">rules</button><button type="button">effects</button></div>
     <div data-tab>
@@ -222,7 +224,7 @@ fn Voice.finish(mut v: Voice) needs { Talk } {
 }
 </pre>
     </div>
-    <p class="said">about 8,400 lines of Blood, and 2,900 of C and Objective-C that call macOS.</p>
+    <p class="said">about 9,000 lines of Blood, and 3,000 of C and Objective-C that call macOS.</p>
   </div>
 </section>
 
@@ -233,8 +235,9 @@ fn Voice.finish(mut v: Voice) needs { Talk } {
     <div><dt>clipboard history, what you open, settings</dt><dd>stay on the Mac. the history is not encrypted.</dd></div>
     <div><dt>speech with TinyASR</dt><dd>never leaves the Mac.</dd></div>
     <div><dt>speech with Soniox</dt><dd>the sound goes to Soniox while you record.</dd></div>
-    <div><dt>translation</dt><dd>what you said, the name of the app and of its window, and the text before the cursor go to the model you chose, Claude or ChatGPT.</dd></div>
-    <div><dt>selected text</dt><dd>only when you press the shortcut: the text, your request and the name of the app go to that model.</dd></div>
+    <div><dt>translation with TinyTranslate</dt><dd>never leaves the Mac.</dd></div>
+    <div><dt>translation with Claude or ChatGPT</dt><dd>what you said, the name of the app and of its window, and the text before the cursor go to the model you chose.</dd></div>
+    <div><dt>selected text</dt><dd>only when you press the shortcut: the text, your request and the name of the app go to the model you chose. a translation with TinyTranslate stays on the Mac.</dd></div>
     <div><dt>exchange rates</dt><dd>only when you ask about money, the app downloads the list of the day. what you typed is not sent.</dd></div>
     <div><dt>looking for updates</dt><dd>the app asks GitHub for the number of the latest version, a few times a day at most. you can turn it off.</dd></div>
   </dl>
@@ -244,7 +247,7 @@ fn Voice.finish(mut v: Voice) needs { Talk } {
   <div class="rail"><h2>questions</h2>
     <p>something else? <a class="red" href="https://x.com/vladskrypchenko">ask me on Twitter<svg><use href="#out"/></svg></a></p></div>
   <div class="asked">
-    <details><summary>is it free?</summary><p>yes. the code is open under GPL-3.0. Soniox, Claude and ChatGPT cost what they charge, and none of them is needed to launch, paste, dictate or stay awake.</p></details>
+    <details><summary>is it free?</summary><p>yes. the code is open under GPL-3.0. Soniox, Claude and ChatGPT cost what they charge, and none of them is needed to launch, paste, dictate, translate or stay awake.</p></details>
     <details><summary>why does macOS block it?</summary><p>notarization needs a paid Apple developer account, and this app goes without one for now. it is signed, the archive comes with a SHA-256, and you can build it yourself with one script.</p></details>
     <details><summary>which permissions does it ask for?</summary><p>none to launch apps. the microphone when you dictate, accessibility if it should paste for you, and a background helper for the closed lid. each is asked for when you first need it.</p></details>
     <details><summary>does it run on an Intel Mac?</summary><p>no. it needs Apple silicon and macOS 26 or later.</p></details>
