@@ -1,11 +1,11 @@
 cask "blouncher" do
-  version "0.4.2"
-  sha256 "04cfbcf3385def58ed70de9eb4fee1700abdbdd79b6f50e08a5e1c4d57936f4e"
+  version "0.5.0"
+  sha256 "dedcea5a399051783dda18d8f8fa18959b418b421d66f56a961dd64901018ecd"
 
-  url "https://github.com/vladskrypchenko/blouncher/releases/download/v#{version}/Blouncher-#{version}-arm64.zip"
+  url "https://github.com/vladskrypchenko/Blood-Launcher/releases/download/v#{version}/Blouncher-#{version}-arm64.zip"
   name "Blouncher"
   desc "Launcher with clipboard history, dictation, translation and keep-awake"
-  homepage "https://github.com/vladskrypchenko/blouncher"
+  homepage "https://github.com/vladskrypchenko/Blood-Launcher"
 
   auto_updates true
   depends_on arch: :arm64
