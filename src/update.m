@@ -17,7 +17,7 @@ static NSString *g_version, *g_sha256, *g_why;
 static NSDate *g_look_after;
 
 /// Where releases are. A folder of a test can stand in for GitHub; what comes from it still has to be signed by us.
-static NSString *releases(void) { return NSProcessInfo.processInfo.environment[@"BLOUNCHER_RELEASES"] ?: @"https://github.com/vladskrypchenko/blouncher/releases"; }
+static NSString *releases(void) { return NSProcessInfo.processInfo.environment[@"BLOUNCHER_RELEASES"] ?: @"https://github.com/vladskrypchenko/Blood-Launcher/releases"; }
 
 static NSURL *asset(NSString *version) { return [NSURL URLWithString:[NSString stringWithFormat:@"%@/download/v%@/Blouncher-%@-arm64.zip", releases(), version, version]]; }
 
