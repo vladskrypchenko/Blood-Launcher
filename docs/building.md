@@ -74,11 +74,12 @@ Change the number in `VERSION` and push to `main`. GitHub Actions builds the app
 
 Without a certificate the signature is made anew each time. The app then can't update itself: it takes only a version signed by the team that signed it. So never publish an unsigned release after a signed one. After every update macOS then asks for the permissions again, and staying awake with the lid closed doesn't work. To sign with your own, add two repository secrets: `SIGN_P12`, the certificate with its key in base64, and `SIGN_PASSWORD`. The name in an Apple Development certificate is visible to everyone who downloads the app, and it is often an email address.
 
-## Notes on Blood 0.0.25
+## Notes on Blood 0.0.26
 
 - There is no backward compatibility before 1.0, so `scripts/bootstrap.sh` pins the compiler together with its SHA-256.
 - A buffer may be freed right after its last use (#717). Keep memory that C holds for longer with `defer keep(v)`.
 - Warnings in C files are errors.
+- A package used by name has to be in `deps` of `src/package.blood`, even if another one there brings it along.
 - Translucent colors are blended in linear light: use about a quarter of the usual alpha.
 - The `ui` package refuses when macOS asks to quit, which blocks shutting down. `mac.m` replaces that answer.
 - An open `overlay` takes the keys from the field below it. Declare them again with `v.key`.

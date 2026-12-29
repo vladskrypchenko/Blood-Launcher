@@ -3,7 +3,8 @@
 <img src="docs/assets/hero.svg" alt="Blouncher. A stupidly small launcher for macOS, written in Blood." width="100%">
 
 **Launch apps, paste from history, speak a message in another language, keep the Mac awake.**<br>
-One small app in the menu bar, written in [Blood](https://blood-lang.org).
+One small app in the menu bar, written in [Blood](https://blood-lang.org).<br>
+Speech and translation can stay on your Mac, with [TinyASR](https://github.com/dkaraush/tinyasr) and [TinyTranslate](https://github.com/dkaraush/tinytranslate).
 
 **[blouncher.vlad.wf](https://blouncher.vlad.wf)** · [Install](#install) · [Features](#launch) · [Written in Blood](#written-in-blood) · [Guide](docs/guide.md) · [Build it](docs/building.md)
 
@@ -70,8 +71,14 @@ It understands Ukrainian and Russian too: `20% від 350`, `сколько дн
 - <kbd>⌥</kbd> <kbd>/</kbd> types what you say. <kbd>⌥</kbd> <kbd>.</kbd> types it in English, <kbd>⌥</kbd> <kbd>,</kbd> in Ukrainian. Tap the shortcut or hold it.
 - It translates into 39 languages. Pick up to ten and give each its own shortcut.
 - The result is a message, not a transcript. Fillers go, corrections are applied, and the tone fits the app you write in.
-- Speech is recognized on your Mac by [TinyASR](https://github.com/dkaraush/tinyasr), or by [Soniox](https://soniox.com) if you add a key.
-- Claude or ChatGPT translates, through the subscription you have in Claude Code or Codex, or with a Claude API key. Or [TinyTranslate](https://github.com/dkaraush/tinytranslate) does it on your Mac, free and without the internet. You choose.
+- You choose who listens and who translates.
+
+| | On your Mac, free, without the internet | In the cloud |
+|---|---|---|
+| **Listens** | [TinyASR](https://github.com/dkaraush/tinyasr), a 35 MB model for English, Ukrainian and Russian | [Soniox](https://soniox.com), with a key |
+| **Translates** | [TinyTranslate](https://github.com/dkaraush/tinytranslate), 47 MB for the first pair of languages | Claude or ChatGPT, through the subscription you have in Claude Code or Codex, or with a Claude API key |
+
+With TinyASR and TinyTranslate together, nothing you say leaves the Mac. TinyTranslate keeps fillers and slips, so for a tidied-up message choose Claude or ChatGPT. It comes with the version after 0.4.2. Until then, [build the app](#build-it) to try it.
 
 ## Rewrite
 
@@ -132,7 +139,7 @@ fn Voice.finish(mut v: Voice) needs { Talk } {
 }
 ```
 
-What we learned on the way, rough spots included, is in [the notes on Blood 0.0.25](docs/building.md#notes-on-blood-0025).
+What we learned on the way, rough spots included, is in [the notes on Blood 0.0.26](docs/building.md#notes-on-blood-0026).
 
 ## Privacy
 
