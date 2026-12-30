@@ -48,7 +48,7 @@
   <section id="install" aria-label="Install" data-tabs>
     <div class="tabs"><button type="button">download</button><button type="button">homebrew</button></div>
     <div class="box" data-tab>
-      <p>Blouncher {{version}} for Apple silicon, 3.9 MB</p>
+      <p>Blouncher {{version}} for Apple silicon, 4.0 MB</p>
       <a class="get" href="/download">download</a>
     </div>
     <div class="box" data-tab>
@@ -72,10 +72,10 @@ brew install --cask vladskrypchenko/blouncher/blouncher</code></pre>
     <p>native code, no garbage collector, no Electron, no web view.</p></div>
   <div class="numbers">
     <p><b>10.5</b><i>ms</i><span>from the shortcut to the panel</span></p>
-    <p><b>3.9</b><i>MB</i><span>to download. speech adds 35</span></p>
+    <p><b>4.0</b><i>MB</i><span>to download. speech adds 35</span></p>
     <p><b>83</b><i>MB</i><span>of memory with the panel open</span></p>
     <p><b>0.1</b><i>%</i><span>of a CPU core while it waits</span></p>
-    <p class="note">the size and the memory are those of version 0.7.0, the rest was measured on an M4 with 0.2.0. the first number is the median of 25 openings, the last one an average over five idle minutes.</p>
+    <p class="note">the size and the memory are those of version 0.8.0, the rest was measured on an M4 with 0.2.0. the first number is the median of 25 openings, the last one an average over five idle minutes.</p>
   </div>
 </section>
 
@@ -84,6 +84,7 @@ brew install --cask vladskrypchenko/blouncher/blouncher</code></pre>
     <p>type a few letters. it learns what you open for each query and puts that first next time. typos are forgiven, and so are other languages and the wrong keyboard layout: “калькулятор” finds Calculator, “ыфафкш” finds Safari.</p>
     <p>give an app an alias, so that “terminal” finds Ghostty, or a shortcut that opens it from anywhere.</p>
     <p>macOS is in the list too: “volume 40”, lock the screen, empty the Trash, and the pages of System Settings.</p>
+    <p>remove an app together with the files it left in your Library. you see the list first, and it all goes to the Trash.</p>
     <p class="keys"><kbd>⌥</kbd><kbd>space</kbd></p></div>
   <div data-tabs>
     <div class="tabs"><button type="button">try it</button><button type="button">the real one</button></div>
@@ -131,7 +132,7 @@ brew install --cask vladskrypchenko/blouncher/blouncher</code></pre>
       <p class="said">it stays in this tab, and is gone when you close it.</p>
     </div>
     <div data-tab>
-      <p class="hint">search it as you type, edit an entry, copy the text out of a picture, look closer at one with the space bar, or paste the text in another case, as tidy JSON, as a link without its tracking.</p>
+      <p class="hint">search it as you type, paste with the formatting or without it, edit an entry, copy the text out of a picture, look closer at one with the space bar, or paste the text in another case, as tidy JSON, as a link without its tracking.</p>
       <img class="shot" src="{{file clips.webp}}" width="1500" height="950" loading="lazy" alt="The clipboard history: text, an image, a color, a link, a file and an email address, with a large preview of the image.">
     </div>
   </div>
@@ -227,7 +228,7 @@ fn Voice.finish(mut v: Voice) needs { Talk } {
 }
 </pre>
     </div>
-    <p class="said">about 11,400 lines of Blood, and 3,400 of C and Objective-C that call macOS.</p>
+    <p class="said">about 11,800 lines of Blood, and 3,500 of C and Objective-C that call macOS.</p>
   </div>
 </section>
 

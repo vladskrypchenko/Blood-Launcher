@@ -157,12 +157,12 @@ def numbers():
     H = 300
     b = sky(1280, H, 40, 13, lambda x, y: (y < 60) | (y > 250))
     at = L
-    for big, unit, a, c in [("10.5", "ms", "from the shortcut", "to the panel"), ("3.9", "MB", "to download.", "speech adds 35"), ("83", "MB", "of memory with", "the panel open"), ("0.1", "%", "of a CPU core", "while it waits")]:
+    for big, unit, a, c in [("10.5", "ms", "from the shortcut", "to the panel"), ("4.0", "MB", "to download.", "speech adds 35"), ("83", "MB", "of memory with", "the panel open"), ("0.1", "%", "of a CPU core", "while it waits")]:
         b += text(big, at, 158, 92, RED, "anton", 1, more=' filter="url(#ink)"')
         b += text(unit, at + width(big, 92, "anton", 1) + 10, 158, 30, WHITE, "openmono-cond")
         b += text(a, at, 204, 18, SOFT) + text(c, at, 230, 18, SOFT)
         at += 300
-    svg("numbers.svg", 1280, H, b, "10.5 ms from the shortcut to the panel. 3.9 MB to download. 83 MB of memory with the panel open. 0.1% of a CPU core while it waits.")
+    svg("numbers.svg", 1280, H, b, "10.5 ms from the shortcut to the panel. 4.0 MB to download. 83 MB of memory with the panel open. 0.1% of a CPU core while it waits.")
 
 
 def social():

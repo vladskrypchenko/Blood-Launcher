@@ -25,9 +25,9 @@ Homebrew asks for the second line before it installs anything from outside its o
 
 Apple hasn't notarized the app, so macOS blocks the first launch. Allow it in **System Settings → Privacy & Security → Open Anyway**. The menu, the settings and every message are in 🇺🇸 English, 🇺🇦 Українська and ru.
 
-<img src="docs/assets/numbers.svg" alt="10.5 ms from the shortcut to the panel. 3.9 MB to download, and 35 MB more for speech. 83 MB of memory with the panel open. 0.1% of a CPU core while it waits." width="100%">
+<img src="docs/assets/numbers.svg" alt="10.5 ms from the shortcut to the panel. 4.0 MB to download, and 35 MB more for speech. 83 MB of memory with the panel open. 0.1% of a CPU core while it waits." width="100%">
 
-<sub>The size and the memory are those of version 0.7.0, the rest was measured on an M4 with 0.2.0. The first number is the median of 25 openings, from macOS reporting the shortcut to the panel on the screen. The last one is an average over five idle minutes.</sub>
+<sub>The size and the memory are those of version 0.8.0, the rest was measured on an M4 with 0.2.0. The first number is the median of 25 openings, from macOS reporting the shortcut to the panel on the screen. The last one is an average over five idle minutes.</sub>
 
 ## Launch
 
@@ -41,6 +41,7 @@ Apple hasn't notarized the app, so macOS blocks the first launch. Allow it in **
 - Give an app an alias, so that "terminal" finds Ghostty, or a shortcut that opens it from anywhere. The settings have [a table of all apps](docs/guide.md#aliases-and-shortcuts-of-apps) for both.
 - **Mini mode** leaves only a rounded search field, which unfolds as you type. <kbd>⌘</kbd> <kbd>M</kbd> switches between the two.
 - [macOS itself](docs/guide.md#macos-itself) is in the list: "volume 40", lock the screen, empty the Trash, switch dark and light, eject the disks, and 36 pages of System Settings.
+- Quit an app, or remove it with the files it left in your Library. <kbd>⌘</kbd> <kbd>K</kbd> [shows what goes to the Trash](docs/guide.md#quitting-and-removing-apps) before it does.
 - Everything the app does is a command here too: dictation, translation, staying awake, each page of the settings.
 
 ## Calculate
@@ -64,9 +65,9 @@ It understands Ukrainian and Russian too: `20% від 350`, `сколько дн
 
 <img src="docs/assets/clipboard.png" alt="The clipboard history: text, an image, a color, a link, a file and an email address, with a large preview of the image." width="100%">
 
-- <kbd>⌥</kbd> <kbd>V</kbd> shows what you copied, <kbd>↵</kbd> pastes it into the app you came from.
+- <kbd>⌥</kbd> <kbd>V</kbd> shows what you copied, <kbd>↵</kbd> pastes it into the app you came from, formatting included. <kbd>⌃</kbd> <kbd>⌘</kbd> <kbd>↵</kbd> pastes the words alone, and a setting makes that the usual way.
 - Search all of it as you type, or show only images, links, files, colors or emails.
-- Pin what you need often and paste it with <kbd>⌘</kbd> <kbd>1</kbd> to <kbd>⌘</kbd> <kbd>0</kbd>. Edit an entry, copy the text out of a picture, paste without formatting: <kbd>⌘</kbd> <kbd>K</kbd> has the rest.
+- Pin what you need often and paste it with <kbd>⌘</kbd> <kbd>1</kbd> to <kbd>⌘</kbd> <kbd>0</kbd>. Edit an entry, or copy the text out of a picture: <kbd>⌘</kbd> <kbd>K</kbd> has the rest.
 - **Paste as…**, <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>V</kbd>, gives the text another form first: another case, tidy JSON, a link without its tracking, a color as RGB.
 - <kbd>Space</kbd> shows a picture or a file large.
 - What password managers mark as secret is never recorded. Neither are API keys, tokens and private keys of the usual kinds, wherever you copy them. Name the apps nothing should be kept from, and nothing is.
@@ -114,7 +115,7 @@ With TinyASR and TinyTranslate together, nothing you say leaves the Mac. TinyTra
 
 [Blood](https://github.com/anomalyco/blood) is a new systems language: memory-safe, compiled to native code, without a garbage collector. Blouncher is a bet that it can already carry a real Mac app.
 
-**What is in Blood:** search and ranking, the calculator, the clipboard history and what gets into it, talking to Claude and Codex, the dictation state machine, settings, and every view, drawn by Blood's own [`ui`](https://github.com/anomalyco/blood/tree/HEAD/pkg/ui) package. **What is in C and Objective-C:** what macOS wants classes and callbacks for, such as the menu bar, the microphone, global shortcuts and the Keychain. It is about 11,400 lines of the first and 3,400 of the second. There is no Electron and no web view.
+**What is in Blood:** search and ranking, the calculator, the clipboard history and what gets into it, talking to Claude and Codex, the dictation state machine, settings, and every view, drawn by Blood's own [`ui`](https://github.com/anomalyco/blood/tree/HEAD/pkg/ui) package. **What is in C and Objective-C:** what macOS wants classes and callbacks for, such as the menu bar, the microphone, global shortcuts and the Keychain. It is about 11,800 lines of the first and 3,500 of the second. There is no Electron and no web view.
 
 Rules are plain functions, so they read like rules:
 
