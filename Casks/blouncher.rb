@@ -1,6 +1,6 @@
 cask "blouncher" do
-  version "0.8.0"
-  sha256 "343e32c7d19471aa85a82d86e9cf381a1bc5e2c9b8cb1ccc05d0e2ddea0b376f"
+  version "0.8.1"
+  sha256 "c8b3e1875bf4da021a4b769d198d4bd2003091d22a8bac1a736f9abb6c6261aa"
 
   url "https://github.com/vladskrypchenko/Blood-Launcher/releases/download/v#{version}/Blouncher-#{version}-arm64.zip"
   name "Blouncher"
