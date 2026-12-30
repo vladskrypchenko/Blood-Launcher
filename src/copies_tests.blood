@@ -38,3 +38,10 @@ test "copies come in the order they were made, however long a picture takes" {
     c.settle("/late.png", "1 × 1")
     assert c.ready().len() == 0
 }
+
+test "a copy marked as a secret too late is taken back" {
+    let c = Copies { all: [Copy { text: "a" }, Copy { kind: .Image, waits: true }, Copy { text: "hush" }], last: "hush" }
+    assert c.retract() == "hush" && c.all.len() == 2 && texts_of(c.ready()) == "a"
+    // Only the newest copy can still be marked.
+    assert c.retract() == "" && c.all.len() == 1
+}

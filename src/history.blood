@@ -151,6 +151,13 @@ pub fn History.drop_text(h: History, text: str) needs { Db } {
     q.finish()
 }
 
+/// Forgets a text that should not have been kept. What was pinned was so on purpose.
+pub fn History.take_back(h: History, text: str) needs { Db } {
+    let q = h.db.query("DELETE FROM items WHERE text = ?1 AND pinned = 0")
+    q.set(1, text)
+    q.finish()
+}
+
 /// Deletes everything but pinned entries.
 pub fn History.clear(h: History) -> Vec<str> needs { Db } { h.delete("pinned = 0") }
 

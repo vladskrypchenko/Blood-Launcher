@@ -306,7 +306,7 @@ fn Service.id(x: Service) -> str { if x == .Claude { "anthropic" } else { "sonio
 
 /// What the open menu is for: a setting, or something of the panel.
 @derive(Copy, Eq)
-enum Picking { Target, Model, Writer, Into, App, Tongue, Text, ClearTexts }
+enum Picking { Target, Model, Writer, Into, App, Tongue, Text, ClearTexts, Skip, Deed }
 
 struct Prefs {
     open: bool = false

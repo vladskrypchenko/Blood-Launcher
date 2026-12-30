@@ -1,0 +1,107 @@
+/// Questions of every day that are no sums as they are typed: how long a download takes, how fast someone runs, who pays what.
+namespace blouncher
+
+/// What the calculator adds to an answer in words.
+struct Told { v: Val, c: Calc, note: str = "" }
+
+const PEOPLE: str = "way ways person* people friend* чел человек* люд* друз* осіб особ* персон*"
+
+priv fn both(move x: Calc, move y: Calc, w: World) -> Option<(Val, Val, Calc)> {
+    let .Some(u) = (try worked(mut x, w)).ok() else { return .None }
+    let .Some(v) = (try worked(mut y, w)).ok() else { return .None }
+    for code in y.coins { if !x.coins.contains(code) { x.coins.push(code.clone()) } }
+    x.lacks = x.lacks || y.lacks
+    .Some((u, v, x))
+}
+
+/// "5:30 min/km", for the speeds people walk and run at.
+priv fn pace(speed: f64, miles: bool, l: Lang) -> str {
+    let seconds = ((if miles { 1609.344 } else { 1000.0 }) / speed).round().to_i64()
+    if seconds < 120 || seconds > 1800 { return "" }
+    let time = "${seconds / 60}:${two(seconds % 60)}"
+    if miles { l.say("$time min per mile", "$time хв на милю", "$time мин на милю") } else { l.say("$time min per km", "$time хв на км", "$time мин на км") }
+}
+
+/// "5 gb at 100 mbps", "100 км со скоростью 60 км/ч", "10 km in 50 min".
+priv fn takes(all: Vec<Tok>, w: World) -> Option<Told> {
+    for i in 1..(all.len() - 1) {
+        if !all[i].is_word("at with при on на со с зі із з over in за") { continue }
+        let from = i + 1
+        while from + 1 < all.len() && all[from].is_word("скорост* швидкост* швидкіст* speed a of в") { from += 1 }
+        let .Some(got) = both(part_of(all, 0, i), part_of(all, from, all.len()), w) else { continue }
+        let x = got.0.dims()
+        let y = got.1.dims()
+        if got.1.n <= 0.0 || got.0.n <= 0.0 { continue }
+        if (x == BITS && y == FLOWS) || (x == LONG && y == FAST) || (x == WORK_D && y == POWER) {
+            let n = got.0.n / got.1.n
+            return .Some(Told { v: Val { n, parts: one_of(fitting(LASTS, n, [])) }, c: got.2 })
+        }
+        if y == LASTS && (x == BITS || x == LONG) {
+            let n = got.0.n / got.1.n
+            if x == BITS { return .Some(Told { v: Val { n, parts: one_of("Mbps") }, c: got.2 }) }
+            let miles = got.0.parts.len() == 1 && (got.0.parts[0].unit.sign == "mi" || got.0.parts[0].unit.sign == "yd" || got.0.parts[0].unit.sign == "ft")
+            return .Some(Told { v: Val { n, parts: one_of(if miles { "mph" } else { "km/h" }) }, c: got.2, note: pace(n, miles, w.ui) })
+        }
+    }
+    .None
+}
+
+const VERBS: str = "split splits divide share раздели* разделить подели* поділи* розділи*"
+
+/// "$120 split 4 ways", "раздели 120 на 4", "$90 between 3 people".
+priv fn split_bill(all: Vec<Tok>, w: World) -> Option<Told> {
+    let end = all.len()
+    let meant = false
+    let from: u64 = if all[0].is_word(VERBS) { meant = true; 1 } else { 0 }
+    if all[end - 1].is_word(PEOPLE) { meant = true; end -= 1 }
+    if end < from + 3 { return .None }
+    let .Some(n) = all[end - 1].whole else { return .None }
+    end -= 1
+    let to = end
+    while to > from && all[to - 1].is_word("split splits by between among into on for на между між в поровну порівну") { if all[to - 1].is_word("split splits") { meant = true }; to -= 1 }
+    if !meant || to == from || (to == end && from == 0) || n < 2 { return .None }
+    let c = part_of(all, from, to)
+    let .Some(v) = (try worked(mut c, w)).ok() else { return .None }
+    if v.pct { return .None }
+    let each = Val { n: v.n / n.to_f64(), parts: v.parts.clone(), whole: if v.whole is .Some(i) && i % n == 0 { .Some(i / n) } else { .None } }
+    .Some(Told { v: each, c, note: w.ui.say("each of $n", "кожному з $n", "каждому из $n") })
+}
+
+const TIPS: str = "tip tips gratuity чаевые чаевых чайові чайових"
+const CUTS: str = "off discount скидка скидки скидкой скидку знижка знижки знижкою знижку"
+
+/// "tip 20% on $45", "скидка 15% на 80", "20% чаевых от 45".
+priv fn tipped(all: Vec<Tok>, w: World) -> Option<Told> {
+    for i in 1..all.len() {
+        if !all[i].is_sign("%") || all[i - 1].kind != .Num { continue }
+        let named: Option<bool> = .None
+        let to = i + 1
+        if i == 2 { if all[0].is_word(TIPS) { named = .Some(true) } else if all[0].is_word(CUTS) { named = .Some(false) } }
+        else if i != 1 { return .None }
+        if to < all.len() { if all[to].is_word(TIPS) { named = .Some(true); to += 1 } else if all[to].is_word(CUTS) { named = .Some(false); to += 1 } }
+        let .Some(on) = named else { return .None }
+        if to < all.len() && all[to].is_word("on of off from for на от с со від з із до к") { to += 1 }
+        if to >= all.len() { return .None }
+        let c = part_of(all, to, all.len())
+        let .Some(v) = (try worked(mut c, w)).ok() else { return .None }
+        if v.pct { return .None }
+        let part = all[i - 1].n / 100.0
+        c.aside = .Some(Aside { on, v: Val { n: v.n * part, parts: v.parts.clone() } })
+        return .Some(Told { v: Val { n: v.n * (if on { 1.0 + part } else { 1.0 - part }), parts: v.parts.clone() }, c })
+    }
+    .None
+}
+
+/// What was added or taken off: "tip 9 USD", "you save 12 USD".
+fn Aside.text(a: Aside, w: World) -> str {
+    let n = told(a.v, w.comma).0
+    if a.on { w.ui.say("$n of it on top", "з них $n зверху", "из них $n сверху") } else { w.ui.say("you save $n", "економія $n", "экономия $n") }
+}
+
+/// The answer to a question of every day, asked once the usual reading made nothing of it.
+fn everyday(all: Vec<Tok>, w: World) -> Option<Told> {
+    if all.len() < 3 { return .None }
+    if takes(all, w) is .Some(a) { return .Some(a) }
+    if tipped(all, w) is .Some(a) { return .Some(a) }
+    split_bill(all, w)
+}

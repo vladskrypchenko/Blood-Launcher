@@ -13,6 +13,9 @@ extern service Clip {
     fn pixels(mut out: [u8]) = "clip_pixels";
     fn read_words(path: [u8]) = "clip_read_words";
     fn words() -> u64 = "clip_words";
+    /// Shows a file large over the panel, or puts it away when the path is empty.
+    fn enlarge(path: [u8]) = "clip_enlarge";
+    fn enlarged() -> u64 = "clip_enlarged";
     fn edit(id: i64, content: [u8]) = "clip_edit";
     fn edited() -> i64 = "clip_edited";
     fn copy_selected() = "clip_copy_selected";
@@ -28,10 +31,10 @@ const THUMB_SIDE: u64 = 52
 const PREVIEW_SIDE: u64 = 860
 
 @derive(Copy, Eq)
-enum Act { Paste, Copy, Plain, Stay, Edit, Pin, Words, Reveal, Open, CopyPath, Delete, Clear }
+enum Act { Paste, Copy, Plain, Shape, Stay, Edit, Pin, Enlarge, Words, Reveal, Open, CopyPath, Delete, Clear }
 
 @derive(Copy, Eq)
-enum Popup { None, Filter, Actions, Clear }
+enum Popup { None, Filter, Actions, Shapes, Clear }
 
 struct Choice { title: str, symbol: str, keys: str = "", act: Act = .Paste, only: Option<Kind> = .None }
 
@@ -51,6 +54,8 @@ struct Clips {
     only: Option<Kind> = .None
     popup: Popup = .None
     choice: u64 = 0
+    /// What the open menu of forms offers.
+    shapes: Vec<Shape> = []
     detail: Detail = Detail {}
     /// What just happened, shown at the bottom.
     note: str = ""
@@ -86,6 +91,9 @@ fn Clips.entry(c: Clips) -> Option<Entry> {
     if c.selected < c.list.len() { .Some(c.list[c.selected].clone()) } else { .None }
 }
 
+/// Whether the selected entry is something to look at.
+fn Clips.can_enlarge(c: Clips) -> bool { if c.entry() is .Some(e) { e.kind == .Image || e.kind == .File } else { false } }
+
 /// Lists what matches `query`. Selects the entry `keep`, or the newest unpinned one, or the first match.
 fn Clips.refresh(mut c: Clips, query: str, keep: i64) needs { Clip, Facts, Place, Db, std.sys.Fs } {
     c.list = c.history.list(query, c.only)
@@ -120,6 +128,7 @@ priv fn Clips.look(mut c: Clips) needs { Clip, Facts, Place, Db, std.sys.Fs } {
         facts.push(Fact { label: c.ui.say("Characters", "Символів", "Символов"), value: "${std.text.char_count(text)}" })
         facts.push(Fact { label: c.ui.say("Words", "Слів", "Слов"), value: "${std.text.split_whitespace(text).len()}" })
     }
+    if Clip.enlarged() == 1 { Clip.enlarge(raw(if e.kind == .Image || e.kind == .File { text.clone() } else { "" }).view_of()) }
     facts.push(Fact { label: c.ui.say("Copied", "Скопійовано", "Скопировано"), value: date_text(e.at, c.ui) })
     c.detail = Detail { id: e.id, text, facts, app: if app is .Some(a) { a.1.clone() } else { "" } }
 }
@@ -132,8 +141,12 @@ fn Clips.select(mut c: Clips, at: u64) needs { Clip, Facts, Place, Db, std.sys.F
     c.look()
 }
 
+fn put_away() needs { Clip } { if Clip.enlarged() == 1 { Clip.enlarge(raw("").view_of()) } }
+
 /// Frees everything only the open screen needs.
-fn Clips.rest(mut c: Clips) {
+fn Clips.rest(mut c: Clips) needs { Clip } {
+    put_away()
+    c.shapes = []
     c.list = []
     c.rows = no_rows()
     c.detail = Detail {}
@@ -162,9 +175,11 @@ fn action_choices(e: Entry, l: Lang) -> Vec<Choice> {
         Choice { title: l.say("Copy", "Скопіювати", "Скопировать"), symbol: "doc.on.doc", keys: "⌘↵", act: .Copy }
     ]
     if e.kind != .Image { list.push(Choice { title: if e.kind == .File { l.say("Paste path", "Вставити шлях", "Вставить путь") } else { l.say("Paste as plain text", "Вставити без форматування", "Вставить без оформления") }, symbol: "textformat", keys: "⌃⌘↵", act: .Plain }) }
+    if e.kind != .Image && e.kind != .File { list.push(Choice { title: l.say("Paste as…", "Вставити як…", "Вставить как…"), symbol: "wand.and.sparkles", keys: "⇧⌘V", act: .Shape }) }
     list.push(Choice { title: l.say("Paste and keep open", "Вставити, не закриваючи", "Вставить, не закрывая"), symbol: "macwindow", keys: "⌥↵", act: .Stay })
     if e.kind != .Image && e.kind != .File { list.push(Choice { title: l.say("Edit", "Змінити", "Изменить"), symbol: "pencil", keys: "⌘E", act: .Edit }) }
     list.push(Choice { title: if e.pinned { l.say("Unpin", "Відкріпити", "Открепить") } else { l.say("Pin", "Закріпити", "Закрепить") }, symbol: if e.pinned { "pin.slash" } else { "pin" }, keys: "⌘.", act: .Pin })
+    if e.kind == .Image || e.kind == .File { list.push(Choice { title: l.say("Look closer", "Роздивитися", "Рассмотреть"), symbol: "arrow.up.left.and.arrow.down.right", keys: l.say("Space", "Пробіл", "Пробел"), act: .Enlarge }) }
     if e.kind == .Image { list.push(Choice { title: l.say("Copy text from image", "Скопіювати текст із зображення", "Скопировать текст с картинки"), symbol: "text.viewfinder", keys: "⇧⌘T", act: .Words }) }
     if e.kind == .Image || e.kind == .File { list.push(Choice { title: l.say("Show in Finder", "Показати у Finder", "Показать в Finder"), symbol: "folder", keys: "⌘F", act: .Reveal }) }
     if e.kind == .Image || e.kind == .File || e.kind == .Link || e.kind == .Email { list.push(Choice { title: l.say("Open", "Відкрити", "Открыть"), symbol: "arrow.up.forward.app", keys: "⌘O", act: .Open }) }
@@ -180,6 +195,7 @@ fn Clips.choices(c: Clips) -> Vec<Choice> {
         .None => []
         .Filter => filter_choices(c.ui)
         .Actions => if c.entry() is .Some(e) { action_choices(e, c.ui) } else { [] }
+        .Shapes => [Choice { title: each.title.clone(), symbol: each.symbol.clone(), act: .Shape } for each in c.shapes]
         .Clear => [Choice { title: c.ui.say("Cancel", "Скасувати", "Отмена"), symbol: "xmark" }, Choice { title: c.ui.say("Delete all but pinned", "Видалити все, крім закріплених", "Удалить всё, кроме закреплённых"), symbol: "trash", act: .Clear }]
     }
 }
@@ -194,13 +210,24 @@ fn Clips.open_popup(mut c: Clips, popup: Popup) {
     if c.popup == .Actions && c.list.len() == 0 { c.popup = .None }
 }
 
+/// Offers the other forms of the selected text.
+priv fn Clips.offer_shapes(mut c: Clips, e: Entry) needs { Db } {
+    c.shapes = shapes_of(c.history.text(e.id), e.kind, c.ui)
+    c.open_popup(if c.shapes.len() > 0 { .Shapes } else { .None })
+    if c.shapes.len() == 0 { c.note = c.ui.say("There is no other form of this", "Іншого вигляду для цього немає", "Другого вида у этого нет") }
+}
+
 /// What the panel does after an action. Copied hides it too, and says why nothing was pasted.
 @derive(Copy, Eq)
 enum After { Nothing, Hide, Copied }
 
 /// Puts the selected entry on the clipboard, then pastes it unless only copying.
 priv fn Clips.use_entry(mut c: Clips, e: Entry, plain: bool, paste: bool, stay: bool, now: i64) -> After needs { Clip, Facts, Place, Db, std.sys.Fs } {
-    let text = c.history.text(e.id)
+    c.use_text(e, c.history.text(e.id), plain, paste, stay, now)
+}
+
+/// The same with `text` in place of what the entry holds.
+priv fn Clips.use_text(mut c: Clips, e: Entry, text: str, plain: bool, paste: bool, stay: bool, now: i64) -> After needs { Clip, Facts, Place, Db, std.sys.Fs } {
     let kind = if e.kind == .Image { 1u64 } else if e.kind == .File { 2u64 } else { 0u64 }
     if Clip.write(kind, if plain { 1 } else { 0 }, raw(text).view_of()) != 1 { c.note = c.ui.say("The file is no longer on the disk", "Файлу більше немає на диску", "Файла больше нет на диске"); return .Nothing }
     if !stay { c.history.promote(e.id, now) }
@@ -221,6 +248,7 @@ fn Clips.perform(mut c: Clips, act: Act, query: str, now: i64) -> After needs { 
         .Paste => return c.use_entry(e, false, true, false, now)
         .Copy => return c.use_entry(e, false, false, false, now)
         .Plain => return c.use_entry(e, e.kind != .Image, e.kind != .Image, false, now)
+        .Shape => if !is_file { c.offer_shapes(e) }
         .Stay => return c.use_entry(e, false, true, true, now)
         .CopyPath => if e.kind == .File { return c.use_entry(e, true, false, false, now) }
         .Edit => if !is_file { Clip.edit(e.id, raw(c.history.text(e.id)).view_of()); return .Hide }
@@ -228,6 +256,7 @@ fn Clips.perform(mut c: Clips, act: Act, query: str, now: i64) -> After needs { 
             if e.pinned { c.history.unpin(e.id, now) } else { c.history.pin(e.id) }
             c.refresh(query, e.id)
         }
+        .Enlarge => if is_file { Clip.enlarge(raw(if Clip.enlarged() == 1 { "" } else { c.history.text(e.id) }).view_of()) }
         .Words => if e.kind == .Image { c.note = c.ui.say("Reading the text… The first time may take a minute", "Читаю текст… Перший раз може тривати до хвилини", "Читаю текст… Первый раз может занять до минуты"); Clip.read_words(raw(c.history.text(e.id)).view_of()) }
         .Reveal => if is_file { reveal(c.history.text(e.id)); return .Hide }
         .Open => if is_file || e.kind == .Link || e.kind == .Email {
@@ -244,6 +273,14 @@ fn Clips.perform(mut c: Clips, act: Act, query: str, now: i64) -> After needs { 
     .Nothing
 }
 
+/// Pastes the form at `at`, or only copies it.
+fn Clips.use_shape(mut c: Clips, at: u64, paste: bool, now: i64) -> After needs { Clip, Facts, Place, Db, std.sys.Fs } {
+    c.popup = .None
+    let .Some(e) = c.entry() else { return .Nothing }
+    if at >= c.shapes.len() { return .Nothing }
+    c.use_text(e, c.shapes[at].text.clone(), true, paste, false, now)
+}
+
 /// Runs the popup's row at `at`.
 fn Clips.choose(mut c: Clips, at: u64, query: str, now: i64) -> After needs { Clip, Facts, Place, Db, std.sys.Fs } {
     let all = c.choices()
@@ -254,6 +291,7 @@ fn Clips.choose(mut c: Clips, at: u64, query: str, now: i64) -> After needs { Cl
         .None => .Nothing
         .Filter => { c.only = all[at].only; c.refresh(query, 0); .Nothing }
         .Actions => c.perform(all[at].act, query, now)
+        .Shapes => c.use_shape(at, true, now)
         .Clear => {
             if all[at].act == .Clear { remove_files(c.history.clear()); c.refresh(query, 0) }
             .Nothing

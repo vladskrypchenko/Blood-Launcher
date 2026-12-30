@@ -1,0 +1,52 @@
+namespace blouncher
+
+/// What the first rows are for `query`, by key.
+priv fn found(query: str, count: u64) -> Vec<str> {
+    let items = commands(true, Settings {})
+    [items[i].key.clone() for i in search(query, items, Usage {}, false, 0, count)]
+}
+
+test "each deed is at its place in the table" {
+    for i in 0..DEEDS.len() { assert DEEDS[i].deed.code() == i }
+    let keys: Vec<str> = []
+    for item in commands(true, Settings {}) { assert !keys.contains(item.key) && item.name.len() > 0 && item.symbol.len() > 0; keys.push(item.key.clone()) }
+    for row in PANES { assert std.text.starts_with(row.id, "com.apple.") }
+}
+
+test "deeds are found in three languages" {
+    for q in ["restart", "reboot", "перезагр", "перезавант", "htcnfhn"] { assert found(q, 1)[0] == "mac.restart" }
+    for q in ["mute", "без звука", "без звуку"] { assert found(q, 1)[0] == "mac.mute" }
+    for q in ["empty tr", "очистить", "корзин", "смітник"] { assert found(q, 1)[0] == "mac.trash" }
+    for q in ["lock", "заблок", "замкнути"] { assert found(q, 1)[0] == "mac.lock" }
+    for q in ["dark", "темна", "тёмная", "темная"] { assert found(q, 1)[0] == "mac.look" }
+    for q in ["shut down", "выключить mac", "вимкнути mac"] { assert found(q, 1)[0] == "mac.shutdown" }
+    for q in ["wifi", "wi-fi", "вайфай"] { let two = found(q, 2); assert two.contains("mac.wifi") && two.contains("pane.wifi") }
+    // Typing nothing doesn't bring them up.
+    assert found("", 20).len() == 0
+}
+
+test "pages of System Settings are found by what is on them" {
+    for each in [("bluetooth", "pane.bluetooth"), ("блютуз", "pane.bluetooth"), ("обои", "pane.wallpaper"), ("брандмауэр", "pane.network"), ("яркость", "pane.displays"), ("сповіщ", "pane.notifications"), ("раскладка", "pane.keyboard"), ("filevault", "pane.privacy"), ("батарея", "pane.battery")] { assert found(each.0, 1)[0] == each.1 }
+}
+
+test "the volume is read from the query" {
+    for q in ["volume 40", "Громкость 40%", "гучність 40 %", "звук  40", "vol 40"] { assert volume_in(q) == .Some(40) }
+    assert volume_in("volume 0") == .Some(0) && volume_in("volume 100") == .Some(100)
+    for q in ["volume", "volume ", "volume 101", "volume -5", "volume x", "40", "volume 4 0", "sound of music"] { assert volume_in(q) == .None }
+    for l in LANGS { assert volume_in("${volume_start(l)}7") == .Some(7) }
+}
+
+test "what can't be taken back asks first" {
+    for row in DEEDS { assert (row.deed.question(.En) is .Some(_)) == (row.deed == .Trash || row.deed == .QuitAll) }
+    for l in LANGS { for q in [Deed.Trash, Deed.QuitAll] { assert std.text.lines(q.question(l) ?? "").len() == 3 } }
+}
+
+test "one or two letters mean an app before anything of macOS" {
+    let items = commands(true, Settings {})
+    items.push(app("Google Restarter"))
+    let first = search("re", items, Usage {}, false, 0, 9)
+    assert items[first[0]].name == "Google Restarter"
+    // "reboot" is a word nobody sees, so it waits for the third letter.
+    for i in search("bo", items, Usage {}, false, 0, 9) { assert items[i].key != "pane.startup" }
+    assert found("boot", 1)[0] == "pane.startup"
+}

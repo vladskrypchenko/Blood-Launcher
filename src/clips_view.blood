@@ -115,6 +115,7 @@ priv fn draw_preview(c: Clips, e: Entry, pictures: Pictures, h: f32, mut v: ui.V
             if pictures.get(thumb_key(c.detail.text, PREVIEW_SIDE)) is .Some(p) {
                 let round = v.style(ui.Style { radius: 6.0 })
                 v.image_styled("image", fitted(p, w, h - 24.0, 2.0), p.image, round)
+                v.on_click(.Clip(.Act(.Enlarge)))
             } else { v.system_symbol("symbol", symbol_of(e.kind), 64.0, 40.0, 0u8, .Color { color: white(0.1) }) }
         }
         return
@@ -163,13 +164,13 @@ priv fn draw_popup(c: Clips, mut v: ui.View<Msg>) {
     let choices = c.choices()
     let w: f32 = if c.popup == .Filter { 200.0 } else { 300.0 }
     v.stack("popup", ui.Box { w: .Fill, h: .Fill, style: cover }) { mut v =>
-        clip_keys(mut v, true)
+        clip_keys(mut v, true, false)
         v.rect("outside", ui.Box.fill())
         v.on_click(.Clip(.Popup(.None)))
         v.decorative()
         let place = match c.popup {
             .Filter => ui.Box { w: .Fill, h: .Fill, align: .End, pad: ui.Insets { top: 48.0, right: 12.0 } }
-            .Actions => ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets { bottom: 42.0, right: 12.0 } }
+            .Actions | .Shapes => ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets { bottom: 42.0, right: 12.0 } }
             _ => ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }
         }
         v.col("place", place) { mut v =>
@@ -245,7 +246,8 @@ priv fn bind(mut v: ui.View<Msg>, popup: bool, key: ui.KeyIn, mods: ui.Mods, mov
 priv fn chord(mut v: ui.View<Msg>, popup: bool, letter: u32, mods: ui.Mods, act: Act) { bind(mut v, popup, .Char { ch: letter }, mods, .Act(act)) }
 
 /// The chords of this screen, for the field just drawn or for an open popup.
-fn clip_keys(mut v: ui.View<Msg>, popup: bool) {
+/// The space bar looks closer when `spaced`, and else is typed.
+fn clip_keys(mut v: ui.View<Msg>, popup: bool, spaced: bool) {
     let none = ui.Mods {}
     let cmd = ui.Mods { cmd: true }
     let cmd_shift = ui.Mods { cmd: true, shift: true }
@@ -261,6 +263,8 @@ fn clip_keys(mut v: ui.View<Msg>, popup: bool) {
     bind(mut v, popup, .Backspace, cmd, .Act(.Delete))
     bind(mut v, popup, .Char { ch: 'k' }, cmd, .Popup(.Actions))
     bind(mut v, popup, .Char { ch: 'p' }, cmd, .Popup(.Filter))
+    if spaced { bind(mut v, popup, .Space, none, .Act(.Enlarge)) }
+    chord(mut v, popup, 'v', cmd_shift, .Shape)
     chord(mut v, popup, '.', cmd, .Pin)
     chord(mut v, popup, 'e', cmd, .Edit)
     chord(mut v, popup, 'f', cmd, .Reveal)

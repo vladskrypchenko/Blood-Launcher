@@ -9,6 +9,7 @@
 #include "power.h"
 #include <objc/runtime.h>
 #include <fcntl.h>
+#include <malloc/malloc.h>
 #include <unistd.h>
 #include <xpc/xpc.h>
 
@@ -253,12 +254,34 @@ static void hold_minimize(bool ours) {
             if (item.action == @selector(performMiniaturize:)) item.keyEquivalent = ours ? @"" : @"m";
 }
 
+static void give_back(void) {
+    malloc_zone_pressure_relief(NULL, 0);
+}
+
+/// macOS keeps a closed window with a toolbar for good, its view keeps the layer, and that has 20 MB of pictures.
+static void empty_closed(NSWindow *window) {
+    CALayer *layer = metal_layer(window.contentView.layer);
+    if (!layer || [window isKindOfClass:NSPanel.class]) return;
+    NSArray<NSView *> *views = [window.contentView.subviews arrayByAddingObject:window.contentView];
+    // The ui package is still at it.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [layer removeFromSuperlayer];
+        for (NSView *view in views) if (metal_layer(view.layer) == layer || view.layer == layer) view.layer = [CALayer layer];
+        window.toolbar = nil;
+        window.contentView = [NSView new];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ give_back(); });
+    });
+}
+
 /// Lets the panel be seen or not, apart from being on screen. A panel just opened still has its last picture.
 void mac_set_shown(uint64_t shown) {
     g_shown = shown;
     hold_minimize(shown);
     if (shown) arrive();
-    else fade(0, 0);
+    else {
+        fade(0, 0);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (!g_shown) give_back(); });
+    }
 }
 
 /// Adds the menu bar item. Returns the descriptor that becomes readable on a menu choice, or -1.
@@ -282,6 +305,7 @@ int32_t mac_start(void) {
         for (NSWindow *window in NSApp.windows) {
             if ([window isKindOfClass:NSPanel.class]) prepare_panel((NSPanel *)window);
         }
+        [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillCloseNotification object:nil queue:nil usingBlock:^(NSNotification *n) { empty_closed(n.object); }];
         // Opening the app while it runs shows the panel.
         [NSAppleEventManager.sharedAppleEventManager setEventHandler:g_target andSelector:@selector(reopen:reply:) forEventClass:kCoreEventClass andEventID:kAEReopenApplication];
         return g_pipe[0];
@@ -487,7 +511,7 @@ uint64_t mac_icon(const uint8_t *path, size_t path_len, uint8_t *out, size_t out
     @autoreleasepool {
         if (out_len < side * side * 4) return 0;
         memset(out, 0, out_len);
-        NSImage *icon = [NSWorkspace.sharedWorkspace iconForFile:text(path, path_len)];
+        NSImage *icon = [NSWorkspace.sharedWorkspace iconForFile:text(path, path_len).stringByResolvingSymlinksInPath];
         return draw_pixels(out, side, side, ^(CGContextRef ctx) {
             [NSGraphicsContext saveGraphicsState];
             NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:ctx flipped:NO];

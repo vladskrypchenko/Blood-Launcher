@@ -97,3 +97,65 @@ test "sections follow the calendar" {
     assert at(d, 100, false) == "Today" && at(d, 99, false) == "Yesterday" && at(d, 89, false) == "This week"
     assert at(d, 50, false) == "This month" && at(d, 1, false) == "Earlier" && at(d, 100, true) == "Pinned"
 }
+
+/// The entry `text` in the form called `title`, or "-" when that form isn't offered.
+fn shaped(text: str, title: str) -> str {
+    for each in shapes_of(text, kind_of(text), .En) { if each.title == title { return each.text.clone() } }
+    "-"
+}
+
+test "a text is offered in other cases" {
+    assert shaped("hello world", "UPPERCASE") == "HELLO WORLD"
+    assert shaped("hello world", "lowercase") == "-"
+    assert shaped("don't STOP", "Each Word") == "Don't Stop"
+    assert shaped("ПРИВЕТ. КАК ДЕЛА? см. example.com", "Like in a sentence") == "Привет. Как дела? См. Example.com"
+    assert shaped("ПРИВЕТ, МИР\nВТОРАЯ", "Like in a sentence") == "Привет, мир\nВторая"
+    assert shaped("read HTTP header", "camelCase") == "readHttpHeader"
+    assert shaped("readHTTPHeader", "snake_case") == "read_http_header"
+    assert shaped("max_file size", "kebab-case") == "max-file-size"
+    assert shaped("don't stop", "snake_case") == "dont_stop"
+    assert shaped("hello", "camelCase") == "-"
+    assert shaped("  a b ", "Without blanks around") == "a b"
+}
+
+test "lines are joined, sorted and made unique" {
+    assert shaped("b\nA\n\nb", "On one line") == "b A b"
+    assert shaped("b\nA\nc", "Lines sorted") == "A\nb\nc"
+    assert shaped("A\nb\nc", "Lines sorted") == "-"
+    assert shaped("b\nA\n\nb\n\nc", "Without repeated lines") == "b\nA\n\n\nc"
+    assert shaped("one", "On one line") == "-"
+}
+
+test "json is laid out without touching what is in it" {
+    let one = "{\"b\":1.0,\"a\":[1,2],\"s\":\"x: \\\"y\\\" ,z\"}"
+    assert shaped(one, "JSON with line breaks") == "{\n  \"b\": 1.0,\n  \"a\": [\n    1,\n    2\n  ],\n  \"s\": \"x: \\\"y\\\" ,z\"\n}"
+    assert shaped(shaped(one, "JSON with line breaks"), "JSON on one line") == one
+    assert shaped(one, "UPPERCASE") == "-"
+    for s in ["{a}", "[1,", "{} {}", "text"] { assert shaped(s, "JSON with line breaks") == "-" }
+}
+
+test "links and Base64 are coded and read" {
+    assert shaped("a b&ї", "URL encoded") == "a%20b%26%D1%97"
+    assert shaped("a%20b%26%D1%97", "URL decoded") == "a b&ї"
+    for s in ["100%", "5% of 7", "%ff%fe"] { assert shaped(s, "URL decoded") == "-" }
+    assert shaped("привіт", "In Base64") == "0L/RgNC40LLRltGC"
+    assert shaped("0L/RgNC40LLRltGC", "Base64 decoded") == "привіт"
+    assert shaped("aGVsbG8gd29ybGQ=", "Base64 decoded") == "hello world"
+    for s in ["hello wo", "password", "abc"] { assert shaped(s, "Base64 decoded") == "-" }
+    assert shaped("https://a.com/x?utm_source=mail&id=5&fbclid=1#top", "Without tracking") == "https://a.com/x?id=5#top"
+    assert shaped("https://a.com/x?utm_source=mail", "Without tracking") == "https://a.com/x"
+    assert shaped("https://a.com/x?id=5", "Without tracking") == "-"
+}
+
+test "a colour is offered in the other ways to write it" {
+    let titles = [each.title.clone() for each in shapes_of("#c8152f", .Color, .En)]
+    assert titles == ["rgb(200, 21, 47)", "hsl(351, 81%, 43%)"]
+    assert shapes_of("rgb(200, 21, 47)", .Color, .En)[0].text == "#c8152f"
+    assert shapes_of("hsl(0, 0%, 100%)", .Color, .En)[0].text == "#ffffff"
+    assert shapes_of("#ff000080", .Color, .En)[0].text == "rgb(255 0 0 / 50%)"
+    for s in ["#123456", "#fedcba", "#00ff7f"] { for each in shapes_of(s, .Color, .En) { assert kind_of(each.text) == .Color } }
+}
+
+test "the menu of forms fits the panel" {
+    for s in ["Hello World", "b\nA\nb", "aGVsbG8gd29ybGQ=", " some_Name x%20y "] { assert shapes_of(s, kind_of(s), .En).len() <= 12 }
+}

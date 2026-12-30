@@ -37,6 +37,8 @@ enum PrefMsg {
     /// Waits for a new hotkey for this slot, or no longer.
     Record(u64)
     Remove(u64)
+    /// Copies made in this app are kept again.
+    Unskip(u64)
     /// The same for a row of the table of apps.
     Key(u64)
     /// Keeps the key that is on the clipboard.
@@ -334,13 +336,13 @@ priv fn draw_table(mut v: ui.View<Msg>, p: Prefs, s: Settings, marks: Marks) {
     }
     v.scroll("rows.${p.turn}", ui.Box { w: .Fill, h: .Fill, gap: 18.0, pad: ui.Insets { left: 24.0, right: 24.0, bottom: 24.0 } }) { mut v =>
         let any = false
-        for part in [Section.Own, Section.Apps, Section.Commands] {
+        for part in [Section.Own, Section.Apps, Section.Commands, Section.Mac] {
             let rows: Vec<u64> = []
             for i in 0..p.table.len() { if p.table[i].part == part && p.table[i].fits(p.find, marks) { rows.push(i) } }
             if rows.len() == 0 { continue }
             any = true
-            let head = match part { .Own => l.say("Yours", "Твої", "Твои"), .Apps => l.say("Apps", "Програми", "Приложения"), .Commands => l.say("Commands", "Команди", "Команды") }
-            card(mut v, match part { .Own => "part.0", .Apps => "part.1", .Commands => "part.2" }, head) { mut v =>
+            let head = match part { .Own => l.say("Yours", "Твої", "Твои"), .Apps => l.say("Apps", "Програми", "Приложения"), .Commands => l.say("Commands", "Команди", "Команды"), .Mac => "macOS" }
+            card(mut v, match part { .Own => "part.0", .Apps => "part.1", .Commands => "part.2", .Mac => "part.3" }, head) { mut v =>
                 for n in 0..rows.len() {
                     if n > 0 { split_line(mut v, "line.$n") }
                     draw_listed(mut v, p, s, marks, rows[n])
@@ -449,7 +451,7 @@ priv fn draw_accounts(mut v: ui.View<Msg>, p: Prefs, s: Settings) {
     v.row("where", ui.Box { pad: ui.Insets.xy(16.0, 0.0) }) { mut v => v.text_box("text", l.say("Which model does what is chosen under Dictation and Selected Text.", "Яка модель що робить, вибирається в «Диктуванні» та «Виділеному тексті».", "Какая модель что делает, выбирается в «Диктовке» и «Выделенном тексте»."), .Fill, .Hug, dim) }
 }
 
-priv fn draw_clipboard(mut v: ui.View<Msg>, p: Prefs, s: Settings) {
+priv fn draw_clipboard(mut v: ui.View<Msg>, p: Prefs, s: Settings, marks: Marks) {
     let l = s.ui
     let chosen: u64 = 0
     for i in 0..DAYS.len() { if DAYS[i] == s.days { chosen = i } }
@@ -462,6 +464,19 @@ priv fn draw_clipboard(mut v: ui.View<Msg>, p: Prefs, s: Settings) {
         }
         split_line(mut v, "b")
         setting(mut v, "wary", l.say("Skip secrets", "Не записувати секрети", "Не записывать секреты"), l.say("Copies with an API key or a private key stay out of the history", "Копії з ключем API або приватним ключем не потрапляють до історії", "Копии с ключом API или приватным ключом не попадают в историю"), false) { mut v => toggle(mut v, s.wary, .Wary) }
+    }
+    card(mut v, "skipped", l.say("Never keep what is copied in", "Не записувати скопійоване в", "Не записывать скопированное в")) { mut v =>
+        let label = inked(mut v, 14.0, ui.FACE_REGULAR, INK)
+        for i in 0..marks.skipped.len() {
+            let path = marks.skipped[i].clone()
+            v.row("app.$path", ui.Box { h: .Fixed(46.0), gap: 10.0, align: .Center, pad: ui.Insets { left: 16.0, right: 12.0 } }) { mut v =>
+                if p.pictures.get(path) is .Some(at) { v.image("icon", ui.Size { w: 24.0, h: 24.0 }, at.image) } else { v.spacer("icon", .Fixed(24.0), .Fixed(24.0)) }
+                v.text_box("name", key_title(path, s), .Fill, .Fixed(20.0), label)
+                icon_button(mut v, "remove", "xmark", .Unskip(i))
+            }
+            split_line(mut v, "line.$path")
+        }
+        add_row(mut v, l.say("Add app…", "Додати програму…", "Добавить приложение…"), .Skip)
     }
 }
 
@@ -589,7 +604,7 @@ fn draw_prefs(p: Prefs, s: Settings, marks: Marks, f: FileView, n: News, mut v: 
                     .Dictation => draw_dictation(mut v, p, s)
                     .Texts => draw_texts(mut v, p, s)
                     .Accounts => draw_accounts(mut v, p, s)
-                    .Clipboard => draw_clipboard(mut v, p, s)
+                    .Clipboard => draw_clipboard(mut v, p, s, marks)
                     .Access => draw_access(mut v, p, s)
                 }
             }

@@ -4,6 +4,7 @@ namespace blouncher
 extern service Board {
     /// Whether something was copied since the last time, and not by this app.
     fn changed() -> u64 = "clip_changed";
+    fn is_marked() -> u64 = "clip_is_marked";
     fn own() -> Obj = "clip_board";
     fn rich() -> u64 = "clip_rich";
     fn save_picture(is_png: u64) -> u64 = "clip_save_picture";
@@ -24,9 +25,9 @@ extern service Board {
     @objc("filePathURL") fn file_url(url: Obj) -> Option<Obj>
     @objc("path") fn path(url: Obj) -> Option<Obj>
     @objc("precomposedStringWithCanonicalMapping") fn composed(text: Obj) -> Obj
-    @objc_class("NSWorkspace") fn workspaces() -> Obj
-    @objc("sharedWorkspace") fn workspace(c: Obj) -> Obj
-    @objc("frontmostApplication") fn front(workspace: Obj) -> Option<Obj>
+    /// The app the copy was made in.
+    fn source() -> Option<Obj> = "clip_source";
+    fn is_from(path: [u8]) -> u64 = "clip_is_from";
     @objc("bundleIdentifier") fn id(app: Obj) -> Option<Obj>
     @objc("length") fn units(text: Obj) -> u64
     @objc("dataUsingEncoding:") fn data(text: Obj, encoding: u64) -> Option<Obj>
@@ -44,8 +45,6 @@ const TYPE_FILE: str = "public.file-url"
 const TYPE_PNG: str = "public.png"
 const TYPE_TIFF: str = "public.tiff"
 const TYPE_OLD_FILES: str = "NSFilenamesPboardType"
-/// Marks of a copy that must not be kept: our own, passwords, and what an app puts there only for a moment.
-const SKIPPED: [str; 4] = ["dev.blouncher.own", "org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType", "com.apple.is-sensitive"]
 /// Folders whose files soon vanish.
 const PASSING: [str; 6] = ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders"]
 
@@ -53,8 +52,16 @@ const PASSING: [str; 6] = ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp
 @derive(Eq)
 struct Copy { kind: Kind = .Text, text: str = "", note: str = "", app: str = "", waits: bool = false }
 
-/// Copies in the order they were made.
-struct Copies { all: Vec<Copy> = [] }
+/// Copies in the order they were made. `last` is the text of the newest one, "" when it was something else.
+struct Copies { all: Vec<Copy> = [], last: str = "" }
+
+/// The newest copy turned out to be a secret. Gives its text, which may be in the history by now.
+fn Copies.retract(mut c: Copies) -> str {
+    let text = c.last.clone()
+    c.last = ""
+    if text.len() > 0 { c.all = [each.clone() for each in c.all if each.waits || each.text != text] }
+    text
+}
 
 /// All of `text`, even with a zero in the middle, where UTF8String would end.
 fn whole_text(text: Obj) -> str needs { Board } {
@@ -114,15 +121,16 @@ priv fn copied_files(board: Obj, app: str, pictured: bool, home: str) -> Vec<str
 
 /// Looks at what was copied since the last time. Runs before anything else in the app, as that may put something over it.
 /// Returns whether there was a copy, kept or not.
-/// With `wary` text that has a key or a token in it is not kept.
-fn Copies.notice(mut c: Copies, home: str, wary: bool) -> bool needs { Board, Place, Clip, std.sys.Fs } {
+/// With `wary` text that has a key or a token in it is not kept, and nothing is that comes from the apps in `skipped`.
+fn Copies.notice(mut c: Copies, home: str, wary: bool, skipped: Vec<str>) -> bool needs { Board, Place, Clip, std.sys.Fs } {
     if Board.changed() == 0 { return false }
+    c.last = ""
     let pool = Place.pool()
     defer Place.drain(pool)
     let board = Board.own()
-    if Board.first_type(board, types(SKIPPED)) is .Some(_) { return true }
-    let front = Board.front(Board.workspace(Board.workspaces()))
-    let app = if front is .Some(a) { text_of(Board.id(a)) } else { "" }
+    if Board.is_marked() == 1 { return true }
+    for path in skipped { if Board.is_from(raw(path).view_of()) == 1 { return true } }
+    let app = if Board.source() is .Some(a) { text_of(Board.id(a)) } else { "" }
     let picture = Board.first_type(board, types([TYPE_PNG, TYPE_TIFF]))
     let files = copied_files(board, app, picture is .Some(_), home)
     if files.len() > 0 {
@@ -134,11 +142,11 @@ fn Copies.notice(mut c: Copies, home: str, wary: bool) -> bool needs { Board, Pl
         // Not worth taking over just to count.
         if Board.units(plain) > MAX_TEXT * 16 { return true }
         let text = whole_text(plain)
-        if !is_blank(text) { if is_short(text) && !(wary && has_secret(text)) { c.all.push(Copy { kind: kind_of(text), text, app }) }; return true }
+        if !is_blank(text) { if is_short(text) && !(wary && has_secret(text)) { c.last = text.clone(); c.all.push(Copy { kind: kind_of(text), text, app }) }; return true }
     }
     if picture is .Some(kind) { if Board.save_picture(if text_of(.Some(kind)) == TYPE_PNG { 1 } else { 0 }) == 1 { c.all.push(Copy { kind: .Image, app, waits: true }); return true } }
     let text = reply(Board.rich())
-    if !is_blank(text) && is_short(text) && !(wary && has_secret(text)) { c.all.push(Copy { kind: kind_of(text), text, app }) }
+    if !is_blank(text) && is_short(text) && !(wary && has_secret(text)) { c.last = text.clone(); c.all.push(Copy { kind: kind_of(text), text, app }) }
     true
 }
 

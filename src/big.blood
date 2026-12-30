@@ -1,0 +1,93 @@
+/// Whole numbers too long for the machine's own: 2^64 to the last digit.
+namespace blouncher
+
+/// Parts of nine digits, the lowest first.
+const NINE: u64 = 1000000000
+/// About as many digits as fit on a line.
+const LONGEST: u64 = 45
+
+priv fn big_of(n: u64) -> Vec<u64> { let out: Vec<u64> = []; let left = n; while left > 0 || out.len() == 0 { out.push(left % NINE); left = left / NINE }; out }
+
+priv fn big_sum(a: Vec<u64>, b: Vec<u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let carry: u64 = 0
+    for i in 0..std.num.max<u64>(a.len(), b.len()) {
+        let n = carry + (if i < a.len() { a[i] } else { 0 }) + (if i < b.len() { b[i] } else { 0 })
+        out.push(n % NINE)
+        carry = n / NINE
+    }
+    if carry > 0 { out.push(carry) }
+    out
+}
+
+priv fn big_product(a: Vec<u64>, b: Vec<u64>) -> Vec<u64> fails { Nope } {
+    // Two parts more than are shown, so that nothing grows without end.
+    if (a.len() + b.len()) * 9 > LONGEST + 27 { fail Nope {} }
+    let out: Vec<u64> = Vec.filled(a.len() + b.len(), 0u64)
+    for i in 0..a.len() {
+        let carry: u64 = 0
+        for j in 0..b.len() { let n = out[i + j] + a[i] * b[j] + carry; out[i + j] = n % NINE; carry = n / NINE }
+        out[i + b.len()] = out[i + b.len()] + carry
+    }
+    while out.len() > 1 && out[out.len() - 1] == 0 { let _ = try out.pop() }
+    out
+}
+
+priv fn big_text(n: Vec<u64>) -> str {
+    let out = "${n[n.len() - 1]}"
+    for i in 1..n.len() { let part = "${n[n.len() - 1 - i]}"; for _ in part.len()..9 { out.push("0") }; out.push(part) }
+    out
+}
+
+struct Long { all: Vec<Tok>, at: u64 = 0 }
+
+priv fn Long.take(mut l: Long, sign: str) -> bool { if l.at < l.all.len() && l.all[l.at].is_sign(sign) { l.at += 1; true } else { false } }
+
+priv fn Long.sum(mut l: Long) -> Vec<u64> fails { Nope } {
+    let a = l.product()?
+    while l.take("+") { a = big_sum(a, l.product()?) }
+    a
+}
+
+priv fn Long.product(mut l: Long) -> Vec<u64> fails { Nope } {
+    let a = l.raised()?
+    while l.take("*") { a = big_product(a, l.raised()?)? }
+    a
+}
+
+priv fn Long.raised(mut l: Long) -> Vec<u64> fails { Nope } {
+    let a = l.first()?
+    if !l.take("^") { return a }
+    let by = l.raised()?
+    if by.len() > 1 || by[0] > 400 { fail Nope {} }
+    let out = big_of(1)
+    for _ in 0..by[0] { out = big_product(out, a)? }
+    out
+}
+
+priv fn Long.first(mut l: Long) -> Vec<u64> fails { Nope } {
+    if l.at >= l.all.len() { fail Nope {} }
+    let n: Vec<u64> = []
+    if l.take("(") { n = l.sum()?; if !l.take(")") { fail Nope {} } }
+    else {
+        let .Some(i) = l.all[l.at].whole else { fail Nope {} }
+        if i < 0 { fail Nope {} }
+        l.at += 1
+        n = big_of(i.to_u64())
+    }
+    while l.take("!") {
+        if n.len() > 1 || n[0] > 60 { fail Nope {} }
+        let out = big_of(1)
+        for k in 1..(n[0] + 1) { out = big_product(out, big_of(k))? }
+        n = out
+    }
+    n
+}
+
+/// Every digit of a sum of whole numbers, when it has only plus, times, powers and factorials and is short enough to read.
+fn to_the_digit(all: Vec<Tok>) -> Option<str> {
+    let l = Long { all: all.clone() }
+    let .Some(n) = (try l.sum()).ok() else { return .None }
+    let text = big_text(n)
+    if l.at == all.len() && text.len() <= LONGEST { .Some(text) } else { .None }
+}

@@ -35,12 +35,14 @@ cat > $app/Info.plist <<P
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>LSUIElement</key><true/>
 <key>NSMicrophoneUsageDescription</key><string>To hear what you say while dictation is on.</string>
+<key>NSAppleEventsUsageDescription</key><string>To empty the Trash, restart, shut down or log out when you choose that in the list.</string>
 </dict></plist>
 P
-# macOS asks for the microphone in its own language, whatever the app is set to.
-print 'NSMicrophoneUsageDescription = "To hear what you say while dictation is on.";' > $app/Resources/en.lproj/InfoPlist.strings
-print 'NSMicrophoneUsageDescription = "Щоб чути, що ти говориш, поки ввімкнено диктування.";' > $app/Resources/uk.lproj/InfoPlist.strings
-print 'NSMicrophoneUsageDescription = "Чтобы слышать, что ты говоришь, пока включена диктовка.";' > $app/Resources/ru.lproj/InfoPlist.strings
+# macOS asks in its own language, whatever the app is set to.
+words() { print -rl -- "NSMicrophoneUsageDescription = \"$2\";" "NSAppleEventsUsageDescription = \"$3\";" > $app/Resources/$1.lproj/InfoPlist.strings; }
+words en "To hear what you say while dictation is on." "To empty the Trash, restart, shut down or log out when you choose that in the list."
+words uk "Щоб чути, що ти говориш, поки ввімкнено диктування." "Щоб спорожнити Смітник, перезавантажити чи вимкнути Mac або вийти із сеансу, коли ти вибираєш це у списку."
+words ru "Чтобы слышать, что ты говоришь, пока включена диктовка." "Чтобы очистить Корзину, перезагрузить или выключить Mac либо завершить сеанс, когда ты выбираешь это в списке."
 mkdir -p $app/Library/LaunchDaemons
 cp src/lid/dev.blouncher.lid.plist $app/Library/LaunchDaemons/
 clang -fobjc-arc -O2 -Wall -Wextra -Werror -mmacosx-version-min=26.0 src/lid/helper.m src/power.c \

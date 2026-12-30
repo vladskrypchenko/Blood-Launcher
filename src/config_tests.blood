@@ -72,3 +72,17 @@ test "staying awake outlives a restart, but not its time" {
     assert Awake.Off.encode() == "" && Awake.decode("", 5) == .Off
     assert Awake.decode("1000 open\n", 1000) == .Off && Awake.decode("soon lid", 5) == .Off && Awake.decode("-5 lid", 5) == .Off
 }
+
+test "apps whose copies are not kept" {
+    let c = Config.read("[clipboard]\nskip_apps = [\"/Applications/Passwords.app\", \"/Applications/Passwords.app\", \"/Applications/Б.app\"]\n")
+    assert c.problems.len() == 0
+    assert c.marks.skipped == ["/Applications/Passwords.app", "/Applications/Б.app"]
+    let again = Config.read(Config.write(c.settings, c.pins, c.marks))
+    assert again.problems.len() == 0 && again.marks.skipped == c.marks.skipped
+    for bad in ["\"/Applications/A.app\"", "[\"Passwords\"]", "[\"Passwords.app\"]", "[\"/bin/ls\"]"] { assert Config.read("[clipboard]\nskip_apps = $bad\n").problems.len() == 1 }
+    // Letting go of empty marks keeps them.
+    let m = c.marks
+    let _ = m.add("clips")
+    m.tidy()
+    assert m.list.len() == 0 && m.skipped.len() == 2
+}

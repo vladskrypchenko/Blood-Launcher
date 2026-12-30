@@ -1,0 +1,138 @@
+/// What the list has of macOS itself: things it can be told to do, and the pages of System Settings.
+namespace blouncher
+
+extern service Sys {
+    fn run(what: u64) -> u64 = "sys_run";
+    fn outcome(mut what: u64) -> u64 = "sys_outcome";
+    /// In percent, or more than 100 when the output has no volume.
+    fn volume() -> u64 = "sys_volume";
+    fn set_volume(percent: u64) -> u64 = "sys_set_volume";
+    fn open_pane(id: [u8]) = "sys_pane";
+}
+
+/// Matched in system.m, as places in DEEDS.
+@derive(Copy, Eq)
+pub enum Deed { Volume, Mute, Play, Next, Previous, WiFi, Look, Lock, DisplayOff, Saver, Sleep, Trash, Eject, Hide, QuitAll, Restart, ShutDown, LogOut }
+
+struct DeedRow { deed: Deed, key: str, symbol: str, en: str, uk: str, ru: str, words: str }
+
+const DEEDS: [DeedRow; 18] = [
+    DeedRow { deed: .Volume, key: "volume", symbol: "speaker.wave.2.fill", en: "Volume", uk: "Гучність", ru: "Громкость", words: "louder,quieter,sound level,гучніше,тихіше,громче,тише" }
+    DeedRow { deed: .Mute, key: "mute", symbol: "speaker.slash.fill", en: "Mute or unmute", uk: "Вимкнути або ввімкнути звук", ru: "Выключить или включить звук", words: "sound off,sound on,silence,звук,без звуку,без звука,тиша,тишина" }
+    DeedRow { deed: .Play, key: "play", symbol: "playpause.fill", en: "Play or pause", uk: "Відтворення або пауза", ru: "Играть или пауза", words: "music,pause,resume,музика,пауза,музыка,воспроизведение" }
+    DeedRow { deed: .Next, key: "next", symbol: "forward.fill", en: "Next track", uk: "Наступний трек", ru: "Следующий трек", words: "next song,skip,наступна пісня,следующая песня" }
+    DeedRow { deed: .Previous, key: "previous", symbol: "backward.fill", en: "Previous track", uk: "Попередній трек", ru: "Предыдущий трек", words: "previous song,попередня пісня,предыдущая песня" }
+    DeedRow { deed: .WiFi, key: "wifi", symbol: "wifi", en: "Turn Wi-Fi on or off", uk: "Увімкнути або вимкнути Wi-Fi", ru: "Включить или выключить Wi-Fi", words: "wi-fi,wifi,wireless,вайфай,вай-фай,інтернет,интернет" }
+    DeedRow { deed: .Look, key: "look", symbol: "circle.lefthalf.filled", en: "Switch dark and light", uk: "Темне або світле оформлення", ru: "Тёмное или светлое оформление", words: "dark mode,light mode,dark theme,темна тема,світла тема,тёмная тема,темная тема,темное,светлая тема" }
+    DeedRow { deed: .Lock, key: "lock", symbol: "lock.fill", en: "Lock the screen", uk: "Замкнути екран", ru: "Заблокировать экран", words: "lock screen,блокування,заблокувати,блокировка" }
+    DeedRow { deed: .DisplayOff, key: "display", symbol: "display", en: "Turn the display off", uk: "Вимкнути екран", ru: "Выключить экран", words: "sleep display,screen off,дисплей,монітор,монитор" }
+    DeedRow { deed: .Saver, key: "saver", symbol: "sparkles.tv", en: "Start the screen saver", uk: "Запустити заставку", ru: "Запустить заставку", words: "screensaver,скринсейвер,скрінсейвер" }
+    DeedRow { deed: .Sleep, key: "sleep", symbol: "moon.fill", en: "Put the Mac to sleep", uk: "Приспати Mac", ru: "Усыпить Mac", words: "sleep now,сон,режим сну,режим сна,спать" }
+    DeedRow { deed: .Trash, key: "trash", symbol: "trash.fill", en: "Empty the Trash", uk: "Спорожнити Смітник", ru: "Очистить Корзину", words: "empty trash,trash,bin,кошик,смітник,корзина,корзину" }
+    DeedRow { deed: .Eject, key: "eject", symbol: "eject.fill", en: "Eject all disks", uk: "Вийняти всі диски", ru: "Извлечь все диски", words: "eject,unmount,usb,dmg,флешка,вилучити,извлечь" }
+    DeedRow { deed: .Hide, key: "hide", symbol: "eye.slash.fill", en: "Hide other apps", uk: "Сховати інші програми", ru: "Скрыть другие приложения", words: "hide others,hide all,сховати вікна,скрыть окна,скрыть остальные" }
+    DeedRow { deed: .QuitAll, key: "quit", symbol: "xmark.square.fill", en: "Quit all apps", uk: "Завершити всі програми", ru: "Завершить все приложения", words: "quit all,close all,закрити все,закрыть все,закрыть всё" }
+    DeedRow { deed: .Restart, key: "restart", symbol: "arrow.clockwise", en: "Restart the Mac", uk: "Перезавантажити Mac", ru: "Перезагрузить Mac", words: "restart,reboot,перезапустити,перезагрузка,перезапустить,рестарт,ребут" }
+    DeedRow { deed: .ShutDown, key: "shutdown", symbol: "power", en: "Shut down the Mac", uk: "Вимкнути Mac", ru: "Выключить Mac", words: "shut down,shutdown,power off,turn off,вимкнути комп'ютер,выключить компьютер" }
+    DeedRow { deed: .LogOut, key: "logout", symbol: "rectangle.portrait.and.arrow.right", en: "Log out", uk: "Вийти із сеансу", ru: "Завершить сеанс", words: "logout,sign out,вихід,выход,выйти из системы" }
+]
+
+/// The names are those macOS has, which System Settings shows too.
+struct PaneRow { id: str, key: str, symbol: str, en: str, uk: str, ru: str, words: str }
+
+const PANES: [PaneRow; 36] = [
+    PaneRow { id: "com.apple.systempreferences.AppleIDSettings", key: "account", symbol: "person.crop.circle", en: "Apple Account", uk: "Обліковий запис Apple", ru: "Аккаунт Apple", words: "apple id,icloud" }
+    PaneRow { id: "com.apple.wifi-settings-extension", key: "wifi", symbol: "wifi", en: "Wi-Fi", uk: "Wi-Fi", ru: "Wi-Fi", words: "wifi,wireless,вайфай,вай-фай" }
+    PaneRow { id: "com.apple.BluetoothSettings", key: "bluetooth", symbol: "wave.3.right", en: "Bluetooth", uk: "Bluetooth", ru: "Bluetooth", words: "блютуз,блютус,airpods,headphones,навушники,наушники" }
+    PaneRow { id: "com.apple.Network-Settings.extension", key: "network", symbol: "network", en: "Network", uk: "Мережа", ru: "Сеть", words: "ethernet,ip,dns,firewall,proxy,брандмауер,брандмауэр" }
+    PaneRow { id: "com.apple.NetworkExtensionSettingsUI.NESettingsUIExtension", key: "vpn", symbol: "network.badge.shield.half.filled", en: "VPN", uk: "VPN", ru: "VPN", words: "впн" }
+    PaneRow { id: "com.apple.Battery-Settings.extension", key: "battery", symbol: "battery.75percent", en: "Battery", uk: "Акумулятор", ru: "Аккумулятор", words: "energy,power,low power mode,батарея,енергія,энергия,энергосбережение" }
+    PaneRow { id: "com.apple.systempreferences.GeneralSettings", key: "general", symbol: "gearshape", en: "General", uk: "Загальні", ru: "Основные", words: "" }
+    PaneRow { id: "com.apple.SystemProfiler.AboutExtension", key: "about", symbol: "info.circle", en: "About This Mac", uk: "Про цей Mac", ru: "Об этом Mac", words: "about,serial number,macos version,інформація,описание,серийный номер" }
+    PaneRow { id: "com.apple.Software-Update-Settings.extension", key: "update", symbol: "arrow.down.circle", en: "Software Update", uk: "Оновлення ПЗ", ru: "Обновление ПО", words: "macos update,оновити macos,обновить macos" }
+    PaneRow { id: "com.apple.settings.Storage", key: "storage", symbol: "internaldrive", en: "Storage", uk: "Сховище", ru: "Хранилище", words: "disk space,free space,місце на диску,место на диске" }
+    PaneRow { id: "com.apple.AirDrop-Handoff-Settings.extension", key: "airdrop", symbol: "airplay.audio", en: "AirDrop & Continuity", uk: "AirDrop і Неперервність", ru: "AirDrop и Непрерывность", words: "handoff,airplay,аирдроп" }
+    PaneRow { id: "com.apple.LoginItems-Settings.extension", key: "login", symbol: "list.bullet.rectangle", en: "Login Items", uk: "Автозапуск", ru: "Объекты входа", words: "startup,autostart,extensions,автозапуск,автозагрузка,расширения,розширення" }
+    PaneRow { id: "com.apple.Localization-Settings.extension", key: "language", symbol: "globe", en: "Language & Region", uk: "Мова і регіон", ru: "Язык и регион", words: "locale" }
+    PaneRow { id: "com.apple.Date-Time-Settings.extension", key: "date", symbol: "calendar.badge.clock", en: "Date & Time", uk: "Дата і час", ru: "Дата и время", words: "time zone,clock,часовий пояс,часовой пояс" }
+    PaneRow { id: "com.apple.Sharing-Settings.extension", key: "sharing", symbol: "folder.badge.person.crop", en: "Sharing", uk: "Спільний доступ", ru: "Общий доступ", words: "remote login,screen sharing,file sharing,ssh,hostname" }
+    PaneRow { id: "com.apple.Time-Machine-Settings.extension", key: "backup", symbol: "clock.arrow.circlepath", en: "Time Machine", uk: "Time Machine", ru: "Time Machine", words: "backup,резервна копія,резервная копия,бэкап,бекап" }
+    PaneRow { id: "com.apple.Startup-Disk-Settings.extension", key: "startup", symbol: "externaldrive.badge.checkmark", en: "Startup Disk", uk: "Стартовий диск", ru: "Загрузочный диск", words: "boot" }
+    PaneRow { id: "com.apple.Accessibility-Settings.extension", key: "accessibility", symbol: "accessibility", en: "Accessibility", uk: "Доступність", ru: "Универсальный доступ", words: "voiceover,zoom" }
+    PaneRow { id: "com.apple.Appearance-Settings.extension", key: "appearance", symbol: "paintbrush", en: "Appearance", uk: "Вигляд", ru: "Оформление", words: "accent color,dark mode,темна тема,тёмная тема,акцент" }
+    PaneRow { id: "com.apple.Desktop-Settings.extension", key: "desktop", symbol: "dock.rectangle", en: "Desktop & Dock", uk: "Робочий стіл і Dock", ru: "Рабочий стол и Dock", words: "dock,stage manager,mission control,hot corners,widgets,default browser,док,віджети,виджеты,браузер по умолчанию,активные углы" }
+    PaneRow { id: "com.apple.Displays-Settings.extension", key: "displays", symbol: "display", en: "Displays", uk: "Дисплеї", ru: "Дисплеи", words: "monitor,resolution,brightness,night shift,screen,монітор,яскравість,екран,монитор,яркость,разрешение,экран" }
+    PaneRow { id: "com.apple.ControlCenter-Settings.extension", key: "menubar", symbol: "menubar.rectangle", en: "Menu Bar", uk: "Смуга меню", ru: "Строка меню", words: "control center,пункт керування,пункт управления" }
+    PaneRow { id: "com.apple.Wallpaper-Settings.extension", key: "wallpaper", symbol: "photo", en: "Wallpaper", uk: "Шпалера", ru: "Обои", words: "background,screen saver,шпалери,заставка,фон" }
+    PaneRow { id: "com.apple.Spotlight-Settings.extension", key: "spotlight", symbol: "magnifyingglass", en: "Spotlight", uk: "Spotlight", ru: "Spotlight", words: "search,пошук,поиск" }
+    PaneRow { id: "com.apple.Notifications-Settings.extension", key: "notifications", symbol: "bell.badge", en: "Notifications", uk: "Сповіщення", ru: "Уведомления", words: "alerts,banners" }
+    PaneRow { id: "com.apple.Sound-Settings.extension", key: "sound", symbol: "speaker.wave.3", en: "Sound", uk: "Звук", ru: "Звук", words: "audio,output,input,microphone,speakers,мікрофон,динаміки,микрофон,динамики" }
+    PaneRow { id: "com.apple.Focus-Settings.extension", key: "focus", symbol: "moon", en: "Focus", uk: "Зосередження", ru: "Фокусирование", words: "do not disturb,dnd,не турбувати,не беспокоить" }
+    PaneRow { id: "com.apple.Screen-Time-Settings.extension", key: "screentime", symbol: "hourglass", en: "Screen Time", uk: "Екранний час", ru: "Экранное время", words: "parental control" }
+    PaneRow { id: "com.apple.Lock-Screen-Settings.extension", key: "lockscreen", symbol: "lock.display", en: "Lock Screen", uk: "Замкнений екран", ru: "Экран блокировки", words: "auto lock" }
+    PaneRow { id: "com.apple.settings.PrivacySecurity.extension", key: "privacy", symbol: "hand.raised", en: "Privacy & Security", uk: "Приватність і безпека", ru: "Конфиденциальность и безопасность", words: "permissions,filevault,gatekeeper,camera,location,дозволи,разрешения,доступы,камера" }
+    PaneRow { id: "com.apple.Touch-ID-Settings.extension", key: "touchid", symbol: "touchid", en: "Touch ID & Password", uk: "Touch ID та пароль", ru: "Touch ID и пароль", words: "fingerprint,change password,відбиток,отпечаток" }
+    PaneRow { id: "com.apple.Users-Groups-Settings.extension", key: "users", symbol: "person.2", en: "Users & Groups", uk: "Користувачі та групи", ru: "Пользователи и группы", words: "accounts" }
+    PaneRow { id: "com.apple.Keyboard-Settings.extension", key: "keyboard", symbol: "keyboard", en: "Keyboard", uk: "Клавіатура", ru: "Клавиатура", words: "input sources,key repeat,shortcuts,layout,розкладка,раскладка,сочетания клавиш" }
+    PaneRow { id: "com.apple.Trackpad-Settings.extension", key: "trackpad", symbol: "rectangle.and.hand.point.up.left", en: "Trackpad", uk: "Трекпед", ru: "Трекпад", words: "gestures,scroll direction,жести,жесты,тачпад" }
+    PaneRow { id: "com.apple.Mouse-Settings.extension", key: "mouse", symbol: "computermouse", en: "Mouse", uk: "Миша", ru: "Мышь", words: "scroll,pointer,мышка,мишка" }
+    PaneRow { id: "com.apple.Print-Scan-Settings.extension", key: "printers", symbol: "printer", en: "Printers & Scanners", uk: "Принтери і сканери", ru: "Принтеры и сканеры", words: "print,друк,печать" }
+]
+
+fn Deed.code(d: Deed) -> u64 {
+    for i in 0..DEEDS.len() { if DEEDS[i].deed == d { return i } }
+    0
+}
+
+/// Deeds that can't be taken back ask first. For ending the session macOS asks itself.
+fn Deed.question(d: Deed, l: Lang) -> Option<str> {
+    match d {
+        .Trash => .Some("#${l.say("Delete everything in the Trash for good?", "Видалити все зі Смітника назавжди?", "Удалить всё из Корзины навсегда?")}\n${l.say("Cancel", "Скасувати", "Отмена")}\n${l.say("Empty the Trash", "Спорожнити Смітник", "Очистить Корзину")}")
+        .QuitAll => .Some("#${l.say("Quit all apps?", "Завершити всі програми?", "Завершить все приложения?")}\n${l.say("Cancel", "Скасувати", "Отмена")}\n${l.say("Quit all", "Завершити всі", "Завершить все")}")
+        _ => .None
+    }
+}
+
+// How it went, matched in system.m.
+const WENT_WRONG: u64 = 0
+const WENT_WELL: u64 = 1
+const NOW_ON: u64 = 2
+const NOW_OFF: u64 = 3
+/// macOS doesn't let us press keys, or tell another app anything.
+const NO_RIGHT: u64 = 4
+const NO_WORD: u64 = 5
+
+/// What to say about it, "" when it can be seen anyway.
+fn deed_note(d: Deed, went: u64, l: Lang) -> str {
+    if went == NO_RIGHT { return l.say("To press media keys, allow it: Settings → Permissions", "Щоб керувати музикою, дай дозвіл: Параметри → Дозволи", "Чтобы управлять музыкой, дай разрешение: Настройки → Доступы") }
+    if went == NO_WORD { return l.say("macOS doesn't allow it: System Settings → Privacy & Security → Automation → Blouncher", "macOS не дозволяє: Системні параметри → Приватність і безпека → Автоматизація → Blouncher", "macOS не разрешает: Системные настройки → Конфиденциальность и безопасность → Автоматизация → Blouncher") }
+    match d {
+        .Volume | .Mute => if went == WENT_WRONG { l.say("This output has no volume of its own", "Цей вихід не має своєї гучності", "У этого выхода нет своей громкости") }
+            else if went == NOW_OFF { l.say("Sound is off", "Звук вимкнено", "Звук выключен") } else if went == NOW_ON { l.say("Sound is on", "Звук увімкнено", "Звук включён") } else { "" }
+        .WiFi => if went == NOW_ON { l.say("Wi-Fi is on", "Wi-Fi увімкнено", "Wi-Fi включён") } else if went == NOW_OFF { l.say("Wi-Fi is off", "Wi-Fi вимкнено", "Wi-Fi выключен") } else { l.say("Wi-Fi could not be switched", "Wi-Fi не вдалося перемкнути", "Wi-Fi переключить не получилось") }
+        .Trash => if went == WENT_WRONG { l.say("The Trash is empty already, or something in it is in use", "Смітник уже порожній або щось у ньому використовується", "Корзина уже пуста, или что-то в ней занято") } else { l.say("The Trash is empty", "Смітник порожній", "Корзина пуста") }
+        .Eject => if went == WENT_WRONG { l.say("Not all disks could be ejected, some are in use", "Не всі диски вдалося вийняти, якісь зайняті", "Не все диски извлеклись, какие-то заняты") } else { l.say("The disks can be unplugged", "Диски можна від'єднувати", "Диски можно отключать") }
+        _ => if went == WENT_WRONG { l.say("macOS did not do it", "macOS цього не зробила", "macOS этого не сделала") } else { "" }
+    }
+}
+
+/// The volume in a query such as `volume 40` or `громкость 40%`.
+fn volume_in(query: str) -> Option<u64> {
+    let words = std.text.split_whitespace(std.text.replace(std.text.lower(query), "%", " "))
+    if words.len() != 2 { return .None }
+    let named = false
+    for name in ["volume", "vol", "sound", "гучність", "звук", "громкость", "громкость:"] { if words[0] == name { named = true } }
+    let to = std.num.parse_u64(words[1]) ?? 101
+    if named && to <= 100 { .Some(to) } else { .None }
+}
+
+fn volume_title(to: Option<u64>, l: Lang) -> str {
+    if to is .Some(n) { l.say("Set the volume to $n%", "Гучність $n %", "Громкость $n %") } else { DEEDS[0].name(l) }
+}
+
+/// What the field holds when the volume is chosen without a number.
+fn volume_start(l: Lang) -> str { l.say("volume ", "гучність ", "громкость ") }
+
+fn DeedRow.name(row: DeedRow, l: Lang) -> str { l.say(row.en, row.uk, row.ru) }
+
+fn split_words(list: str) -> Vec<str> { if list.len() == 0 { [] } else { [each.clone() for each in std.text.split(list, ",")] } }

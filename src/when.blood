@@ -21,9 +21,9 @@ const WEEKDAYS: [(str, str, str); 7] = [("Mon", "пн", "пн"), ("Tue", "вт",
 
 // Words that name them when typed.
 const MONTH_WORDS: [str; 12] = [
-    "jan january янв январь января січень січня січ", "feb february фев февраль февраля лютий лютого лют", "mar march мар март марта березень березня бер", "apr april апр апрель апреля квітень квітня квіт"
-    "may май мая травень травня трав", "jun june июн июнь июня червень червня черв", "jul july июл июль июля липень липня лип", "aug august авг август августа серпень серпня серп"
-    "sep sept september сен сент сентябрь сентября вересень вересня вер", "oct october окт октябрь октября жовтень жовтня жовт", "nov november ноя нояб ноябрь ноября листопад листопада лист", "dec december дек декабрь декабря грудень грудня груд"
+    "jan january янв январь января январе січень січня січ січні", "feb february фев февраль февраля феврале лютий лютого лют лютому", "mar march мар март марта марте березень березня бер березні", "apr april апр апрель апреля апреле квітень квітня квіт квітні"
+    "may май мая травень мае травня трав травні", "jun june июн июнь июня июне червень червня черв червні", "jul july июл июль июля июле липень липня лип липні", "aug august авг август августа августе серпень серпня серп серпні"
+    "sep sept september сен сент сентябрь сентября сентябре вересень вересня вер вересні", "oct october окт октябрь октября октябре жовтень жовтня жовт жовтні", "nov november ноя нояб ноябрь ноября ноябре листопад листопада лист листопаді", "dec december дек декабрь декабря декабре грудень грудня груд грудні"
 ]
 const DAY_WORDS: [str; 7] = [
     "monday mon понедельник* понеділ* пн", "tuesday tue tues вторник* вівтор* вт", "wednesday wed сред* серед* ср", "thursday thu thur thurs четверг* четвер* чт", "friday fri пятниц* п'ятниц* п’ятниц* пт", "saturday sat суббот* субот* сб", "sunday sun воскресен* неділя неділю неділі вс нд"
@@ -144,6 +144,8 @@ priv fn counted(n: i64, w: World, en: str, uk: (str, str, str), ru: (str, str, s
 
 priv fn days_text(n: i64, w: World) -> str { counted(n, w, "day", ("день", "дні", "днів"), ("день", "дня", "дней")) }
 
+priv fn years_text(n: i64, w: World) -> str { counted(n, w, "year", ("рік", "роки", "років"), ("год", "года", "лет")) }
+
 /// How far a day is from today: "tomorrow", "in 12 days".
 priv fn away(days: i64, w: World) -> str {
     let n = days - whole_days(w.wall)
@@ -170,7 +172,7 @@ priv fn calendar_text(from: i64, to: i64, w: World) -> str {
     let months: i64 = 0
     while months_on(from, months + 1) <= to { months = months + 1 }
     let out = ""
-    if months >= 12 { out.push(counted(months / 12, w, "year", ("рік", "роки", "років"), ("год", "года", "лет"))) }
+    if months >= 12 { out.push(years_text(months / 12, w)) }
     if months % 12 > 0 { if out.len() > 0 { out.push(" ") }; out.push(counted(months % 12, w, "month", ("місяць", "місяці", "місяців"), ("месяц", "месяца", "месяцев"))) }
     let rest = to - months_on(from, months)
     if rest > 0 { if out.len() > 0 { out.push(" ") }; out.push(days_text(rest, w)) }
@@ -508,6 +510,99 @@ priv fn clocks(q: str, mut r: Asked) -> Option<Answer> needs { Place } {
     .None
 }
 
+/// "born 14 may 1990", "how old is someone born on 14 may 1990", "возраст 14.05.1990", "born in 1990".
+priv fn age(q: str, mut r: Asked) -> Option<Answer> {
+    let asked = r.any(["how old is someone born", "how old is a person born", "how old are people born", "how old am i if born", "how old am i if i was born", "how old if born", "age if born", "age of someone born", "age", "born", "сколько лет если родился", "сколько лет если родилась", "сколько лет родившемуся", "возраст если родился", "возраст", "родился", "родилась", "родились", "скільки років якщо народився", "скільки років якщо народилася", "вік якщо народився", "вік", "народився", "народилася", "народилась"])
+    if !asked { return .None }
+    let _ = r.take("on in at в у с з")
+    let today = whole_days(r.w.wall)
+    let l = r.w.ui
+    if r.left() == 1 && number(r.all[r.at]) is .Some(year) {
+        // The birthday may still be ahead.
+        let most = date_of(today).0 - year
+        if year < 1900 || most < 1 { return .None }
+        return .Some(Answer { left: q.clone(), right: years_text(most, r.w), copy: "$most", note: l.say("or ${most - 1} before the birthday", "або ${most - 1}, якщо день народження ще попереду", "или ${most - 1}, если день рождения ещё впереди") })
+    }
+    let .Some(day) = r.day(true, true) else { return .None }
+    if !r.done() || day > today { return .None }
+    let months: i64 = 0
+    while months_on(day, months + 1) <= today { months = months + 1 }
+    let n = months / 12
+    let next = months_on(day, (if months_on(day, n * 12) == today { n } else { n + 1 }) * 12)
+    let party = if next == today { l.say("birthday today", "день народження сьогодні", "день рождения сегодня") } else { l.say("birthday ${away(next, r.w)}", "день народження ${away(next, r.w)}", "день рождения ${away(next, r.w)}") }
+    let right = if n > 0 { years_text(n, r.w) } else { calendar_text(day, today, r.w) }
+    .Some(Answer { left: q.clone(), right: if right.len() > 0 { right } else { days_text(0, r.w) }, copy: "$n", note: "$party · ${days_text(today - day, r.w)}" })
+}
+
+/// "last day of february 2028", "days in february".
+priv fn month_ends(q: str, mut r: Asked) -> Option<Answer> {
+    let counts = r.any(["how many days in", "how many days are in", "days in", "сколько дней в", "дней в", "скільки днів у", "скільки днів в", "днів у", "днів в"])
+    if !counts && !r.any(["last day of", "end of", "последний день", "конец", "останній день", "кінець"]) { return .None }
+    if r.at >= r.all.len() { return .None }
+    let now = date_of(whole_days(r.w.wall))
+    let year = now.0
+    let month = now.1
+    if r.any(["this month", "the month", "month", "этого месяца", "этом месяце", "месяца", "цього місяця", "цьому місяці", "місяця"]) {}
+    else {
+        let .Some(m) = in_list(r.all[r.at], MONTH_WORDS) else { return .None }
+        r.at += 1
+        month = m + 1
+        // The next one, as for any date.
+        if month < now.1 { year += 1 }
+        if r.at < r.all.len() && number(r.all[r.at]) is .Some(y) && y > 999 && y < 10000 { r.at += 1; year = y; let _ = r.take("года год г року рік р") }
+    }
+    if !r.done() { return .None }
+    let len = month_len(year, month)
+    let last = days_of(year, month, len)
+    if counts { return .Some(Answer { left: q.clone(), right: days_text(len, r.w), copy: "$len", note: day_text(last, r.w, true, true) }) }
+    .Some(moment_answer(q, Moment { at: last * DAY_S }, r.w))
+}
+
+/// What the clock of `zone` shows now, without the seconds.
+priv fn minutes_at(zone: str, w: World) -> str needs { Place } { let t = wall(zone, w.now); clock_text(t - ((t % 60) + 60) % 60, w) }
+
+/// "time difference between london and tokyo", "разница во времени с токио".
+priv fn apart(q: str, mut r: Asked) -> Option<Answer> needs { Place } {
+    let n = r.all.len()
+    let end = n
+    if !r.any(["time difference between", "difference in time between", "time zone difference between", "time difference with", "time difference to", "time difference", "разница во времени между", "разница времени между", "разница во времени с", "разница во времени", "разница с", "різниця в часі між", "різниця у часі між", "різниця часу між", "різниця в часі з", "різниця в часі", "різниця з"]) {
+        // "london tokyo time difference"
+        if n < 4 || !fits(r.all[n - 2], "time", false) || !fits(r.all[n - 1], "difference", false) { return .None }
+        end = n - 2
+    }
+    let from = r.at
+    if from >= end { return .None }
+    let l = r.w.ui
+    let a = (r.w.zone.clone(), "")
+    let b = a.clone()
+    if zone_of(r.rest(from, end), l) is .Some(one) { b = one }
+    else {
+        let found = false
+        for i in (from + 1)..end {
+            let next = if fits(r.all[i], "and to vs - и та й і с з", false) { i + 1 } else { i }
+            if next >= end { break }
+            if zone_of(r.rest(from, i), l) is .Some(x) { if zone_of(r.rest(next, end), l) is .Some(y) { a = x; b = y; found = true; break } }
+        }
+        if !found { return .None }
+    }
+    let now = r.w.now
+    let ahead = offset(b.0, now) - offset(a.0, now)
+    let gap = std.text.replace(span_text(ahead.abs().to_f64(), l), "-", "")
+    let here = if a.1.len() > 0 { a.1.clone() } else { l.say("here", "тут", "здесь") }
+    let right = if ahead == 0 { l.say("same time", "час однаковий", "время одинаковое") } else { gap.clone() }
+    let note = if ahead == 0 { minutes_at(a.0, r.w) } else { "$here ${minutes_at(a.0, r.w)} · ${b.1} ${minutes_at(b.0, r.w)}, ${if ahead > 0 { l.say("ahead", "попереду", "впереди") } else { l.say("behind", "позаду", "позади") }}" }
+    .Some(Answer { left: q.clone(), right: right.clone(), note, copy: right })
+}
+
+/// A place alone is asked for its time, but only by its whole name: the start of one is likelier the start of an app.
+priv fn place_alone(q: str, w: World) -> Option<Answer> needs { Place } {
+    if q.len() < 4 { return .None }
+    let .Some(z) = zone_of(q, w.ui) else { return .None }
+    let named = letters_of(q)
+    for lang in LANGS { if zone_of(q, lang) is .Some(each) && letters_of(each.1) == named { let a = there(q, w.now, z, w); a.weak = true; return .Some(a) } }
+    .None
+}
+
 /// The answer to a question about time, when it is one.
 fn time_answer(query: str, w: World) -> Option<Answer> needs { Place } {
     let q = std.text.trim(query).clone()
@@ -531,8 +626,15 @@ fn time_answer(query: str, w: World) -> Option<Answer> needs { Place } {
         let cut = Asked { all: [r.all[i].clone() for i in 0..(n - 2)], w: world.clone() }
         if fits(r.all[n - 2], "to in as в у", false) && cut.moment(true, false) is .Some(m) && cut.done() { let at = instant(w.zone, m.at); return .Some(Answer { left: q, right: "$at", copy: "$at" }) }
     }
+    if apart(q, mut r) is .Some(a) { return .Some(a) }
+    r.at = 0
     if clocks(q, mut r) is .Some(a) { return .Some(a) }
     r.at = 0
+    if age(q, mut r) is .Some(a) { return .Some(a) }
+    r.at = 0
+    if month_ends(q, mut r) is .Some(a) { return .Some(a) }
+    r.at = 0
+    if place_alone(q, world) is .Some(a) { return .Some(a) }
     let now = Moment { at: world.wall, clocked: true }
     let today = Moment { at: whole_days(world.wall) * DAY_S }
     // "which day is", "when is"

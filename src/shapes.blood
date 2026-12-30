@@ -1,0 +1,251 @@
+/// The other forms an entry can be pasted in: a text in another case, tidy JSON, a colour written another way.
+namespace blouncher
+
+/// Longer texts are no names, so they aren't written as one.
+const MOST_NAMED: u64 = 80
+/// Shorter words look like Base64 by chance.
+const LEAST_BASE64: u64 = 8
+
+/// A form by its name, and the text in it.
+struct Shape { title: str, symbol: str, text: str }
+
+/// The parts of a link that only say where the reader came from.
+const TRACKERS: [str; 12] = ["fbclid", "gclid", "gbraid", "wbraid", "dclid", "msclkid", "yclid", "igshid", "igsh", "mc_cid", "mc_eid", "ysclid"]
+
+/// The forms that differ from `text` itself and from each other.
+fn shapes_of(text: str, kind: Kind, l: Lang) -> Vec<Shape> {
+    let all: Vec<Shape> = []
+    let bare = std.text.trim(text).clone()
+    if kind == .Color {
+        if color_of(bare) is .Some(c) { for each in [hex_text(c), rgb_text(c), hsl_text(c)] { add_shape(mut all, text, each.clone(), "paintpalette", each) } }
+        return all
+    }
+    let json = json_shapes(bare)
+    if json is .Some(two) {
+        add_shape(mut all, text, l.say("JSON with line breaks", "JSON у кілька рядків", "JSON в несколько строк"), "curlybraces", two.0)
+        add_shape(mut all, text, l.say("JSON on one line", "JSON в один рядок", "JSON в одну строку"), "curlybraces", two.1)
+    }
+    if kind == .Link { add_shape(mut all, text, l.say("Without tracking", "Без стеження", "Без слежки"), "eye.slash", untracked(bare)) }
+    if from_url(bare) is .Some(out) { add_shape(mut all, text, l.say("URL decoded", "URL розкодовано", "URL раскодировано"), "link", out) }
+    if from_base64(bare) is .Some(out) { add_shape(mut all, text, l.say("Base64 decoded", "Base64 розкодовано", "Base64 раскодировано"), "lock.open", out) }
+    if json is .None && kind == .Text {
+        add_shape(mut all, text, l.say("UPPERCASE", "ВЕЛИКІ ЛІТЕРИ", "ЗАГЛАВНЫЕ БУКВЫ"), "textformat.size.larger", std.text.upper(text))
+        add_shape(mut all, text, l.say("lowercase", "малі літери", "строчные буквы"), "textformat.size.smaller", std.text.lower(text))
+        add_shape(mut all, text, l.say("Each Word", "Кожне Слово", "Каждое Слово"), "textformat", in_title(text))
+        add_shape(mut all, text, l.say("Like in a sentence", "Як у реченні", "Как в предложении"), "text.quote", in_sentences(text))
+        let words = name_words(bare)
+        if words.len() > 1 && bare.len() <= MOST_NAMED && !std.text.contains(bare, "\n") {
+            add_shape(mut all, text, "camelCase", "chevron.left.forwardslash.chevron.right", in_humps(words))
+            add_shape(mut all, text, "snake_case", "chevron.left.forwardslash.chevron.right", std.text.lower(std.text.join(words, "_")))
+            add_shape(mut all, text, "kebab-case", "chevron.left.forwardslash.chevron.right", std.text.lower(std.text.join(words, "-")))
+        }
+        if std.text.contains(bare, "\n") {
+            add_shape(mut all, text, l.say("On one line", "Одним рядком", "Одной строкой"), "arrow.right.to.line", std.text.join(std.text.split_whitespace(text), " "))
+            add_shape(mut all, text, l.say("Lines sorted", "Рядки за алфавітом", "Строки по алфавиту"), "arrow.up.arrow.down", sorted_lines(bare))
+            add_shape(mut all, text, l.say("Without repeated lines", "Без повторів рядків", "Без повторов строк"), "line.3.horizontal.decrease", unique_lines(bare))
+        }
+        add_shape(mut all, text, l.say("Without blanks around", "Без пропусків по краях", "Без пробелов по краям"), "scissors", bare)
+    }
+    if kind != .Email {
+        add_shape(mut all, text, l.say("URL encoded", "Закодувати для URL", "Закодировать для URL"), "link", to_url(bare))
+        add_shape(mut all, text, l.say("In Base64", "У Base64", "В Base64"), "lock", std.enc.base64_str(std.bytes.of_str(bare).view_of(), .Standard))
+    }
+    all
+}
+
+priv fn add_shape(mut all: Vec<Shape>, whole: str, title: str, symbol: str, text: str) {
+    if text.len() == 0 || text == whole { return }
+    for each in all { if each.text == text { return } }
+    all.push(Shape { title: title.clone(), symbol: symbol.clone(), text: text.clone() })
+}
+
+// MARK: Letters
+
+priv fn is_word_part(c: std.text.Char) -> bool { std.text.is_alphanumeric(c) || c == '\'' || c == '’' || c == 'ʼ' }
+
+priv fn in_title(text: str) -> str {
+    let out = ""
+    let inside = false
+    for c in text.chars() {
+        std.text.push_char(mut out, if inside { std.text.lower_char(c) } else { std.text.upper_char(c) })
+        inside = is_word_part(c)
+    }
+    out
+}
+
+/// Small letters, with a capital after a full stop and at the start of a line.
+priv fn in_sentences(text: str) -> str {
+    let out = ""
+    let starts = true
+    let stopped = false
+    for c in text.chars() {
+        if c == '\n' { starts = true; stopped = false }
+        else if c == '.' || c == '!' || c == '?' || c == '…' { stopped = true }
+        // In "example.com" the dot ends nothing.
+        else if c == ' ' { if stopped { starts = true; stopped = false } }
+        else if std.text.is_alphanumeric(c) {
+            std.text.push_char(mut out, if starts { std.text.upper_char(c) } else { std.text.lower_char(c) })
+            starts = false
+            stopped = false
+            continue
+        }
+        std.text.push_char(mut out, c)
+    }
+    out
+}
+
+priv fn is_capital(c: std.text.Char) -> bool { std.text.lower_char(c) != c }
+
+/// The words of a phrase or of a name such as `readHTTPHeader`.
+priv fn name_words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let all: Vec<std.text.Char> = []
+    for c in text.chars() { if c != '\'' && c != '’' && c != 'ʼ' { all.push(c) } }
+    let word = ""
+    for i in 0..all.len() {
+        let c = all[i]
+        let small_next = i + 1 < all.len() && std.text.is_alphabetic(all[i + 1]) && !is_capital(all[i + 1])
+        let ends = !std.text.is_alphanumeric(c) || (i > 0 && is_capital(c) && (!is_capital(all[i - 1]) || small_next))
+        if ends && word.len() > 0 { out.push(word); word = "" }
+        if std.text.is_alphanumeric(c) { std.text.push_char(mut word, c) }
+    }
+    if word.len() > 0 { out.push(word) }
+    out
+}
+
+priv fn in_humps(words: Vec<str>) -> str {
+    let out = ""
+    for i in 0..words.len() { out.push(if i == 0 { std.text.lower(words[i]) } else { in_title(words[i]) }) }
+    out
+}
+
+// MARK: Lines
+
+priv fn sorted_lines(text: str) -> str {
+    let lines = std.text.lines(text)
+    lines.sort_by { a, b => std.text.lower(a).cmp(std.text.lower(b)) }
+    std.text.join(lines, "\n")
+}
+
+/// The first of each stays where it is. Empty lines only keep others apart.
+priv fn unique_lines(text: str) -> str {
+    let seen: Map<str, bool> = Map.new()
+    let out: Vec<str> = []
+    for each in std.text.lines(text) {
+        if std.text.trim(each).len() > 0 {
+            if seen.contains(each) { continue }
+            seen.insert(each.clone(), true)
+        }
+        out.push(each.clone())
+    }
+    std.text.join(out, "\n")
+}
+
+// MARK: Codes
+
+/// An object or a list, on many lines and on one. Numbers and texts stay as they were written.
+priv fn json_shapes(text: str) -> Option<(str, str)> {
+    if !(std.text.starts_with(text, "{") || std.text.starts_with(text, "[")) { return .None }
+    let open = std.json.format_pretty(text) catch { _ => { return .None } }
+    let bytes: Vec<u8> = []
+    let quoted = false
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        i += 1
+        if quoted && b == '\\' && i < text.len() { bytes.push(b); bytes.push(text.byte(i)); i += 1; continue }
+        if b == '"' { quoted = !quoted }
+        if quoted || !is_space(b) { bytes.push(b) }
+    }
+    .Some((std.text.trim(open).clone(), std.text.from_utf8_lossy(bytes.view_of())))
+}
+
+priv fn to_url(text: str) -> str {
+    let out = ""
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if is_letter(b) || is_digit(b) || b == '-' || b == '_' || b == '.' || b == '~' { std.text.push_byte(mut out, b & 127) }
+        else { out.push("%"); out.push(hex_pair(b.to_u32(), true)) }
+    }
+    out
+}
+
+priv fn from_url(text: str) -> Option<str> {
+    if !std.text.contains(text, "%") { return .None }
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == '%' {
+            if i + 2 >= text.len() { return .None }
+            out.push((hex_digit(text.byte(i + 1))? * 16 + hex_digit(text.byte(i + 2))?).to_u8())
+            i += 3
+        } else { out.push(b); i += 1 }
+    }
+    readable(out)
+}
+
+priv fn from_base64(text: str) -> Option<str> {
+    if text.len() < LEAST_BASE64 { return .None }
+    let end = text.len()
+    while end > 0 && text.byte(end - 1) == '=' { end = end - 1 }
+    let web = std.text.contains(text, "-") || std.text.contains(text, "_")
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(text[..end]).view_of(), if web { .UrlNoPad } else { .StandardNoPad }) catch { _ => { return .None } }
+    readable(bytes)
+}
+
+/// The text in `bytes`, if there is one a person could have written.
+priv fn readable(bytes: Vec<u8>) -> Option<str> {
+    let text = std.text.from_utf8_slice(bytes.view_of()) catch { _ => { return .None } }
+    for c in text.chars() { if (c < 32 && c != '\n' && c != '\t' && c != '\r') || c == 127 { return .None } }
+    if text.len() == 0 { .None } else { .Some(text) }
+}
+
+priv fn untracked(link: str) -> str {
+    let hash = std.text.find(link, "#") ?? link.len()
+    let ask = std.text.find(link[..hash], "?") ?? return link.clone()
+    let kept: Vec<str> = []
+    for each in std.text.split(link[ask + 1..hash].clone(), "&") {
+        let name = std.text.lower(each[..(std.text.find(each, "=") ?? each.len())].clone())
+        let tracks = std.text.starts_with(name, "utm_")
+        for t in TRACKERS { if name == t { tracks = true } }
+        if !tracks { kept.push(each.clone()) }
+    }
+    "${link[..ask]}${if kept.len() > 0 { "?" } else { "" }}${std.text.join(kept, "&")}${link[hash..]}"
+}
+
+// MARK: Colours
+
+/// Two digits of `n`.
+priv fn hex_pair(n: u32, capital: bool) -> str {
+    let digits = if capital { "0123456789ABCDEF" } else { "0123456789abcdef" }
+    let high = (n / 16).to_u64()
+    let low = (n % 16).to_u64()
+    "${digits[high..high + 1]}${digits[low..low + 1]}"
+}
+
+/// 0 to `whole`, rounded.
+priv fn rounded(x: f32, whole: f32) -> u32 { (x * whole + 0.5).to_u32() }
+
+priv fn hex_text(c: Rgba) -> str {
+    let out = "#${hex_pair(rounded(c.r, 255.0), false)}${hex_pair(rounded(c.g, 255.0), false)}${hex_pair(rounded(c.b, 255.0), false)}"
+    if c.a < 1.0 { out.push(hex_pair(rounded(c.a, 255.0), false)) }
+    out
+}
+
+/// What follows the three numbers.
+priv fn alpha_text(c: Rgba) -> str { if c.a < 1.0 { " / ${rounded(c.a, 100.0)}%" } else { "" } }
+
+priv fn rgb_text(c: Rgba) -> str { if c.a < 1.0 { "rgb(${rounded(c.r, 255.0)} ${rounded(c.g, 255.0)} ${rounded(c.b, 255.0)}${alpha_text(c)})" } else { "rgb(${rounded(c.r, 255.0)}, ${rounded(c.g, 255.0)}, ${rounded(c.b, 255.0)})" } }
+
+priv fn hsl_text(c: Rgba) -> str {
+    let most = std.f32.max(c.r, std.f32.max(c.g, c.b))
+    let least = std.f32.min(c.r, std.f32.min(c.g, c.b))
+    let span = most - least
+    let light = (most + least) / 2.0
+    let sixth: f32 = if span == 0.0 { 0.0 } else if most == c.r { (c.g - c.b) / span } else if most == c.g { 2.0 + (c.b - c.r) / span } else { 4.0 + (c.r - c.g) / span }
+    if sixth < 0.0 { sixth = sixth + 6.0 }
+    let full: f32 = if span == 0.0 { 0.0 } else { std.f32.min(span / (1.0 - std.f32.abs(2.0 * light - 1.0)), 1.0) }
+    let turn = rounded(sixth, 60.0) % 360
+    if c.a < 1.0 { "hsl($turn ${rounded(full, 100.0)}% ${rounded(light, 100.0)}%${alpha_text(c)})" } else { "hsl($turn, ${rounded(full, 100.0)}%, ${rounded(light, 100.0)}%)" }
+}

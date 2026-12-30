@@ -68,6 +68,10 @@ Each launch is remembered together with what you typed. For the same letters, or
 
 **Typos.** When nothing has the letters as you typed them, the closest name counts. From four letters on, one may be missing, extra, wrong or swapped with its neighbor, and from eight letters two. This works for names in any alphabet, and for aliases.
 
+**Parts of a name.** The first letters of its words are enough, "vsc" for Visual Studio Code, and so are its words in any order, "code visual".
+
+**The wrong keyboard layout.** "ыфафкш" finds Safari, and "rfkmrekznjh" finds what "калькулятор" does. This is tried only when nothing has the letters as you typed them.
+
 **Other names.** Apps are also found by the names they have in English, Ukrainian, Russian and the first language of your Mac, and by former ones: "ical" finds Calendar. The name that matched stands beside the app.
 
 ## Aliases and shortcuts of apps
@@ -90,6 +94,24 @@ In the settings file these are `[aliases]` and `[app_shortcuts]`:
 "/Applications/Ghostty.app" = "opt+g"
 ```
 
+## macOS itself
+
+What macOS can be told to do is in the same list, in all three languages:
+
+- **Sound and music:** volume, mute, play or pause, next and previous track. "volume 40" sets it at once.
+- **Screen and sleep:** lock the screen, turn the display off, start the screen saver, put the Mac to sleep, switch dark and light.
+- **Apps and disks:** hide other apps, quit all apps, eject all disks, empty the Trash.
+- **Wi-Fi** on or off.
+- **The session:** restart, shut down, log out.
+
+Emptying the Trash and quitting all apps ask first. Before a restart, a shutdown and a logout macOS asks itself.
+
+Two of these need a permission. The music keys need the one for [pasting](#let-it-paste). For the Trash and for the end of a session macOS asks once whether Blouncher may control Finder or the login window. If you said no, the switch is in **System Settings → Privacy & Security → Automation**.
+
+The pages of System Settings are in the list too, 36 of them: type "bluetooth", "displays" or "login items". They also answer to what is on them, so "resolution" finds Displays.
+
+With one or two letters typed, apps come before all of these. Each can be pinned and have an alias or a shortcut. **Settings → Apps** has them under **macOS**.
+
 ## Mini mode
 
 The panel is only a rounded search field. It unfolds as you type, with as much room as the answer needs, and folds again when the field is empty. <kbd>↓</kbd> shows the list without typing, <kbd>↑</kbd> from its first row puts it away. The keys of pinned apps work while it is folded.
@@ -100,15 +122,16 @@ The panel is only a rounded search field. It unfolds as you type, with as much r
 
 The answer stands above the apps while you type. <kbd>↵</kbd> copies it, <kbd>⌘</kbd> <kbd>↵</kbd> pastes it into the app you came from, <kbd>↓</kbd> goes on to the apps. Copied answers are in the clipboard history. It understands English, Ukrainian and Russian, whatever the language of the app.
 
-- **Arithmetic:** `+ - * / ^`, brackets, `mod`, `5!`, `2(3 + 4)`, `10k`, `3 million`. Whole numbers are exact up to 19 digits. A fraction is shown beside a long decimal: `1/3 + 1/4` is also 7/12.
+- **Arithmetic:** `+ - * / ^`, brackets, `mod`, `5!`, `2(3 + 4)`, `10k`, `3 million`. Whole numbers are exact, however long: `2^64`. A fraction is shown beside a long decimal: `1/3 + 1/4` is also 7/12.
 - **Functions:** `sqrt`, `cbrt`, `sin` and the others, `ln`, `log`, `round`, `min`, `max`, `sum`, `average`, `median`, `gcd`, `lcm`, `ncr`. Angles are in radians, or in degrees with `°`.
-- **Percent:** `20% of 350`, `100 + 20%`, `30 is what % of 120`, `from 100 to 150 in %`.
+- **Percent:** `20% of 350`, `100 + 20%`, `30 is what % of 120`, `from 100 to 150 in %`, `20% off 80`, `15% tip on $45`.
+- **Everyday:** `5 gb at 100 mbps`, `100 km at 60 km/h`, `10 km in 50 min`, `$120 split 4 ways`.
 - **Number systems:** `255 to hex`, `0xff + 1`, `10 to base 7`, `1/3 to 2 dp`, `0.75 as fraction`.
-- **Units:** length, area, volume, weight, time, speed, temperature, data, fuel, energy, power, pressure, force, frequency, electricity. `5 ft 3 in to cm`, `100 mb / 20 mbps`, `how many feet in a mile`. A unit alone becomes its usual counterpart: `72 f`.
+- **Units:** length, area, volume, weight, time, speed, temperature, data, fuel, energy, power, pressure, force, frequency, electricity. `5 ft 3 in to cm`, `100 mb / 20 mbps`, `how many feet in a mile`, `12 px to rem`. A unit alone becomes its usual counterpart: `72 f`.
 - **Money:** about 340 currencies, cryptocurrencies among them. `100 usd to uah`, `$20 + €5`. An amount alone becomes the money of your region. Rates are those of the day, shown with the answer. Without internet the last ones stay.
-- **Dates:** `today + 90 days`, `in 2 weeks`, `3 days before christmas`, `next friday`, `25.08.2027`, `days until 25 aug`, `days between 1 mar and 1 apr`, `10 business days from now`, `week number`. Holidays are not counted.
+- **Dates:** `today + 90 days`, `in 2 weeks`, `3 days before christmas`, `next friday`, `25.08.2027`, `days until 25 aug`, `days between 1 mar and 1 apr`, `10 business days from now`, `week number`, `last day of february 2028`, `born 14 may 1990`. Holidays are not counted.
 - **Time:** `9:15 to 17:45`, `now + 90 min`, `1h 30m`, `unix 1735689600`.
-- **Places:** `time in tokyo`, `5pm london in kyiv`, `17:00 to new york`, `time in utc+3`.
+- **Places:** `tokyo`, `time in tokyo`, `time difference between london and tokyo`, `5pm london in kyiv`, `17:00 to new york`, `time in utc+3`.
 
 Dates, separators and the 12 or 24 hour clock follow the region of macOS.
 
@@ -146,8 +169,11 @@ Choose them in **Settings → Dictation** for translations and in **Settings →
 - Recorded: text up to 32,000 characters, images, up to 32 files at a time.
 - Not recorded: what an app marks as secret or temporary, as password managers do, and a repeat of the last entry.
 - Not recorded either: text with an API key, a token or a private key in it, such as those of OpenAI, Anthropic, GitHub, AWS, Google, Stripe, Slack or a Telegram bot. Pasting it works as ever. Passwords can't be told from other words, so they are kept unless the app marks them. **Settings → Clipboard → Skip secrets** turns this off. Entries from before stay until you delete them.
+- **Apps you choose** are left out altogether: **Settings → Clipboard → Never keep what is copied in**, or `skip_apps` in the settings file.
 - Entries stay for 90 days, or for as long as you choose. Pinned ones stay for good. Only the path of a file is kept.
 - <kbd>↵</kbd> pastes, <kbd>⌘</kbd> <kbd>↵</kbd> copies, <kbd>⌘</kbd> <kbd>K</kbd> shows all actions, <kbd>⌘</kbd> <kbd>P</kbd> picks a type, <kbd>⌘</kbd> <kbd>1</kbd> to <kbd>⌘</kbd> <kbd>0</kbd> paste the pinned ones.
+- <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>V</kbd> is **Paste as…**, a list of the other forms the text can take: UPPERCASE, lowercase, Like in a sentence, camelCase, snake_case, one line, sorted lines, no repeated lines, tidy JSON, a link without its tracking, Base64 and URL encoding both ways, a color as HEX, RGB or HSL. Only those that change something are shown. The entry itself stays as it is.
+- <kbd>Space</kbd> shows a picture or a file large, while the search field is empty. So does a click on its preview. <kbd>Space</kbd> or <kbd>Esc</kbd> closes it.
 - A shorter time to keep entries deletes the older ones when you close the settings, not before.
 
 ## Dictation and translation

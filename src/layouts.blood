@@ -1,0 +1,26 @@
+/// What was meant when a query was typed with the wrong keyboard layout on.
+namespace blouncher
+
+/// The same keys in the three layouts.
+const KEYS_EN: str = "`qwertyuiop[]asdfghjkl;'zxcvbnm,.\\"
+const KEYS_UK: str = "ʼйцукенгшщзхїфівапролджєячсмитьбюґ"
+const KEYS_RU: str = "ёйцукенгшщзхъфывапролджэячсмитьбю\\"
+
+/// `typed` as the same keys give it in another layout. What isn't in `from` stays.
+priv fn retyped(typed: str, from: str, to: str) -> str {
+    let others = [c for c in to.chars()]
+    let out = ""
+    for c in typed.chars() {
+        let put = c
+        let i: u64 = 0
+        for key in from.chars() { if key == c { put = others[i]; break }; i += 1 }
+        std.text.push_char(mut out, put)
+    }
+    out
+}
+
+/// What the keys pressed for `query` would have given in the other layouts. It has to be in lowercase.
+fn in_other_layouts(query: str) -> Vec<str> {
+    for c in query.chars() { if c >= 0x400 && c < 0x500 { return [retyped(retyped(query, KEYS_RU, KEYS_EN), KEYS_UK, KEYS_EN)] } }
+    [retyped(query, KEYS_EN, KEYS_RU), retyped(query, KEYS_EN, KEYS_UK)]
+}

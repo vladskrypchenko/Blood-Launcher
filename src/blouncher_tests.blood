@@ -53,7 +53,7 @@ test "names come before the unseen words of commands" {
 
 test "lid commands need a lid and rank below plain ones" {
     let items = commands(true, Settings {})
-    for q in ["крышк", "lid", "закрыт", "кришк"] {
+    for q in ["крышк", "lid", "закрыта", "кришк"] {
         assert items[search(q, items, Usage {}, false, 0, 1)[0]].action == .Awake(120, true)
     }
     for item in commands(false, Settings {}) { assert !std.text.contains(item.key, "lid") }
@@ -91,6 +91,22 @@ test "slips of the hand are forgiven" {
     ] { assert first_for(each.0, apps) == each.1 }
     // Too short, or too far from any name.
     for query in ["sfz", "xyzw", "bank", "chairman", "сафари", "termometer"] { assert first_for(query, apps) == "" }
+}
+
+test "words count in any order, and so do their first letters" {
+    let apps: [str; 8] = ["Activity Monitor", "App Store", "Migration Assistant", "Visual Studio Code", "Системные настройки", "Astro", "Google Chrome", "Disk Utility"]
+    for each in [("monitor act", "Activity Monitor"), ("mon activity", "Activity Monitor"), ("code vis", "Visual Studio Code"), ("настр сис", "Системные настройки"), ("chr goo", "Google Chrome"), ("vsc", "Visual Studio Code"), ("vs", "Visual Studio Code"), ("сн", "Системные настройки"), ("gc", "Google Chrome"), ("du", "Disk Utility"), ("as", "Astro")] {
+        assert first_for(each.0, apps) == each.1
+    }
+    assert first_for("as", ["Migration Assistant", "App Store"]) == "App Store"
+    for query in ["monitor xyz", "vsx", "sc xq"] { assert first_for(query, apps) == "" }
+}
+
+test "the wrong keyboard layout is seen through" {
+    let apps: [str; 7] = ["Google Chrome", "Safari", "Terminal", "Калькулятор", "Їжа", "GitHub", "Привет"]
+    for each in [("сркщьу", "Google Chrome"), ("ЫФАФ", "Safari"), ("іфаф", "Safari"), ("еу", "Terminal"), ("rfkmre", "Калькулятор"), ("];", "Їжа"), ("]yty", ""), ("gh", "GitHub"), ("ghb", "GitHub"), ("ghbd", "Привет")] {
+        assert first_for(each.0, apps) == each.1
+    }
 }
 
 test "a slip counts only when nothing has the letters as typed" {

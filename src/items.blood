@@ -22,6 +22,10 @@ pub enum Action {
     Update
     /// Switches between the mini mode and the full one.
     Mini
+    /// Has macOS do something.
+    Do(Deed)
+    /// Opens this page of System Settings, by its place in PANES.
+    Pane(u64)
     Quit
 }
 
@@ -110,7 +114,9 @@ fn commands(lid: bool, s: Settings) -> Vec<Item> {
     for page in PAGES { command(mut list, l, "prefs.${page.id()}", page.title(.En), page.title(.Uk), page.title(.Ru), .Prefs(.Some(page)), page.symbol(), page.words()) }
     if s.mini { command(mut list, l, "mini", "Full mode", "Повний режим", "Полный режим", .Mini, "rectangle.expand.vertical", ["mini mode", "compact", "міні", "мини режим"]) }
     else { command(mut list, l, "mini", "Mini mode", "Міні-режим", "Мини-режим", .Mini, "rectangle.compress.vertical", ["compact", "small", "компактний", "компактный", "мини режим"]) }
-    command(mut list, l, "quit", "Quit Blouncher", "Завершити Blouncher", "Завершить Blouncher", .Quit, "power", [])
+    command(mut list, l, "quit", "Quit Blouncher", "Завершити Blouncher", "Завершить Blouncher", .Quit, "xmark.circle.fill", [])
+    for row in DEEDS { command(mut list, l, "mac.${row.key}", row.en, row.uk, row.ru, .Do(row.deed), row.symbol, split_words(row.words)) }
+    for i in 0..PANES.len() { command(mut list, l, "pane.${PANES[i].key}", PANES[i].en, PANES[i].uk, PANES[i].ru, .Pane(i), PANES[i].symbol, split_words(PANES[i].words)) }
     list
 }
 
@@ -142,9 +148,15 @@ pub fn scan(home: str) -> Vec<Item> needs { std.sys.Fs } {
 }
 
 /// How a name answers to what is typed, best first. A habit reorders within these and never across.
-const BEGINS: i64 = 6000
-const WORD: i64 = 5000
-const INSIDE: i64 = 4000
+const BEGINS: i64 = 9000
+/// The first letters of its words.
+const INITIALS: i64 = 8000
+const WORD: i64 = 7000
+/// Beginnings of its words in any order.
+const WORDS: i64 = 6000
+const INSIDE: i64 = 5000
+/// As above, had the right keyboard layout been on.
+const LAYOUT: i64 = 4000
 /// Two letters in the wrong order.
 const SWAPPED: i64 = 3000
 /// All the letters in their order, with others between them.
@@ -172,6 +184,42 @@ pub fn score(needle: [u8], hay: [u8]) -> i64 {
     let i: u64 = 0
     for byte in hay { if i < n && byte == needle[i] { i += 1 } }
     if i == n { SCATTERED + shorter } else { 0 }
+}
+
+/// Whether `needle` is the first letters of the words of `hay`, from the first word on. One letter says nothing.
+priv fn is_initials(needle: [u8], hay: [u8]) -> bool {
+    let k: u64 = 0
+    let words: u64 = 0
+    for i in 0..hay.len() {
+        if (i > 0 && hay[i - 1] != 32u8) || hay[i] == 32u8 { continue }
+        let at = i
+        // A letter may take more than one byte.
+        while at < hay.len() && (at == i || (hay[at] >= 128u8 && hay[at] < 192u8)) {
+            if k == needle.len() || needle[k] != hay[at] { return false }
+            k += 1
+            at += 1
+        }
+        words += 1
+        if k == needle.len() { return words > 1 }
+    }
+    false
+}
+
+/// Whether each word of `needle` begins a word of `hay`.
+priv fn has_words(needle: [u8], hay: [u8]) -> bool {
+    let words = std.text.split_whitespace(std.text.from_utf8_lossy(needle))
+    if words.len() < 2 { return false }
+    for word in words { if score(folded(word).view_of(), hay) < WORD { return false } }
+    true
+}
+
+/// How a name of an item answers, 0 for no match. `is_name` is false for words nobody sees.
+fn name_score(needle: [u8], hay: [u8], is_name: bool) -> i64 {
+    let plain = score(needle, hay)
+    let shorter = 99 - std.num.min<u64>(hay.len(), 99).to_i64()
+    if plain < INITIALS && is_name && is_initials(needle, hay) { return INITIALS + shorter }
+    if plain < WORDS && has_words(needle, hay) { return WORDS + shorter }
+    plain
 }
 
 /// Slips are forgiven from this many letters on, and two of them from the second number on.
@@ -254,22 +302,25 @@ priv fn rate(item: Item, needle: [u8], typed: u64, meant: Vec<u32>) -> i64 {
     let best: i64 = 0
     let hidden: i64 = 0
     for n in 0..item.terms.len() {
-        let at = std.num.max<i64>(score(needle, item.terms[n].view_of()), guess(meant, item.terms[n].view_of()))
+        let at = std.num.max<i64>(name_score(needle, item.terms[n].view_of(), n < item.named), guess(meant, item.terms[n].view_of()))
         if n < item.named { best = std.num.max<i64>(best, at) } else { hidden = std.num.max<i64>(hidden, at) }
     }
     // What is found only by a word nobody sees comes after what has it in its name.
+    if typed < 3 && (item.action is .Do(_) || item.action is .Pane(_)) { hidden = 0 }
     hidden -= if hidden / 1000 > best / 1000 { UNSEEN } else { 1 }
     best = std.num.max<i64>(best, hidden)
     best = std.num.max<i64>(best, alias_score(needle, typed, item.aliases, meant))
+    // Before the third letter an app is meant more likely than anything of macOS.
+    if typed < 3 && (item.action is .Do(_) || item.action is .Pane(_)) { best = std.num.max<i64>(best - 5 * UNSEEN, 0) }
     // To do something is wanted more often than to set it up.
-    if best > 0 && item.action is .Prefs(.Some(_)) { best -= 100 }
+    if best > 0 && (item.action is .Prefs(.Some(_)) || item.action is .Pane(_)) { best -= 100 }
     best
 }
 
 const UNSEEN: i64 = 500
 
 /// Indexes of the best `limit` items, best first. What was opened for this query before comes first.
-/// Slips of the hand are looked for only when nothing has what is typed as it is.
+/// Slips of the hand and the wrong keyboard layout are looked for only when nothing has what is typed as it is.
 /// Other usage reorders within a tier and never across tiers.
 /// With no query, used items come first and commands stay out unless used.
 /// Allowing sleep is offered only while `awake`, so it can't outrank turning Caffeine on.
@@ -281,9 +332,21 @@ pub fn search(query: str, items: Vec<Item>, usage: Usage, awake: bool, now: i64,
     if !needle.is_empty() {
         let most: i64 = 0
         for item in items { let at = rate(item, needle.view_of(), typed, []); rates.push(at); most = std.num.max<i64>(most, at) }
-        if most < INSIDE - UNSEEN && typed >= SLIP_FROM {
-            let meant = letters_of(std.text.trim(query))
-            for i in 0..items.len() { rates[i] = rate(items[i], needle.view_of(), typed, meant) }
+        if most < INSIDE - UNSEEN {
+            if typed >= SLIP_FROM {
+                let meant = letters_of(std.text.trim(query))
+                for i in 0..items.len() { rates[i] = rate(items[i], needle.view_of(), typed, meant) }
+            }
+            // Two or three letters scattered over a name are likelier meant as they are.
+            if typed >= (if most > 0 { SLIP_FROM } else { 2 }) {
+                for other in in_other_layouts(std.text.lower(std.text.trim(query))) {
+                    let retyped = std.bytes.of_str(other)
+                    for i in 0..items.len() {
+                        let at = rate(items[i], retyped.view_of(), typed, [])
+                        if at >= WORDS - UNSEEN { rates[i] = std.num.max<i64>(rates[i], LAYOUT + (std.num.min<i64>(at, 9999) - WORDS + UNSEEN) / 5) }
+                    }
+                }
+            }
         }
     }
     let hits: Vec<Hit> = []

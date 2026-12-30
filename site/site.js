@@ -77,18 +77,28 @@ const THINGS = [
   go("Download Blouncher", "down", "/download", ["install", "get"]), go("Twitter", "bird", "https://x.com/vladskrypchenko", ["x", "vlad"]), go("GitHub", "term", "https://github.com/vladskrypchenko/Blood-Launcher", ["source", "code"]),
 ];
 
-// The same as in src/items.blood. Tiers are 1000 apart: prefix, word start, substring, swapped letters, subsequence, other slips.
+// The same as in src/items.blood. Tiers are 1000 apart: prefix, first letters of the words, word start, words in any order, substring, other keyboard layout, swapped letters, subsequence, other slips.
 function score(needle, hay) {
   if (!needle || needle.length > hay.length) return 0;
   const shorter = 99 - Math.min(hay.length, 99);
   let at = hay.indexOf(needle), inside = at >= 0;
-  if (at === 0) return 6000 + shorter;
-  for (; at >= 0; at = hay.indexOf(needle, at + 1)) if (hay[at - 1] === " ") return 5000 + shorter;
-  if (inside) return 4000 + shorter;
+  if (at === 0) return 9000 + shorter;
+  for (; at >= 0; at = hay.indexOf(needle, at + 1)) if (hay[at - 1] === " ") return 7000 + shorter;
+  if (inside) return 5000 + shorter;
   let i = 0;
   for (const c of hay) if (c === needle[i]) i++;
   return i === needle.length ? 2000 + shorter : 0;
 }
+function nameScore(needle, hay, isName) {
+  const plain = score(needle, hay), shorter = 99 - Math.min(hay.length, 99), words = hay.split(" ").filter(Boolean), typed = needle.split(/\s+/);
+  if (plain < 8000 && isName && needle.length > 1 && words.map(w => w[0]).join("").startsWith(needle)) return 8000 + shorter;
+  if (plain < 6000 && typed.length > 1 && typed.every(w => score(w, hay) >= 7000)) return 6000 + shorter;
+  return plain;
+}
+// What the keys pressed would have given in the other layouts of the keyboard.
+const KEYS = ["`qwertyuiop[]asdfghjkl;'zxcvbnm,.\\", "ʼйцукенгшщзхїфівапролджєячсмитьбюґ", "ёйцукенгшщзхъфывапролджэячсмитьбю\\"];
+const retyped = (typed, from, to) => [...typed].map(c => KEYS[to][KEYS[from].indexOf(c)] ?? c).join("");
+const otherLayouts = typed => /[Ѐ-ӿ]/.test(typed) ? [retyped(retyped(typed, 2, 0), 1, 0)] : [retyped(typed, 0, 2), retyped(typed, 0, 1)];
 // How many letters are missing, extra, wrong or swapped in `typed`, next to the closest beginning of `word`.
 function slips(typed, word) {
   const rows = [[...Array(Math.min(word.length, typed.length + 2) + 1).keys()]];
@@ -121,13 +131,20 @@ function search(query) {
   const needle = query.trim().toLowerCase();
   if (!needle) return THINGS.filter(t => t.app || used.has(t)).sort((a, b) => (used.get(b) || 0) - (used.get(a) || 0));
   const rate = (t, how) => {
-    const best = how(t.name.toLowerCase()), hidden = Math.max(0, ...(t.words || []).map(how));
+    const best = how(t.name.toLowerCase(), true), hidden = Math.max(0, ...(t.words || []).map(w => how(w, false)));
     return Math.max(best, hidden - (Math.floor(hidden / 1000) > Math.floor(best / 1000) ? 500 : 1));
   };
-  let rates = THINGS.map(t => rate(t, name => score(needle, name)));
-  // Slips of the hand count only when nothing has the letters as typed.
-  if (Math.max(...rates) < 3500) rates = THINGS.map(t => rate(t, name => Math.max(score(needle, name), guess(needle, name))));
-  return THINGS.map((t, i) => ({ t, at: rates[i] > 0 ? rates[i] + (learned.get(needle) === t ? 1e4 : 0) : 0 })).filter(h => h.at).sort((a, b) => b.at - a.at).map(h => h.t);
+  let rates = THINGS.map(t => rate(t, (name, isName) => nameScore(needle, name, isName)));
+  const most = Math.max(...rates);
+  // Slips of the hand and the wrong layout count only when nothing has the letters as typed.
+  if (most < 4500) {
+    rates = THINGS.map(t => rate(t, (name, isName) => Math.max(nameScore(needle, name, isName), guess(needle, name))));
+    if (needle.length >= (most > 0 ? 4 : 2)) for (const other of otherLayouts(needle)) THINGS.forEach((t, i) => {
+      const at = rate(t, (name, isName) => nameScore(other, name, isName));
+      if (at >= 5500) rates[i] = Math.max(rates[i], 4000 + Math.trunc((at - 5500) / 5));
+    });
+  }
+  return THINGS.map((t, i) => ({ t, at: rates[i] > 0 ? rates[i] + (learned.get(needle) === t ? 2e4 : 0) : 0 })).filter(h => h.at).sort((a, b) => b.at - a.at).map(h => h.t);
 }
 
 const query = $("#query"), found = $("#found"), opened = $("#opened");

@@ -290,6 +290,14 @@ fn Config.read(text: str) -> Config {
             if e.value is .Number(n) { for d in DAYS { if d.to_i64() == n { s.days = d; wrong = "" } } }
         }
         else if key == "clipboard.skip_secrets" { wrong = take_flag(e, mut s.wary) }
+        else if key == "clipboard.skip_apps" {
+            if e.value is .List(list) {
+                for each in list {
+                    if !std.text.starts_with(each, "/") || !std.text.ends_with(each, ".app") { wrong = "\"$each\" is not the full path of an app" }
+                    else if !c.marks.skip(each) { wrong = "there can be only $MOST_SKIPPED" }
+                }
+            } else { wrong = "a list is wanted, like [\"/Applications/Passwords.app\"]" }
+        }
         else if key == "accounts.claude" { let at = take_one(e, ["subscription", "api_key"]); wrong = at.1.clone(); s.by_key = at.0 == 1 }
         else { wrong = "there is no such setting" }
         if wrong.len() > 0 { c.problems.push("line ${e.line}: $key: $wrong") }
@@ -354,7 +362,10 @@ check_for_updates = ${s.updates}
 
 # On top of the list, opened with cmd+1 to cmd+9. The full path of an app, or a command:
 # clips, voice, voice.en (any language below), text, texts, awake.30, awake.60, awake.120, awake.0 (until turned off),
-# lid.60, lid.120, lid.0 (awake with the lid closed), awake.off, mini, prefs, quit.
+# lid.60, lid.120, lid.0 (awake with the lid closed), awake.off, mini, prefs, quit,
+# mac.volume, mac.mute, mac.play, mac.next, mac.previous, mac.wifi, mac.look (dark or light), mac.lock, mac.display (off), mac.saver,
+# mac.sleep, mac.trash, mac.eject, mac.hide, mac.quit, mac.restart, mac.shutdown, mac.logout,
+# or a page of System Settings: pane.wifi, pane.bluetooth, pane.sound, pane.displays, pane.keyboard, pane.privacy, pane.battery and so on.
 pins = ["
     for i in 0..pins.list.len() { out.push("${if i == 0 { "\n" } else { "" }}    ${quoted(pins.list[i])},\n") }
     out.push("]
@@ -416,6 +427,8 @@ model = ${quoted(s.writer.id())}
 keep_days = ${s.days}
 # Keeps copies with an API key, a token or a private key in them out of the history.
 skip_secrets = ${s.wary}
+# Apps whose copies are never kept, by their full paths: [\"/Applications/Passwords.app\"]
+skip_apps = [${std.text.join([quoted(each) for each in marks.skipped], ", ")}]
 
 [accounts]
 # Claude through \"subscription\", which is Claude Code, or \"api_key\", with a key from the settings window.

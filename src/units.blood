@@ -1,12 +1,12 @@
 /// Units and money of the calculator: what each is called, what it measures and how much it is.
 namespace blouncher
 
-/// What is measured, as powers of length, mass, time, temperature, data, current, angle and money.
+/// What is measured, as powers of length, mass, time, temperature, data, current, angle, money and dots on a screen.
 @derive(Copy, Eq)
-struct Dims { l: i64 = 0, m: i64 = 0, t: i64 = 0, k: i64 = 0, b: i64 = 0, i: i64 = 0, a: i64 = 0, c: i64 = 0 }
+struct Dims { l: i64 = 0, m: i64 = 0, t: i64 = 0, k: i64 = 0, b: i64 = 0, i: i64 = 0, a: i64 = 0, c: i64 = 0, p: i64 = 0 }
 
 fn Dims.plus(x: Dims, y: Dims, times: i64) -> Dims {
-    Dims { l: x.l + y.l * times, m: x.m + y.m * times, t: x.t + y.t * times, k: x.k + y.k * times, b: x.b + y.b * times, i: x.i + y.i * times, a: x.a + y.a * times, c: x.c + y.c * times }
+    Dims { l: x.l + y.l * times, m: x.m + y.m * times, t: x.t + y.t * times, k: x.k + y.k * times, b: x.b + y.b * times, i: x.i + y.i * times, a: x.a + y.a * times, c: x.c + y.c * times, p: x.p + y.p * times }
 }
 
 const LONG: Dims = Dims { l: 1 }
@@ -28,13 +28,14 @@ const MONEY: Dims = Dims { c: 1 }
 const AMPS: Dims = Dims { i: 1 }
 const VOLTS: Dims = Dims { l: 2, m: 1, t: -3, i: -1 }
 const OHMS: Dims = Dims { l: 2, m: 1, t: -3, i: -2 }
+const DOTS: Dims = Dims { p: 1 }
 const PURE: Dims = Dims {}
 
 /// `words` are the names it is typed by, with "*" for any ending. One with a capital letter counts first when typed so.
 /// `twin` is what it is shown in when nothing was asked for.
 struct Unit { sign: str, words: str, dims: Dims, size: f64, twin: str = "" }
 
-const UNITS: [Unit; 119] = [
+const UNITS: [Unit; 123] = [
     Unit { sign: "km", words: "km kms kilometer* kilometre* км километр* кілометр*", dims: LONG, size: 1000.0, twin: "mi" }
     Unit { sign: "m", words: "m meter meters metre metres м метр метра метров метры метрах метри метрів метрам", dims: LONG, size: 1.0, twin: "ft" }
     Unit { sign: "dm", words: "dm decimeter* decimetre* дм дециметр*", dims: LONG, size: 0.1, twin: "in" }
@@ -87,7 +88,7 @@ const UNITS: [Unit; 119] = [
     Unit { sign: "m³", words: "cbm куб кубов кубы кубометр*", dims: FULL, size: 1.0, twin: "l" }
     Unit { sign: "gal", words: "gal gallon gallons галлон* галон*", dims: FULL, size: 0.003785411784, twin: "l" }
     Unit { sign: "qt", words: "qt quart quarts кварт*", dims: FULL, size: 0.000946352946, twin: "l" }
-    Unit { sign: "pt", words: "pint pints пинт* пінт*", dims: FULL, size: 0.000473176473, twin: "ml" }
+    Unit { sign: "pint", words: "pint pints пинт* пінт*", dims: FULL, size: 0.000473176473, twin: "ml" }
     Unit { sign: "cup", words: "cup cups чашка чашки чашек чашках чашок", dims: FULL, size: 0.0002365882365, twin: "ml" }
     Unit { sign: "fl oz", words: "floz fluidounce*", dims: FULL, size: 0.0000295735295625, twin: "ml" }
     Unit { sign: "tbsp", words: "tbsp tablespoon* ст.л", dims: FULL, size: 0.00001478676478125, twin: "ml" }
@@ -165,6 +166,11 @@ const UNITS: [Unit; 119] = [
     Unit { sign: "mAh", words: "mAh мач", dims: Dims { i: 1, t: 1 }, size: 3.6, twin: "Ah" }
     Unit { sign: "V", words: "V volt volts вольт*", dims: VOLTS, size: 1.0 }
     Unit { sign: "Ω", words: "ohm ohms Ω ом", dims: OHMS, size: 1.0 }
+
+    Unit { sign: "px", words: "px pixel* пиксел* піксел*", dims: DOTS, size: 1.0 }
+    Unit { sign: "rem", words: "rem rems", dims: DOTS, size: 16.0, twin: "px" }
+    Unit { sign: "em", words: "em ems", dims: DOTS, size: 16.0, twin: "px" }
+    Unit { sign: "pt", words: "pt pts пункт*", dims: DOTS, size: 1.3333333333333333, twin: "px" }
 
     Unit { sign: "°", words: "° deg degree* градус*", dims: TURNS, size: 0.017453292519943295, twin: "rad" }
     Unit { sign: "rad", words: "rad radian* рад радиан* радіан*", dims: TURNS, size: 1.0, twin: "°" }
