@@ -13,6 +13,7 @@ extern service Mac {
     fn start() -> i32 = "mac_start";
     fn set_awake(on: u64, until: i64, lid: u64) -> u64 = "mac_set_awake";
     fn lid_waits() -> u64 = "mac_lid_waits";
+    fn lid_note() -> u64 = "mac_lid_note";
     fn has_lid() -> u64 = "power_has_lid";
     fn battery() -> u64 = "power_battery";
     fn icon(path: [u8], mut out: [u8], side: u64) -> u64 = "mac_icon";

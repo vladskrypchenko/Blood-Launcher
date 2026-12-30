@@ -211,6 +211,7 @@ macOS ignores the usual ways to prevent sleep once the lid is closed. What works
 - Quitting, restarting or updating Blouncher doesn't forget it: opened again, it goes on for as long as you chose. Between the two the Mac may sleep.
 - The helper can only turn that setting on and off, and it listens only to a Blouncher signed by the same team.
 - A session ends with its connection. If either side quits or crashes, sleep is back.
+- If the helper does not answer, or a session ends because of heat or the battery, a note says so at once, and the menu keeps it.
 - It checks the time, the battery (10%) and the heat itself, even when the app hangs.
 - Before it turns sleep off, it leaves a mark on the disk. After a crash or a restart macOS runs it again, and it cleans up.
 - When a session ends with the lid closed, the Mac goes to sleep at once.

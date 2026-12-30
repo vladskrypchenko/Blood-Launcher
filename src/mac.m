@@ -29,7 +29,7 @@ static IOPMAssertionID g_assertions[2];
 // LID_WAITS is for the user to allow the helper in System Settings.
 static enum { LID_NONE, LID_STARTS, LID_WAITS, LID_HELD } g_lid;
 static xpc_connection_t g_helper;
-/// Why the last request ended or failed, for the menu.
+/// Why the last request ended or failed, for the menu. CODE_LID comes with a new one, to say it at once.
 static NSString *g_note;
 
 NSString *text(const uint8_t *bytes, size_t len) {
@@ -384,6 +384,7 @@ static void lid_over(int64_t reason) {
         case LID_TAKEN: g_note = say(@"Lid: another app has turned sleep off already", @"Кришка: сон уже вимкнула інша програма", @"Крышка: сон уже отключила другая программа"); break;
         default: g_note = say(@"Don't close the lid: the helper did not answer", @"Закривати кришку не можна: помічник не відповів", @"Закрывать крышку нельзя: помощник не ответил");
     }
+    if (g_note) choose_code(CODE_LID);
     if (reason == LID_TIME || reason == LID_BATTERY || reason == LID_HEAT) choose_code(MENU_SLEEP);
     draw_status();
 }
@@ -430,9 +431,15 @@ static void lid_start(bool open_settings) {
         NSString *here = [NSString stringWithFormat:@"%@ %@", NSBundle.mainBundle.bundlePath, NSBundle.mainBundle.infoDictionary[@"CFBundleVersion"]];
         bool moved = ![[NSUserDefaults.standardUserDefaults stringForKey:@"lidHelper"] isEqual:here];
         NSError *error = nil;
-        if (moved && service.status == SMAppServiceStatusEnabled) [service unregisterAndReturnError:nil];
-        if (service.status != SMAppServiceStatusEnabled && service.status != SMAppServiceStatusRequiresApproval) [service registerAndReturnError:&error];
+        // For about half a second after that it refuses with "Operation not permitted", even once unregistering is reported done.
+        int tries = 1;
+        if (moved && service.status == SMAppServiceStatusEnabled && [service unregisterAndReturnError:nil]) tries = 20;
         SMAppServiceStatus status = service.status;
+        while (status != SMAppServiceStatusEnabled && status != SMAppServiceStatusRequiresApproval && tries-- > 0) {
+            [service registerAndReturnError:&error];
+            status = service.status;
+            if (status == SMAppServiceStatusNotRegistered && tries > 0) usleep(250000);
+        }
         if (status == SMAppServiceStatusEnabled || status == SMAppServiceStatusRequiresApproval) [NSUserDefaults.standardUserDefaults setObject:here forKey:@"lidHelper"];
         else fprintf(stderr, "blouncher: lid helper not registered, status %ld: %s\n", (long)status, error.localizedDescription.UTF8String ?: "");
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -445,6 +452,8 @@ static void lid_start(bool open_settings) {
         });
     });
 }
+
+uint64_t mac_lid_note(void) { @autoreleasepool { return reply(g_note ?: @""); } }
 
 /// Checks again whether the user allowed the helper. Returns whether the helper is still awaited.
 uint64_t mac_lid_waits(void) {

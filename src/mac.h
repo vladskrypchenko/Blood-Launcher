@@ -3,7 +3,7 @@
 #import <AppKit/AppKit.h>
 
 // Codes sent to Blood through the pipe, matched in main.blood. The menu's own are in mac.m.
-enum { CODE_COPIED = 10, CODE_PICTURE = 11, CODE_WORDS = 12, CODE_EDITED = 13, CODE_VOICE = 14, CODE_APPS = 15, CODE_CLIPS = 16, CODE_CHORD = 17, CODE_SETUP = 18, CODE_ANSWER = 19, CODE_TEXT = 40, CODE_TEXTS = 41, CODE_GRABBED = 42, CODE_LOOK = 43, CODE_CONFIG = 44, CODE_UPDATE = 45, CODE_RATES = 46, CODE_SECRET = 47, CODE_SYSTEM = 48, CODE_SIZES = 49, CODE_MARK = 50, CODE_PICK = 100 };
+enum { CODE_COPIED = 10, CODE_PICTURE = 11, CODE_WORDS = 12, CODE_EDITED = 13, CODE_VOICE = 14, CODE_APPS = 15, CODE_CLIPS = 16, CODE_CHORD = 17, CODE_SETUP = 18, CODE_ANSWER = 19, CODE_LID = 39, CODE_TEXT = 40, CODE_TEXTS = 41, CODE_GRABBED = 42, CODE_LOOK = 43, CODE_CONFIG = 44, CODE_UPDATE = 45, CODE_RATES = 46, CODE_SECRET = 47, CODE_SYSTEM = 48, CODE_SIZES = 49, CODE_MARK = 50, CODE_PICK = 100 };
 
 /// The text in the language of the app: English, Ukrainian or Russian. The same as Lang.say in lang.blood.
 NSString *say(NSString *en, NSString *uk, NSString *ru);

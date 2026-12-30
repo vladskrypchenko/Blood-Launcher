@@ -47,6 +47,7 @@ const CODE_TEXT: u32 = 40
 const CODE_TEXTS: u32 = 41
 const CODE_GRABBED: u32 = 42
 const CODE_LOOK: u32 = 43
+const CODE_LID: u32 = 39
 const CODE_CONFIG: u32 = 44
 const CODE_UPDATE: u32 = 45
 const CODE_RATES: u32 = 46
@@ -165,6 +166,8 @@ struct State {
     look: u64 = 0
     /// Whether the lid helper is still awaited, mostly for the user to allow it.
     lid_waits: bool = false
+    /// Why the Mac may sleep with its lid closed after all, until it has been said.
+    lid_note: str = ""
     screen: Screen = .Apps
     query: str = ""
     selected: u64 = 0
@@ -987,6 +990,7 @@ fn on_pipe(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Std
         else if code == MENU_TEXTS { if !s.visible || s.screen != .Texts { cmds.send(.Toggle(.Texts)) } }
         else if code == CODE_GRABBED { take_selected(mut s, mut cmds) }
         else if code == CODE_ANSWER { take_answer(mut s) }
+        else if code == CODE_LID { s.lid_note = reply(Mac.lid_note()) }
         else if code == CODE_LOOK {
             s.look = Mac.look()
             // The list has a command that ends it.
@@ -1031,6 +1035,8 @@ fn on_pipe(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Std
         else if code >= MENU_AWAKE { set_awake(mut s, Awake.start((code - MENU_AWAKE).to_u64(), false, Mac.now())) }
         code = Mac.next_choice(s.pipe_fd)
     }
+    // Dictation has the capsule to itself until it ends.
+    if s.lid_note.len() > 0 && s.voice.phase == .Off { tell_note(s.lid_note); s.lid_note = "" }
     // The new version is in place and opens once this one is gone, but not in the middle of a sentence.
     if s.news.state == UPDATE_READY && s.voice.phase == .Off { cmds.quit() }
 }
