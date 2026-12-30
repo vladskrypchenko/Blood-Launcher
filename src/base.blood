@@ -12,9 +12,11 @@ extern service Db {
     fn owner(q: u64) -> u64 = "sqlite3_db_handle";
     fn set_text(q: u64, at: i32, @ptr text: [u8], len: u64, release: u64, encoding: u8) -> i32 = "sqlite3_bind_text64";
     fn set_number(q: u64, at: i32, n: i64) -> i32 = "sqlite3_bind_int64";
+    fn set_bytes(q: u64, at: i32, @ptr bytes: [u8], len: u64, release: u64) -> i32 = "sqlite3_bind_blob64";
     fn step(q: u64) -> i32 = "sqlite3_step";
     fn number(q: u64, at: i32) -> i64 = "sqlite3_column_int64";
     fn text(q: u64, at: i32) -> std.ffi.Ptr<u8> = "sqlite3_column_text";
+    fn bytes(q: u64, at: i32) -> std.ffi.Ptr<u8> = "sqlite3_column_blob";
     fn size(q: u64, at: i32) -> i32 = "sqlite3_column_bytes";
     fn end(q: u64) -> i32 = "sqlite3_finalize";
     fn copy(@ptr mut to: [u8], from: std.ffi.Ptr<u8>, count: u64) -> u64 = "memcpy";
@@ -102,6 +104,7 @@ fn Base.query(b: Base, sql: str) -> Query needs { Db } {
 }
 
 fn Query.set(q: Query, at: i32, text: str) needs { Db } { let _ = Db.set_text(q.raw, at, closed(text).view_of(), text.len(), COPY_IT, AS_UTF8) }
+fn Query.set_bytes(q: Query, at: i32, bytes: Vec<u8>) needs { Db } { let _ = Db.set_bytes(q.raw, at, bytes.view_of(), bytes.len(), COPY_IT) }
 fn Query.set_number(q: Query, at: i32, n: i64) needs { Db } { let _ = Db.set_number(q.raw, at, n) }
 
 /// Moves to the next row. Returns whether there is one.
@@ -113,15 +116,18 @@ fn Query.next(q: Query) -> bool needs { Db } {
 
 fn Query.number(q: Query, at: i32) -> i64 needs { Db } { Db.number(q.raw, at) }
 
-fn Query.text(q: Query, at: i32) -> str needs { Db } {
-    let from = Db.text(q.raw, at)
+priv fn Query.taken(q: Query, at: i32, from: std.ffi.Ptr<u8>) -> Vec<u8> needs { Db } {
     let size = Db.size(q.raw, at)
-    if from.is_null() || size <= 0 { return "" }
+    if from.is_null() || size <= 0 { return [] }
     let count = size.to_u64()
     let out: Vec<u8> = Vec.filled(count, 0u8)
     let _ = Db.copy(mut out, from, count)
-    std.text.from_utf8_lossy(out.view_of())
+    out
 }
+
+fn Query.text(q: Query, at: i32) -> str needs { Db } { std.text.from_utf8_lossy(q.taken(at, Db.text(q.raw, at)).view_of()) }
+/// For no bytes SQLite has no address, which must not even be asked for.
+fn Query.bytes(q: Query, at: i32) -> Vec<u8> needs { Db } { if Db.size(q.raw, at) > 0 { q.taken(at, Db.bytes(q.raw, at)) } else { [] } }
 
 fn Query.end(q: Query) needs { Db } { let _ = Db.end(q.raw) }
 

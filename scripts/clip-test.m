@@ -5,6 +5,9 @@
 void clip_start(const uint8_t *folder, size_t len);
 uint64_t clip_changed(void);
 void clip_reply(uint8_t *out, size_t len);
+uint64_t clip_look(uint64_t html);
+uint64_t clip_pack(const uint8_t *bytes, size_t len);
+void clip_dress(uint64_t html, const uint8_t *bytes, size_t len);
 uint64_t clip_write(uint64_t kind, uint64_t plain, const uint8_t *bytes, size_t len);
 void clip_draw(uint64_t request, uint64_t side, const uint8_t *bytes, size_t len);
 uint64_t clip_picture(uint32_t *w, uint32_t *h);
@@ -161,14 +164,31 @@ int main(int argc, char **argv) {
         copy(@"web address", @[@{ NSPasteboardTypeURL: @"https://example.com", string: @"https://example.com" }], @[@"4 https://example.com"]);
         copy(@"tiff becomes png", @[@{ NSPasteboardTypeTIFF: tiff }], @[@"1 40 × 25 png"]);
         copy(@"text before image", @[@{ string: @"cell", png: red }], @[@"0 cell"]);
-        copy(@"rtf", @[@{ NSPasteboardTypeRTF: @"{\\rtf1 rich}" }], @[@"0 rich"]);
-        copy(@"html", @[@{ NSPasteboardTypeHTML: @"<b>bold</b> и текст" }], @[@"0 bold и текст"]);
+        copy(@"rtf", @[@{ NSPasteboardTypeRTF: @"{\\rtf1 rich}" }], @[@"0 rich +rtf"]);
+        copy(@"html", @[@{ NSPasteboardTypeHTML: @"<b>bold</b> и текст" }], @[@"0 bold и текст +html"]);
+        copy(@"text with formatting", @[@{ string: @"bold", NSPasteboardTypeRTF: @"{\\rtf1 \\b bold}", NSPasteboardTypeHTML: @"<b>bold</b>" }], @[@"0 bold +rtf +html"]);
+        NSString *hidden = [@"gh" stringByAppendingString:@"p_a8Kd03mZqX7vR2bN9cTf5HjW1yPs6GuE4LoB"];
+        copy(@"a key hidden in the formatting", @[@{ string: @"docs", NSPasteboardTypeHTML: [NSString stringWithFormat:@"<a href='https://a.b/?t=%@'>docs</a>", hidden] }], @[@"0 docs"]);
+        copy(@"too much formatting", @[@{ string: @"big", NSPasteboardTypeHTML: [@"<b>big</b>" stringByPaddingToLength:600000 withString:@" " startingAtIndex:0] }], @[@"0 big"]);
         copy(@"broken image", @[@{ png: [NSData dataWithBytes:"no" length:2] }], @[]);
 
         } else {
         NSString *shot = [root stringByAppendingString:@"/shot.png"];
         [picture(@"Hello clipboard", NSBitmapImageFileTypePNG, NSMakeSize(420, 80)) writeToFile:shot atomically:YES];
         check(@"put text", put(0, 0, @"back") && [[board stringForType:string] isEqual:@"back"]);
+        NSData *looks[2];
+        [board clearContents];
+        [board writeObjects:@[({ NSPasteboardItem *item = [NSPasteboardItem new]; [item setString:@"{\\rtf1 \\b back}" forType:NSPasteboardTypeRTF]; [item setString:@"<b>back</b>" forType:NSPasteboardTypeHTML]; item; })]];
+        for (int html = 0; html < 2; html++) {
+            NSMutableData *raw = [NSMutableData dataWithLength:clip_look(html)];
+            clip_reply(raw.mutableBytes, raw.length);
+            NSMutableData *packed = [NSMutableData dataWithLength:clip_pack(raw.bytes, raw.length)];
+            clip_reply(packed.mutableBytes, packed.length);
+            looks[html] = packed;
+        }
+        for (int html = 0; html < 2; html++) clip_dress(html, looks[html].bytes, looks[html].length);
+        check(@"put text with formatting", put(0, 0, @"back") && [[board stringForType:string] isEqual:@"back"] && [[board stringForType:NSPasteboardTypeRTF] isEqual:@"{\\rtf1 \\b back}"] && [[board stringForType:NSPasteboardTypeHTML] isEqual:@"<b>back</b>"]);
+        check(@"formatting is not left for the next text", put(0, 0, @"next") && ![board dataForType:NSPasteboardTypeRTF] && ![board dataForType:NSPasteboardTypeHTML]);
         check(@"put image", put(1, 0, shot) && [board dataForType:png].length && [[board stringForType:file] hasSuffix:@"shot.png"] && ![board stringForType:string]);
         check(@"put file", put(2, 0, a) && [[NSURL URLWithString:[board stringForType:file]].path.precomposedStringWithCanonicalMapping isEqual:a] && [[board stringForType:string] isEqual:a]);
         check(@"put path", put(2, 1, a) && ![board stringForType:file] && [[board stringForType:string] isEqual:a]);

@@ -113,6 +113,8 @@ struct Settings {
     days: u64 = 90
     /// Copies with a key or a token in them stay out of the history.
     wary: bool = true
+    /// Texts from the history are pasted without their formatting.
+    bare: bool = false
     /// What translates speech and selected text, and what does everything else with selected text.
     model: Model = quick_model()
     writer: Model = good_model()

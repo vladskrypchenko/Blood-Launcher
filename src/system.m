@@ -1,4 +1,4 @@
-// What macOS itself can be told to do: sound, players, Wi-Fi, the look, locking and sleeping, disks, the Trash, other apps, ending the session.
+// What macOS itself can be told to do: sound, players, Wi-Fi, the look, locking and sleeping, disks, the Trash, other apps, ending the session. And removing an app.
 // Everything runs on the main thread but what may take long. Blood hears of the end of that through the pipe.
 #import <AppKit/AppKit.h>
 #import <AudioToolbox/AudioToolbox.h>
@@ -6,12 +6,15 @@
 #import <IOKit/hidsystem/ev_keymap.h>
 #import <IOKit/pwr_mgt/IOPMLib.h>
 #include <dlfcn.h>
+#include <fts.h>
+#include <signal.h>
+#include <sys/stat.h>
 #include "mac.h"
 
 // Matched in system.blood, where they are the places in the table.
-enum { VOLUME_TO, MUTE, PLAY, NEXT, PREVIOUS, WIFI, LOOK, LOCK, DISPLAY_OFF, SAVER, SLEEP, TRASH, EJECT, HIDE, QUIT_ALL, RESTART, SHUT_DOWN, LOG_OUT };
+enum { VOLUME_TO, MUTE, PLAY, NEXT, PREVIOUS, WIFI, LOOK, LOCK, DISPLAY_OFF, SAVER, SLEEP, TRASH, EJECT, HIDE, QUIT_ALL, RESTART, SHUT_DOWN, LOG_OUT, REMOVE = 100 };
 // How it went, matched in system.blood. NO_RIGHT is for keys of ours, NO_WORD for telling another app.
-enum { FAILED, DONE, NOW_ON, NOW_OFF, NO_RIGHT, NO_WORD };
+enum { FAILED, DONE, NOW_ON, NOW_OFF, NO_RIGHT, NO_WORD, STILL_OPEN };
 
 static uint64_t g_what, g_how;
 
@@ -170,10 +173,11 @@ static uint64_t hide_others(void) {
     return DONE;
 }
 
-/// Tells an app of macOS to do something. The first time macOS asks the user whether it may.
-static uint64_t ask_app(NSString *app, AEEventClass kind, AEEventID what, bool waits) {
+/// Tells an app of macOS to do something, with `object` when that is not nil. The first time macOS asks the user whether it may.
+static uint64_t ask_app(NSString *app, AEEventClass kind, AEEventID what, NSAppleEventDescriptor *object, bool waits) {
     NSAppleEventDescriptor *event = [NSAppleEventDescriptor appleEventWithEventClass:kind eventID:what targetDescriptor:[NSAppleEventDescriptor descriptorWithBundleIdentifier:app]
                                                                             returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
+    if (object) [event setParamDescriptor:object forKeyword:keyDirectObject];
     NSError *error = nil;
     NSAppleEventDescriptor *answer = [event sendEventWithOptions:waits ? NSAppleEventSendWaitForReply : NSAppleEventSendNoReply timeout:waits ? 600 : 5 error:&error];
     if (error.code == errAEEventNotPermitted) return NO_WORD;
@@ -186,12 +190,12 @@ static uint64_t ask_app(NSString *app, AEEventClass kind, AEEventID what, bool w
 static uint64_t later(uint64_t what, uint64_t (^work)(void)) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ @autoreleasepool {
         uint64_t how = work();
-        if (how != DONE || what == EJECT || what == TRASH) tell(what, how);
+        if (how != DONE || what == EJECT || what == TRASH || what == REMOVE) tell(what, how);
     } });
     return DONE;
 }
 
-static uint64_t ask_login(uint64_t what, AEEventID event) { return later(what, ^{ return ask_app(@"com.apple.loginwindow", kCoreEventClass, event, false); }); }
+static uint64_t ask_login(uint64_t what, AEEventID event) { return later(what, ^{ return ask_app(@"com.apple.loginwindow", kCoreEventClass, event, nil, false); }); }
 
 uint64_t sys_run(uint64_t what) {
     @autoreleasepool {
@@ -206,7 +210,7 @@ uint64_t sys_run(uint64_t what) {
             case DISPLAY_OFF: return soon(^{ [NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:@"/usr/bin/pmset"] arguments:@[@"displaysleepnow"] error:nil terminationHandler:nil]; });
             case SAVER: return soon(^{ [NSWorkspace.sharedWorkspace openApplicationAtURL:[NSURL fileURLWithPath:@"/System/Library/CoreServices/ScreenSaverEngine.app"] configuration:NSWorkspaceOpenConfiguration.configuration completionHandler:nil]; });
             case SLEEP: return soon(^{ sleep_mac(); });
-            case TRASH: return later(what, ^{ return ask_app(@"com.apple.finder", 'fndr', 'empt', true); });
+            case TRASH: return later(what, ^{ return ask_app(@"com.apple.finder", 'fndr', 'empt', nil, true); });
             case EJECT: return later(what, ^{ return eject([NSFileManager.defaultManager mountedVolumeURLsIncludingResourceValuesForKeys:nil options:NSVolumeEnumerationSkipHiddenVolumes]); });
             case HIDE: return hide_others();
             case QUIT_ALL: for (NSRunningApplication *app in other_apps()) [app terminate]; return DONE;
@@ -222,4 +226,107 @@ uint64_t sys_run(uint64_t what) {
 /// Opens System Settings at the page with this identifier.
 void sys_pane(const uint8_t *bytes, size_t len) {
     @autoreleasepool { [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:[@"x-apple.systempreferences:" stringByAppendingString:text(bytes, len)]]]; }
+}
+
+// MARK: Removing an app
+
+static NSString *without_links(NSString *path) { return path.stringByResolvingSymlinksInPath; }
+
+static bool is_there(NSString *path) { struct stat s; return !lstat(path.fileSystemRepresentation, &s); }
+
+/// The app at `path` when it runs, or with `helpers` what runs from inside of it.
+static NSArray<NSRunningApplication *> *running(NSString *path, bool helpers) {
+    NSString *whole = without_links(path), *inside = [whole stringByAppendingString:@"/"];
+    NSMutableArray *all = [NSMutableArray new];
+    for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
+        NSString *from = without_links(app.bundleURL.path ?: @"");
+        if (app.processIdentifier > 0 && app.processIdentifier != getpid() && (helpers ? [from hasPrefix:inside] : [from isEqual:whole])) [all addObject:app];
+    }
+    return all;
+}
+
+uint64_t sys_runs(const uint8_t *bytes, size_t len) { @autoreleasepool { return running(text(bytes, len), false).count > 0; } }
+
+void sys_quit(uint64_t by_force, const uint8_t *bytes, size_t len) {
+    @autoreleasepool { for (NSRunningApplication *app in running(text(bytes, len), false)) if (by_force) [app forceTerminate]; else [app terminate]; }
+}
+
+/// Another copy of the app with this identifier than the one at `path`, for clip_reply.
+uint64_t sys_twin(const uint8_t *bytes, size_t len, const uint8_t *path_bytes, size_t path_len) {
+    @autoreleasepool {
+        NSString *path = without_links(text(path_bytes, path_len));
+        for (NSURL *each in [NSWorkspace.sharedWorkspace URLsForApplicationsWithBundleIdentifier:text(bytes, len)]) {
+            NSString *other = without_links(each.path);
+            if (![other isEqual:path] && ![other containsString:@"/.Trash"] && is_there(other)) return reply(other);
+        }
+        return reply(nil);
+    }
+}
+
+/// What a file or a folder takes on the disk. macOS asks the user before anyone looks into a container, so that stays unknown.
+static int64_t size_of(NSString *path) {
+    if ([path containsString:@"/Library/Containers/"]) return -1;
+    char *roots[] = { (char *)path.fileSystemRepresentation, NULL };
+    FTS *walk = fts_open(roots, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, NULL);
+    if (!walk) return -1;
+    int64_t all = 0;
+    for (FTSENT *each; (each = fts_read(walk));) if (each->fts_info == FTS_F || each->fts_info == FTS_SL || each->fts_info == FTS_SLNONE) all += each->fts_statp->st_blocks * 512;
+    fts_close(walk);
+    return all;
+}
+
+static NSString *g_sizes;
+
+/// Measures files, a path to a line. CODE_SIZES tells that sys_sizes has them.
+void sys_measure(const uint8_t *bytes, size_t len) {
+    @autoreleasepool {
+        NSArray<NSString *> *paths = [text(bytes, len) componentsSeparatedByString:@"\n"];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ @autoreleasepool {
+            NSMutableString *out = [paths[0] mutableCopy];
+            for (NSString *path in paths) [out appendFormat:@"\n%lld", size_of(path)];
+            dispatch_async(dispatch_get_main_queue(), ^{ g_sizes = out; choose_code(CODE_SIZES); });
+        } });
+    }
+}
+
+/// The first of the paths measured, and then the size of each on a line, less than 0 when unknown.
+uint64_t sys_sizes(void) { return reply(g_sizes); }
+
+/// Whether all of them are gone within `seconds`.
+static bool quits(NSArray<NSNumber *> *pids, double seconds) {
+    for (double left = seconds; ; left -= 0.1) {
+        bool any = false;
+        for (NSNumber *pid in pids) any = any || !kill(pid.intValue, 0);
+        if (!any) return true;
+        if (left <= 0) return false;
+        usleep(100000);
+    }
+}
+
+/// The Finder does it, so that it asks for the password when it has to, and can put everything back.
+static uint64_t throw_away(NSArray<NSString *> *paths) {
+    NSAppleEventDescriptor *files = [NSAppleEventDescriptor listDescriptor];
+    for (NSString *path in paths) if (is_there(path)) [files insertDescriptor:[NSAppleEventDescriptor descriptorWithFileURL:[NSURL fileURLWithPath:path]] atIndex:0];
+    if (!files.numberOfItems) return DONE;
+    uint64_t how = ask_app(@"com.apple.finder", kAECoreSuite, kAEDelete, files, true);
+    if (how == NO_WORD) return how;
+    for (NSString *path in paths) if (is_there(path)) { fprintf(stderr, "blouncher: still there: %s\n", path.UTF8String); how = FAILED; }
+    return how;
+}
+
+/// Quits the app at `path` and moves `paths`, one to a line, to the Trash. sys_outcome tells how it went.
+void sys_remove(const uint8_t *path_bytes, size_t path_len, const uint8_t *bytes, size_t len) {
+    @autoreleasepool {
+        NSString *path = text(path_bytes, path_len);
+        NSArray<NSString *> *paths = [text(bytes, len) componentsSeparatedByString:@"\n"];
+        NSMutableArray *apps = [NSMutableArray new], *helpers = [NSMutableArray new];
+        for (NSRunningApplication *app in running(path, false)) { [apps addObject:@(app.processIdentifier)]; [app terminate]; }
+        for (NSRunningApplication *app in running(path, true)) [helpers addObject:@(app.processIdentifier)];
+        later(REMOVE, ^{
+            // It may be asking what to do with an unsaved document.
+            if (!quits(apps, 10)) return (uint64_t)STILL_OPEN;
+            if (!quits(helpers, 1)) { for (NSNumber *pid in helpers) kill(pid.intValue, SIGTERM); quits(helpers, 3); }
+            return throw_away(paths);
+        });
+    }
 }

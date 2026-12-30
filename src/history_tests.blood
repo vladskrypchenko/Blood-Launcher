@@ -159,3 +159,41 @@ test "a colour is offered in the other ways to write it" {
 test "the menu of forms fits the panel" {
     for s in ["Hello World", "b\nA\nb", "aGVsbG8gd29ybGQ=", " some_Name x%20y "] { assert shapes_of(s, kind_of(s), .En).len() <= 12 }
 }
+
+test "formatting stays with its text" {
+    provide { Db } {
+        let h = History.open(":memory:")
+        let look = Look { rtf: [1u8, 0u8, 255u8], html: [60u8] }
+        let _ = h.add(.Text, "one", "", "a", 1)
+        h.dress(look)
+        let _ = h.add(.Text, "two", "", "a", 2)
+        h.dress(Look {})
+        let all = h.list("", .None)
+        assert !all[0].dressed && all[1].dressed
+        assert h.look(all[1].id) == look && h.look(all[0].id).is_plain()
+        // The same text once more, first with formatting and then without.
+        let _ = h.add(.Text, "two", "", "a", 3)
+        h.dress(Look { html: [1u8] })
+        let two = h.look(all[0].id)
+        assert two.html.len() == 1 && two.rtf.len() == 0
+        h.dress(Look {})
+        assert !h.list("", .None)[0].dressed
+        h.edit(all[1].id, "other")
+        assert h.look(all[1].id).is_plain()
+        h.close()
+    }
+}
+
+priv fn other_way(e: Entry, bare: bool) -> str {
+    for each in action_choices(e, bare, .En) { if each.act == .Plain { return each.title.clone() } }
+    ""
+}
+
+test "the menu offers the other way to paste only where there are two" {
+    let e = Entry { id: 1, kind: .Text, title: "", app: "", at: 0, pinned: false }
+    assert other_way(e, false) == ""
+    e.dressed = true
+    assert other_way(e, false) == "Paste without formatting" && other_way(e, true) == "Paste with formatting"
+    e.kind = .File
+    assert other_way(e, true) == "Paste path"
+}

@@ -290,6 +290,7 @@ fn Config.read(text: str) -> Config {
             if e.value is .Number(n) { for d in DAYS { if d.to_i64() == n { s.days = d; wrong = "" } } }
         }
         else if key == "clipboard.skip_secrets" { wrong = take_flag(e, mut s.wary) }
+        else if key == "clipboard.plain_text" { wrong = take_flag(e, mut s.bare) }
         else if key == "clipboard.skip_apps" {
             if e.value is .List(list) {
                 for each in list {
@@ -427,6 +428,8 @@ model = ${quoted(s.writer.id())}
 keep_days = ${s.days}
 # Keeps copies with an API key, a token or a private key in them out of the history.
 skip_secrets = ${s.wary}
+# Pastes texts from the history without their formatting. ctrl+cmd+return does the opposite of this.
+plain_text = ${s.bare}
 # Apps whose copies are never kept, by their full paths: [\"/Applications/Passwords.app\"]
 skip_apps = [${std.text.join([quoted(each) for each in marks.skipped], ", ")}]
 

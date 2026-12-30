@@ -13,7 +13,7 @@ priv fn turn() needs { Turn, blouncher.Place } {
 
 priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("${std.text.replace(line, "\n", "⏎")}\n") catch { _ => {} } }
 
-/// Takes copies for some seconds, or for as long as the program that started this one lives. Each becomes "kind text", or "image size path".
+/// Takes copies for some seconds, or for as long as the program that started this one lives. Each becomes "kind text", or "image size path", and then what formatting it has.
 priv fn watch(mut c: blouncher.Copies, home: str, turns: Option<u64>) -> Vec<str> needs { Turn, blouncher.Board, blouncher.Facts, blouncher.Place, blouncher.Clip, std.sys.Fs, std.sys.Stdio } {
     let all: Vec<str> = []
     let count: u64 = 0
@@ -24,7 +24,7 @@ priv fn watch(mut c: blouncher.Copies, home: str, turns: Option<u64>) -> Vec<str
         let copied = c.notice(home, true, [])
         let ready = c.take()
         for each in ready {
-            let line = if each.kind == .Image { "${each.kind.code()} ${each.note} ${each.text}" } else { "${each.kind.code()} ${each.text}" }
+            let line = if each.kind == .Image { "${each.kind.code()} ${each.note} ${each.text}" } else { "${each.kind.code()} ${each.text}${if each.look.rtf.len() > 0 { " +rtf" } else { "" }}${if each.look.html.len() > 0 { " +html" } else { "" }}" }
             if turns is .None { say(line) } else { all.push(line) }
         }
         // A test waits for this and not for time to pass.

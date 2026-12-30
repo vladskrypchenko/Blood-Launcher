@@ -1,0 +1,69 @@
+/// How the screen for removing an app looks.
+namespace blouncher
+
+fn removal_keys(mut v: ui.View<Msg>) {
+    let none = ui.Mods {}
+    v.on_key(.Down, none, .Remove(.Move(1)))
+    v.on_key(.Up, none, .Remove(.Move(-1)))
+    v.on_key(.Char { ch: ' ' }, none, .Remove(.Tick))
+    v.on_key(.Enter, none, .Remove(.Tick))
+    // As in the Finder.
+    v.on_key(.Backspace, ui.Mods { cmd: true }, .Remove(.Go))
+    v.on_key(.Escape, none, .Remove(.Back))
+}
+
+fn removal_hint(r: Removal) -> str { r.ui.say("Remove ${r.name}? Untick what should stay", "Видалити ${r.name}? Зніми позначки з того, що лишити", "Удалить ${r.name}? Сними галочки с того, что оставить") }
+
+/// The folder of a file, with ~ for `home`.
+priv fn folder_of(path: str, home: str) -> str {
+    let folder = path[..(path.len() - last_part(path).len() - 1)].clone()
+    if std.text.starts_with(folder, "$home/") { "~${folder[home.len()..]}" } else { folder }
+}
+
+fn draw_removal(r: Removal, icon: Option<ui.ImageId>, home: str, glides: bool, mut v: ui.View<Msg>) {
+    let l = r.ui
+    let head = ink(mut v, 11.0, 0.25)
+    let label = ink(mut v, 13.0, 1.0)
+    let dim = ink(mut v, 12.0, 0.25)
+    let foot = ink(mut v, 13.0, 0.25)
+    let row = v.style(ui.Style { radius: 8.0, corners: .Squircle, pad: ui.Insets { left: 8.0, right: 12.0 } })
+    let at = r.rows.scroll.shown()
+    v.col("body", ui.Box { h: .Fixed(BODY_H), pad: ui.Insets { left: 8.0, right: 8.0 } }) { mut v =>
+        v.list("rows", ui.Box.fill(), ui.ListAt { sticky: .None, ..at }) { mut v =>
+            for i in at.first..at.end {
+                if r.rows.list[i].head.len() > 0 {
+                    v.row_ix(i, ui.Box { h: .Fixed(HEAD_H), align: .Center, pad: ui.Insets { left: 8.0, top: 6.0 } }) { mut v => v.text_box("head", r.rows.list[i].head, .Fill, .Fixed(16.0), head) }
+                    continue
+                }
+                let n = r.rows.list[i].entry
+                let one = r.list[n].clone()
+                v.stack_ix(i, ui.Box { h: .Fixed(ROW_H) }) { mut v =>
+                    if n == r.selected { lit(mut v, "removal", white(0.03), 8.0, glides) }
+                    v.row("row", ui.Box { h: .Fill, gap: 10.0, align: .Center, style: row }) { mut v =>
+                        v.system_symbol("tick", if one.on { "checkmark.circle.fill" } else { "circle" }, 22.0, 15.0, 0u8, .Color { color: white(if one.on { 0.9 } else { 0.25 }) })
+                        if one.trust == .App && icon is .Some(image) { v.image("icon", ui.Size { w: 22.0, h: 22.0 }, image) }
+                        else { v.system_symbol("icon", if std.text.ends_with(one.path, ".plist") || std.text.ends_with(one.path, ".binarycookies") { "doc.fill" } else { "folder.fill" }, 22.0, 13.0, 0u8, .Color { color: white(0.3) }) }
+                        v.text("name", last_part(one.path), label)
+                        v.text_box("where", folder_of(one.path, home), .Fill, .Fixed(16.0), dim)
+                        v.text("size", one.told, dim)
+                    }
+                }
+                v.on_input { move event => match event.kind {
+                    .Down { .. } => .Send(.Remove(.Pick(n)))
+                    .Wheel { dy, .. } => .Send(.Remove(.Scroll(dy)))
+                    _ => .Pass
+                } }
+            }
+        }
+    }
+    v.on_input { move e => match e.kind { .Wheel { dy, .. } => .Send(.Remove(.Scroll(dy))), _ => .Pass } }
+    line(mut v, "line2", .Fill, .Fixed(1.0))
+    v.row("footer", ui.Box { h: .Fixed(FOOTER_H), gap: 16.0, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+        v.text_box("note", if r.runs { l.say("It is open and will be quit first", "Програма працює, спершу її буде завершено", "Приложение открыто, сначала оно завершится") } else { "" }, .Fill, .Fixed(18.0), foot)
+        v.text("back", "${l.say("Back", "Назад", "Назад")}  Esc", foot)
+        v.on_click(.Remove(.Back))
+        let any = r.chosen().len() > 0
+        v.row("go", ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v => v.text("text", "${l.say("Move to Trash", "До Смітника", "В Корзину")}${if r.total.len() > 0 { " · ${r.total}" } else { "" }}  ⌘⌫", if any { ink(mut v, 13.0, 0.9) } else { foot }) }
+        v.on_click(.Remove(.Go))
+    }
+}

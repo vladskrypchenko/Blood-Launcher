@@ -5,6 +5,8 @@ extern service Clip {
     fn start(folder: [u8]) = "clip_start";
     fn reply(mut out: [u8]) = "clip_reply";
     fn write(kind: u64, plain: u64, content: [u8]) -> u64 = "clip_write";
+    /// Formatting for the next text that is written: packed RTF or HTML.
+    fn dress(html: u64, packed: [u8]) = "clip_dress";
     fn aim() = "clip_aim";
     fn may_paste() -> u64 = "clip_may_paste";
     fn paste(stay: u64) = "clip_paste";
@@ -62,13 +64,17 @@ struct Clips {
     tidied: i64 = 0
     /// Entries last used longer ago are deleted, except pinned ones. 0 keeps everything.
     days: u64 = 90
+    /// Texts are pasted without their formatting unless it is asked for.
+    bare: bool = false
 }
 
-fn reply(size: u64) -> str needs { Clip } {
+fn reply_bytes(size: u64) -> Vec<u8> needs { Clip } {
     let out: Vec<u8> = Vec.filled(size, 0u8)
-    Clip.reply(mut out)
-    std.text.from_utf8_lossy(out.view_of())
+    if size > 0 { Clip.reply(mut out) }
+    out
 }
+
+fn reply(size: u64) -> str needs { Clip } { std.text.from_utf8_lossy(reply_bytes(size).view_of()) }
 
 priv fn remove_files(paths: Vec<str>) needs { std.sys.Fs } {
     for path in paths { std.sys.Fs.remove(path) catch { _ => {} } }
@@ -77,7 +83,10 @@ priv fn remove_files(paths: Vec<str>) needs { std.sys.Fs } {
 /// Stores what was copied. Returns whether the history changed.
 fn Clips.take(mut c: Clips, now: i64) -> bool needs { Clip, Board, Facts, Place, Db, std.sys.Fs } {
     let changed = false
-    for each in c.copies.take() { if c.history.add(each.kind, each.text, each.note, each.app, now) { changed = true } }
+    for each in c.copies.take() {
+        if c.history.add(each.kind, each.text, each.note, each.app, now) || !each.look.is_plain() { changed = true }
+        c.history.dress(each.look)
+    }
     if now - c.tidied > TIDY_S { c.tidy(now) }
     changed
 }
@@ -127,6 +136,7 @@ priv fn Clips.look(mut c: Clips) needs { Clip, Facts, Place, Db, std.sys.Fs } {
         facts.push(Fact { label: c.ui.say("Type", "Тип", "Тип"), value: match e.kind { .Color => c.ui.say("Color", "Колір", "Цвет"), .Link => c.ui.say("Link", "Посилання", "Ссылка"), .Email => c.ui.say("Email", "Пошта", "Почта"), _ => c.ui.say("Text", "Текст", "Текст") } })
         facts.push(Fact { label: c.ui.say("Characters", "Символів", "Символов"), value: "${std.text.char_count(text)}" })
         facts.push(Fact { label: c.ui.say("Words", "Слів", "Слов"), value: "${std.text.split_whitespace(text).len()}" })
+        if e.dressed { facts.push(Fact { label: c.ui.say("Formatting", "Форматування", "Оформление"), value: c.ui.say("Kept", "Збережено", "Сохранено") }) }
     }
     if Clip.enlarged() == 1 { Clip.enlarge(raw(if e.kind == .Image || e.kind == .File { text.clone() } else { "" }).view_of()) }
     facts.push(Fact { label: c.ui.say("Copied", "Скопійовано", "Скопировано"), value: date_text(e.at, c.ui) })
@@ -169,12 +179,14 @@ fn filter_choices(l: Lang) -> Vec<Choice> {
 }
 
 /// What can be done with an entry, in menu order.
-fn action_choices(e: Entry, l: Lang) -> Vec<Choice> {
+/// `bare` is whether texts are pasted without formatting.
+fn action_choices(e: Entry, bare: bool, l: Lang) -> Vec<Choice> {
     let list: Vec<Choice> = [
         Choice { title: l.say("Paste", "Вставити", "Вставить"), symbol: "arrow.turn.down.left", keys: "↵", act: .Paste }
         Choice { title: l.say("Copy", "Скопіювати", "Скопировать"), symbol: "doc.on.doc", keys: "⌘↵", act: .Copy }
     ]
-    if e.kind != .Image { list.push(Choice { title: if e.kind == .File { l.say("Paste path", "Вставити шлях", "Вставить путь") } else { l.say("Paste as plain text", "Вставити без форматування", "Вставить без оформления") }, symbol: "textformat", keys: "⌃⌘↵", act: .Plain }) }
+    let other = if e.kind == .File { l.say("Paste path", "Вставити шлях", "Вставить путь") } else if !e.dressed { "" } else if bare { l.say("Paste with formatting", "Вставити з форматуванням", "Вставить с оформлением") } else { l.say("Paste without formatting", "Вставити без форматування", "Вставить без оформления") }
+    if other.len() > 0 { list.push(Choice { title: other, symbol: "textformat", keys: "⌃⌘↵", act: .Plain }) }
     if e.kind != .Image && e.kind != .File { list.push(Choice { title: l.say("Paste as…", "Вставити як…", "Вставить как…"), symbol: "wand.and.sparkles", keys: "⇧⌘V", act: .Shape }) }
     list.push(Choice { title: l.say("Paste and keep open", "Вставити, не закриваючи", "Вставить, не закрывая"), symbol: "macwindow", keys: "⌥↵", act: .Stay })
     if e.kind != .Image && e.kind != .File { list.push(Choice { title: l.say("Edit", "Змінити", "Изменить"), symbol: "pencil", keys: "⌘E", act: .Edit }) }
@@ -194,7 +206,7 @@ fn Clips.choices(c: Clips) -> Vec<Choice> {
     match c.popup {
         .None => []
         .Filter => filter_choices(c.ui)
-        .Actions => if c.entry() is .Some(e) { action_choices(e, c.ui) } else { [] }
+        .Actions => if c.entry() is .Some(e) { action_choices(e, c.bare, c.ui) } else { [] }
         .Shapes => [Choice { title: each.title.clone(), symbol: each.symbol.clone(), act: .Shape } for each in c.shapes]
         .Clear => [Choice { title: c.ui.say("Cancel", "Скасувати", "Отмена"), symbol: "xmark" }, Choice { title: c.ui.say("Delete all but pinned", "Видалити все, крім закріплених", "Удалить всё, кроме закреплённых"), symbol: "trash", act: .Clear }]
     }
@@ -223,6 +235,11 @@ enum After { Nothing, Hide, Copied }
 
 /// Puts the selected entry on the clipboard, then pastes it unless only copying.
 priv fn Clips.use_entry(mut c: Clips, e: Entry, plain: bool, paste: bool, stay: bool, now: i64) -> After needs { Clip, Facts, Place, Db, std.sys.Fs } {
+    if e.dressed && !plain {
+        let look = c.history.look(e.id)
+        if look.rtf.len() > 0 { Clip.dress(0, look.rtf.view_of()) }
+        if look.html.len() > 0 { Clip.dress(1, look.html.view_of()) }
+    }
     c.use_text(e, c.history.text(e.id), plain, paste, stay, now)
 }
 
@@ -244,12 +261,14 @@ fn Clips.perform(mut c: Clips, act: Act, query: str, now: i64) -> After needs { 
     c.popup = .None
     let .Some(e) = c.entry() else { return .Nothing }
     let is_file = e.kind == .Image || e.kind == .File
+    let bare = c.bare && !is_file
     match act {
-        .Paste => return c.use_entry(e, false, true, false, now)
-        .Copy => return c.use_entry(e, false, false, false, now)
-        .Plain => return c.use_entry(e, e.kind != .Image, e.kind != .Image, false, now)
+        .Paste => return c.use_entry(e, bare, true, false, now)
+        .Copy => return c.use_entry(e, bare, false, false, now)
+        // The way the others don't: a file's path, and a text with formatting or without.
+        .Plain => return c.use_entry(e, e.kind != .Image && !bare, e.kind != .Image, false, now)
         .Shape => if !is_file { c.offer_shapes(e) }
-        .Stay => return c.use_entry(e, false, true, true, now)
+        .Stay => return c.use_entry(e, bare, true, true, now)
         .CopyPath => if e.kind == .File { return c.use_entry(e, true, false, false, now) }
         .Edit => if !is_file { Clip.edit(e.id, raw(c.history.text(e.id)).view_of()); return .Hide }
         .Pin => {

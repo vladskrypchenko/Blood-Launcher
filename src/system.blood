@@ -8,6 +8,14 @@ extern service Sys {
     fn volume() -> u64 = "sys_volume";
     fn set_volume(percent: u64) -> u64 = "sys_set_volume";
     fn open_pane(id: [u8]) = "sys_pane";
+    /// Whether the app at this path is open.
+    fn runs(path: [u8]) -> u64 = "sys_runs";
+    fn quit(by_force: u64, path: [u8]) = "sys_quit";
+    /// Where another copy of the app is.
+    fn twin(id: [u8], path: [u8]) -> u64 = "sys_twin";
+    fn measure(paths: [u8]) = "sys_measure";
+    fn sizes() -> u64 = "sys_sizes";
+    fn remove(app: [u8], paths: [u8]) = "sys_remove";
 }
 
 /// Matched in system.m, as places in DEEDS.
@@ -101,6 +109,11 @@ const NOW_OFF: u64 = 3
 /// macOS doesn't let us press keys, or tell another app anything.
 const NO_RIGHT: u64 = 4
 const NO_WORD: u64 = 5
+/// The app that was to be removed did not quit.
+const STILL_OPEN: u64 = 6
+
+/// What `outcome` calls removing an app.
+const REMOVE: u64 = 100
 
 /// What to say about it, "" when it can be seen anyway.
 fn deed_note(d: Deed, went: u64, l: Lang) -> str {

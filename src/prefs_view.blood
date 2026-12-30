@@ -21,6 +21,7 @@ enum PrefMsg {
     Chimes
     Quiets
     Wary
+    Bare
     Icon
     Updates
     Update
@@ -464,6 +465,8 @@ priv fn draw_clipboard(mut v: ui.View<Msg>, p: Prefs, s: Settings, marks: Marks)
         }
         split_line(mut v, "b")
         setting(mut v, "wary", l.say("Skip secrets", "Не записувати секрети", "Не записывать секреты"), l.say("Copies with an API key or a private key stay out of the history", "Копії з ключем API або приватним ключем не потрапляють до історії", "Копии с ключом API или приватным ключом не попадают в историю"), false) { mut v => toggle(mut v, s.wary, .Wary) }
+        split_line(mut v, "c")
+        setting(mut v, "bare", l.say("Paste without formatting", "Вставляти без форматування", "Вставлять без оформления"), l.say("⌃⌘↵ does the opposite for one entry", "⌃⌘↵ робить навпаки для одного запису", "⌃⌘↵ делает наоборот для одной записи"), false) { mut v => toggle(mut v, s.bare, .Bare) }
     }
     card(mut v, "skipped", l.say("Never keep what is copied in", "Не записувати скопійоване в", "Не записывать скопированное в")) { mut v =>
         let label = inked(mut v, 14.0, ui.FACE_REGULAR, INK)

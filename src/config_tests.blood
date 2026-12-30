@@ -16,7 +16,7 @@ test "the file says all there is, and comes back the same" {
     none.remove(1)
     none.remove(0)
     let pins = Pins { list: ["/Applications/My \"Best\" App.app", "clips", "voice.de", "lid.0"] }
-    for s in [Settings {}, moved, more, none, Settings { speech: 1, by_key: true, chimes: false }, Settings { quiets: false, days: 7, wary: false, mini: true }, Settings { icon: false, at_once: false, into: 8, model: model_of("gpt-6.1-terra") ?? Model {}, writer: quick_model() }] {
+    for s in [Settings {}, moved, more, none, Settings { speech: 1, by_key: true, chimes: false }, Settings { quiets: false, days: 7, wary: false, bare: true, mini: true }, Settings { icon: false, at_once: false, into: 8, model: model_of("gpt-6.1-terra") ?? Model {}, writer: quick_model() }] {
         let c = Config.read(Config.write(s, pins, Marks {}))
         assert c.problems.len() == 0 && c.settings == s && c.pins.list == pins.list
         assert Config.read(Config.write(s, Pins {}, Marks {})).pins.list.len() == 0

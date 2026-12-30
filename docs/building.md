@@ -10,6 +10,7 @@
 | `scripts/test-voice.sh` | Dictation, translation and typing. No microphone, keys or paid requests. Needs `bun`, and downloads the 35 MB speech model the first time |
 | `scripts/test-tongue.sh` | Translating on this Mac. Downloads 72 MB of models the first time |
 | `scripts/test-clip.sh` | Recording and pasting, on clipboards of their own |
+| `scripts/test-remove.sh` | Quitting and removing apps made for the purpose, with a stand-in for Finder. Nothing goes to the Trash |
 | `scripts/test-update.sh` | Replacing the app with a newer version, and refusing what isn't one. Needs a certificate |
 | `scripts/test-lid.sh` | The lid helper, without root and without touching the Mac's settings |
 | `scripts/memory.sh` | Memory after each kind of use |
@@ -49,6 +50,7 @@ For checks, `BLOUNCHER_DATA=folder` keeps the data apart, `BLOUNCHER_PASTEBOARD=
 | `src/check/copies.blood` | Watches a clipboard the same way, for `scripts/test-clip.sh`. Not in the app |
 | `src/work.blood` | Selected text: what the model is told and what becomes of its answer |
 | `src/texts.blood`, `src/texts_view.blood` | The history of that, and how both look |
+| `src/removal.blood`, `src/removal_view.blood` | Removing an app: where its files may be, which of them are ticked, and the screen for it |
 | `src/rows.blood` | A list under headings, for both histories |
 | `src/models.blood` | Which models there are and how each is reached |
 | `src/ask.blood` | What Claude, Claude Code and `codex app-server` are asked, and what their answers mean |

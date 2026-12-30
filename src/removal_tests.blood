@@ -1,0 +1,47 @@
+namespace blouncher
+
+priv fn paths_of(all: Vec<Leftover>, t: Trust) -> Vec<str> { [each.path.clone() for each in all if each.trust == t] }
+
+test "only an identifier stands for a folder" {
+    for id in ["com.tinyspeck.slackmacgap", "org.mozilla.firefox", "a.b", "dev.some_one.App-2"] { assert is_app_id(id) }
+    for id in ["", ".", "..", "...", "slack", "com..x", ".com.x", "com.x.", "com/x.y", "../com.x", "com.x/..", "com.x\ny.z", "com.x y", "@.x*", "com.приложение"] { assert !is_app_id(id) }
+    for name in ["", " ", ".", "..", "x", "a/b", ".hidden", "a\nb", "../x"] { assert !is_app_name(name) }
+    assert is_app_name("Visual Studio Code") && is_app_name("Телеграм")
+}
+
+test "without an identifier or a name nothing is looked for" {
+    assert leftovers("/Users/me", "", [""], []).len() == 0
+    assert leftovers("/Users/me", "..", ["..", "a/../b"], []).len() == 0
+    assert leftovers("", "com.x.app", ["Some"], []).len() == 0 && leftovers("/", "com.x.app", ["Some"], []).len() == 0
+}
+
+test "files are found by the identifier, and folders of the same name are left to the user" {
+    let host = "com.x.app.01234567-89AB-CDEF-0123-456789ABCDEF.plist"
+    let all = leftovers("/Users/me", "com.x.app", ["Some App", "some app"], [host.clone(), "com.x.app.other.01234567-89AB-CDEF-0123-456789ABCDEF.plist", "com.x.application.01234567-89AB-CDEF-0123-456789ABCDEF.plist", "com.x.app.plist"])
+    let sure = paths_of(all, .Id)
+    assert sure.len() == BY_ID.len() + 1 && sure.contains("/Users/me/Library/Preferences/com.x.app.plist") && sure.contains("/Users/me/Library/Preferences/ByHost/$host")
+    let named = paths_of(all, .Name)
+    assert named.len() == BY_NAME.len() && named.contains("/Users/me/Library/Application Support/Some App")
+    for each in all {
+        assert each.on == (each.trust == .Id)
+        // Always something inside of a folder of Library, and never the folder.
+        assert std.text.starts_with(each.path, "/Users/me/Library/") && !std.text.contains(each.path, "@") && !std.text.contains(each.path, "//") && !std.text.ends_with(each.path, "/")
+        assert std.text.split(each.path, "/").len() >= 6
+    }
+    // An app called by its own identifier has each folder once.
+    assert leftovers("/Users/me", "com.x.app", ["COM.X.APP"], []).len() == BY_ID.len()
+}
+
+test "apps of macOS and this one can't be removed" {
+    let own = "/Applications/Blouncher.app/Contents/MacOS/Blouncher"
+    for path in ["/Applications/Slack.app", "/Users/me/Applications/A b.app", "/opt/homebrew/Caskroom/x/1/X.app", "/Applications/Blouncher.app.app"] { assert is_removable(path, own) }
+    for path in ["/System/Applications/Mail.app", "/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app", "/Library/Apple/System/X.app", "/usr/x.app", "/Applications/Blouncher.app", "/Applications", "/", "", "Slack.app", "/Applications/A.app/Contents/B.app", "/Applications/../System/X.app", "/a\nb.app"] { assert !is_removable(path, own) }
+}
+
+test "it is told what went to the Trash" {
+    let r = Removed { name: "Slack", total: "1.2 GB" }
+    assert r.note(WENT_WELL, .En) == "In the Trash: Slack, 1.2 GB"
+    assert r.note(STILL_OPEN, .Ru) == "Slack ещё работает. Заверши и попробуй снова"
+    assert Removed { name: "Slack", whole: false }.note(WENT_WELL, .En) == "In the Trash: files of Slack"
+    assert r.note(NO_WORD, .En) == deed_note(.Trash, NO_WORD, .En)
+}

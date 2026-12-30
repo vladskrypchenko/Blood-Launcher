@@ -33,6 +33,7 @@ const CODE_COPIED: u32 = 10
 const CODE_SECRET: u32 = 47
 /// macOS has done what took long, or has not.
 const CODE_SYSTEM: u32 = 48
+const CODE_SIZES: u32 = 49
 const CODE_PICTURE: u32 = 11
 const CODE_WORDS: u32 = 12
 const CODE_EDITED: u32 = 13
@@ -65,11 +66,11 @@ const AT_FOOTER: u64 = 2
 enum Win { Panel, Prefs }
 
 @derive(Copy, Eq)
-enum Screen { Apps, Clips, Texts, Work }
+enum Screen { Apps, Clips, Texts, Work, Remove }
 
 /// What can be done with an app or a command of the list.
 @derive(Copy, Eq)
-enum ItemAct { Run, Pin, Up, Down, Alias, Key, Reveal }
+enum ItemAct { Run, Pin, Up, Down, Alias, Key, Reveal, Quit, Kill, Remove }
 
 enum Msg {
     Toggle(Screen)
@@ -96,6 +97,7 @@ enum Msg {
     Clip(ClipMsg)
     Text(TextMsg)
     Work(WorkMsg)
+    Remove(RemoveMsg)
     Pref(PrefMsg)
     /// The aliases of a mark as they are typed.
     Aliases(u64, str)
@@ -144,6 +146,11 @@ struct State {
     /// What the open menu is for, and the item it is about.
     picking: Picking = .Target
     picked: str = ""
+    /// What the open menu has, so that a choice means what was read there.
+    acts: Vec<ItemAct> = []
+    removal: Removal
+    /// The app that is being removed, how much of it, and whether all of it.
+    removed: Removed = Removed {}
     /// What the open question is about.
     deed: Deed = .Trash
     voice: Voice = Voice {}
@@ -281,7 +288,7 @@ fn show(mut s: State, screen: Screen, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs
         .Apps => { s.clips.rest(); reload(mut s); s.world = World.here(Mac.now(), s.settings.ui); s.knows_rates = false; refresh(mut s) }
         .Clips => { let _ = s.clips.take(Mac.now()); s.clips.refresh("", 0) }
         .Texts => { s.clips.rest(); s.texts.refresh("", 0) }
-        .Work => {}
+        .Work | .Remove => {}
     }
     cmds.focus(field_id())
     if !s.visible { Clip.aim() }
@@ -369,6 +376,7 @@ fn hide(mut s: State) needs { Ask, Clip } {
     s.clips.rest()
     s.texts.rest()
     s.paths = []
+    s.removal = no_removal()
 }
 
 fn set_awake(mut s: State, next: Awake) needs { std.sys.Fs, std.sys.Stdio, Mac } {
@@ -466,6 +474,7 @@ fn keep_for(mut s: State) needs { std.sys.Fs, Mac, Db } {
 fn put_in_effect(mut s: State, next: Settings) needs { Mac, Host } {
     s.settings = next
     s.clips.ui = next.ui
+    s.clips.bare = next.bare
     s.texts.ui = next.ui
     set_up(next, s.marks)
 }
@@ -628,8 +637,7 @@ fn take_pick(mut s: State, at: u64, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, 
         }
         .Into => { if at < TONGUES.len() { next.into = at } }
         .App => {
-            let acts = item_acts(s, s.picked)
-            if at < acts.len() { do_item(mut s, acts[at].0, s.picked.clone(), mut cmds) }
+            if at < s.acts.len() { do_item(mut s, s.acts[at], s.picked.clone(), mut cmds) }
             return
         }
         .Tongue => { if at < TONGUES.len() && s.visible && s.screen == .Work { s.work.translate(at, s.settings, s.folder) }; return }
@@ -689,6 +697,7 @@ fn on_pref(mut s: State, msg: PrefMsg) needs { std.sys.Fs, std.sys.Stdio, Mac, P
         .Chimes => next.chimes = !next.chimes
         .Quiets => next.quiets = !next.quiets
         .Wary => next.wary = !next.wary
+        .Bare => next.bare = !next.bare
         .Days(days) => {
             next.days = days
             let from = Mac.now() - days.to_i64() * DAY_S
@@ -840,8 +849,8 @@ fn take_news(mut s: State) needs { std.sys.Fs, Mac, Place, Clip, Board, Facts, A
     if s.news.state == UPDATE_FOUND { reload(mut s); if s.visible && s.screen == .Apps { refresh_here(mut s) } }
 }
 
-/// What can be done with the item under `key`, each with its line for mac_pick.
-fn item_acts(s: State, key: str) -> Vec<(ItemAct, str)> {
+/// What can be done with the item under `key`, each with its line for mac_pick. `runs` is whether it is an app that is open.
+fn item_acts(s: State, key: str, runs: bool, removable: bool) -> Vec<(ItemAct, str)> {
     let l = s.settings.ui
     let out: Vec<(ItemAct, str)> = [(.Run, "${l.say("Open", "Відкрити", "Открыть")}\t↵")]
     let at = s.pins.at(key)
@@ -854,6 +863,11 @@ fn item_acts(s: State, key: str) -> Vec<(ItemAct, str)> {
     out.push((.Alias, if named { l.say("Change aliases…", "Змінити аліаси…", "Изменить алиасы…") } else { l.say("Add alias…", "Додати аліас…", "Добавить алиас…") }))
     out.push((.Key, if keyed { l.say("Change shortcut…", "Змінити сполучення…", "Изменить сочетание…") } else { l.say("Set shortcut…", "Задати сполучення…", "Задать сочетание…") }))
     if std.text.starts_with(key, "/") { out.push((.Reveal, "${l.say("Show in Finder", "Показати у Finder", "Показать в Finder")}\t⌘F")) }
+    if runs {
+        out.push((.Quit, l.say("Quit", "Завершити", "Завершить")))
+        out.push((.Kill, l.say("Force quit", "Завершити примусово", "Завершить принудительно")))
+    }
+    if removable { out.push((.Remove, l.say("Remove…", "Видалити…", "Удалить…"))) }
     out
 }
 
@@ -862,6 +876,17 @@ fn do_item(mut s: State, act: ItemAct, key: str, mut cmds: ui.Cmds<Msg>) needs {
     match act {
         .Run => { for i in 0..s.items.len() { if s.items[i].key == key { run_item(mut s, i, mut cmds); return } }; return }
         .Reveal => { if std.text.starts_with(key, "/") { hide(mut s); reveal(key) }; return }
+        .Quit | .Kill => { hide(mut s); Sys.quit(if act == .Kill { 1 } else { 0 }, raw(key).view_of()); return }
+        .Remove => {
+            let .Some(path) = removable(key, reply(Host.program())) else { return }
+            let name = ""
+            for item in s.items { if item.key == key { name = item.name.clone() } }
+            s.query = ""
+            s.removal = Removal.of(path, name, s.home, l)
+            appear(mut s, .Remove, false)
+            cmds.focus(field_id())
+            return
+        }
         .Alias => { show_mark(mut s, key, false); return }
         .Key => { show_mark(mut s, key, true); return }
         .Pin => if !s.pins.toggle(key) { s.note = l.say("Nine are pinned already. Unpin one first", "Уже закріплено дев'ять. Спершу відкріпи щось", "Уже закреплено девять. Сначала открепи что-нибудь"); return }
@@ -930,6 +955,23 @@ fn on_work(mut s: State, msg: WorkMsg) needs { std.sys.Fs, Mac, Place, Clip, Boa
     }
 }
 
+fn on_remove(mut s: State, msg: RemoveMsg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd, Plists, Sys } {
+    match msg {
+        .Move(delta) => s.removal.step(delta)
+        .Pick(at) => { s.removal.tick(at); cmds.focus(field_id()) }
+        .Tick => s.removal.tick(s.removal.selected)
+        .Scroll(dy) => { let _ = s.removal.rows.scroll.scroll_by(dy) }
+        .Back => { s.removal = no_removal(); show(mut s, .Apps, mut cmds) }
+        .Go => {
+            let paths = s.removal.chosen()
+            if paths.len() == 0 { return }
+            s.removed = Removed { name: s.removal.name.clone(), total: s.removal.total.clone(), whole: s.removal.list[0].on }
+            Sys.remove(raw(s.removal.path).view_of(), raw(paths).view_of())
+            hide(mut s)
+        }
+    }
+}
+
 /// Takes everything the pipe has: menu choices and news of the clipboard.
 fn on_pipe(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Stdio, Mac, Place, Clip, Board, Facts, Ax, Db, Talk, Host, Ask, Upd, Plists, Sys } {
     let code = Mac.next_choice(s.pipe_fd)
@@ -970,8 +1012,10 @@ fn on_pipe(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Std
         else if code == CODE_SYSTEM {
             let what: u64 = 0
             let went = Sys.outcome(mut what)
-            if what < DEEDS.len() { let note = deed_note(DEEDS[what].deed, went, s.settings.ui); if note.len() > 0 { tell_note(note) } }
+            if what == REMOVE { tell_note(s.removed.note(went, s.settings.ui)) }
+            else if what < DEEDS.len() { let note = deed_note(DEEDS[what].deed, went, s.settings.ui); if note.len() > 0 { tell_note(note) } }
         }
+        else if code == CODE_SIZES { s.removal.take_sizes(reply(Sys.sizes())) }
         else if code == CODE_WORDS { s.clips.take_words(listed, s.query, Mac.now()) }
         else if code == CODE_EDITED {
             let id = s.clips.take_edit(Mac.now())
@@ -1037,8 +1081,10 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
         .Focus(gained) => if gained { s.focused = true } else if s.visible && s.focused { hide(mut s) }
         .Query(text) => {
             if s.screen == .Work { s.work.prompt = text; return }
+            // Its field only says what to do.
+            if s.screen == .Remove { return }
             s.query = text
-            match s.screen { .Apps => refresh(mut s), .Clips => s.clips.refresh(s.query, 0), .Texts => s.texts.refresh(s.query, 0), .Work => {} }
+            match s.screen { .Apps => refresh(mut s), .Clips => s.clips.refresh(s.query, 0), .Texts => s.texts.refresh(s.query, 0), .Work | .Remove => {} }
         }
         .Move(delta) => {
             s.note = ""
@@ -1059,13 +1105,18 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, s
             if row is .Some(at) { s.selected = at; s.on_answer = false }
             s.picked = key
             let lines = ""
-            for each in item_acts(s, s.picked) { lines.push("${each.1}\n") }
+            let is_app = std.text.starts_with(s.picked, "/")
+            let runs = is_app && Sys.runs(raw(s.picked).view_of()) == 1
+            let can = is_app && removable(s.picked, reply(Host.program())) is .Some(_)
+            s.acts = []
+            for each in item_acts(s, s.picked, runs, can) { lines.push("${each.1}\n"); s.acts.push(each.0) }
             pick(mut s, .App, lines, if row is .Some(_) { AT_POINTER } else { AT_FOOTER })
         }
         .Menu => Mac.menu()
         .Update => update(mut s)
         .Text(event) => on_text(mut s, event, mut cmds)
         .Work(event) => on_work(mut s, event)
+        .Remove(event) => on_remove(mut s, event, mut cmds)
         .Clip(event) => on_clip(mut s, event, mut cmds)
         .Pref(event) => {
             let was = s.prefs.page
@@ -1249,7 +1300,7 @@ fn draw(window: Win, s: State, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box.fill()) { mut v =>
         v.col("main", ui.Box.fill()) { mut v =>
             v.row("bar", ui.Box { h: .Fixed(BAR_H), align: .Center, gap: 12.0, pad: ui.Insets { left: 20.0, right: 14.0 } }) { mut v =>
-                let hint = match s.screen { .Apps => l.say("App or command", "Програма або команда", "Приложение или команда"), .Clips => l.say("Search the clipboard", "Пошук у буфері", "Поиск в буфере"), .Texts => l.say("Search the texts", "Пошук у текстах", "Поиск в текстах"), .Work => work_hint(s.work) }
+                let hint = match s.screen { .Apps => l.say("App or command", "Програма або команда", "Приложение или команда"), .Clips => l.say("Search the clipboard", "Пошук у буфері", "Поиск в буфере"), .Texts => l.say("Search the texts", "Пошук у текстах", "Поиск в текстах"), .Work => work_hint(s.work), .Remove => removal_hint(s.removal) }
                 v.field("query", hint, if s.screen == .Work { s.work.prompt.clone() } else { s.query.clone() }, ui.FieldSpec { h: .Fixed(32.0), style: input }, { move text => .Query(text) })
                 v.on_key(.Char { ch: ',' }, ui.Mods { cmd: true }, .ShowPrefs)
                 match s.screen {
@@ -1267,18 +1318,20 @@ fn draw(window: Win, s: State, mut v: ui.View<Msg>) {
                     .Clips => { clip_keys(mut v, false, s.query.len() == 0 && s.clips.can_enlarge()); draw_filter_button(s.clips, mut v) }
                     .Texts => text_keys(mut v)
                     .Work => work_keys(mut v, s.settings)
+                    .Remove => removal_keys(mut v)
                 }
             }
             // Nothing under the field, not even while it folds.
             if s.height <= BAR_H { return }
             v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
             let page = v.style(ui.Style { fade_enter: s.glides, enter_dy: 6.0, transition: .Curve(motion.SWIFT.enter) })
-            v.col(match s.screen { .Apps => "apps", .Clips => "clips", .Texts => "texts", .Work => "work" }, ui.Box { h: .Fill, style: page }) { mut v =>
+            v.col(match s.screen { .Apps => "apps", .Clips => "clips", .Texts => "texts", .Work => "work", .Remove => "remove" }, ui.Box { h: .Fill, style: page }) { mut v =>
                 match s.screen {
                     .Apps => draw_apps(s, mut v)
                     .Clips => draw_clips(s.clips, s.pictures, s.paths, s.query, s.glides, mut v)
                     .Texts => draw_texts_screen(s.texts, s.query, s.glides, mut v)
                     .Work => draw_work(s.work, s.settings, s.beat, mut v)
+                    .Remove => draw_removal(s.removal, if s.pictures.get(s.removal.path) is .Some(p) { .Some(p.image) } else { .None }, s.home, s.glides, mut v)
                 }
             }
         }
@@ -1304,6 +1357,8 @@ fn load_pictures(mut s: State, mut w: ui.Window) -> bool needs { std.sys.Fs, ui.
     if !s.visible { s.pictures.trim(mut w, false); return changed }
     if s.screen == .Apps {
         for at in s.results { if s.items[at].action == .Open && s.pictures.want_icon(mut w, s.items[at].key) { changed = true } }
+    } else if s.screen == .Remove {
+        if s.pictures.want_icon(mut w, s.removal.path) { changed = true }
     } else if s.screen == .Clips {
         let at = s.clips.rows.scroll.shown()
         let paths: Vec<Shown> = []
@@ -1364,10 +1419,11 @@ pub fn main() -> u8 {
         let usage = Usage.decode(std.sys.Fs.read_text("$folder/usage.tsv") ?? "")
         let clips = Clips { history: History.open("$folder/clipboard.sqlite"), rows: no_rows() }
         let texts = Texts { log: TextLog.open("$folder/texts.sqlite"), rows: no_rows() }
-        let s = State { home, folder, config, usage, clips, texts, rates: Rates.at("$folder/rates.json", std.sys.Env.var("BLOUNCHER_RATES")) }
+        let s = State { removal: no_removal(), home, folder, config, usage, clips, texts, rates: Rates.at("$folder/rates.json", std.sys.Env.var("BLOUNCHER_RATES")) }
         load_config(mut s)
         s.clips.days = s.settings.days
         s.clips.ui = s.settings.ui
+        s.clips.bare = s.settings.bare
         s.texts.ui = s.settings.ui
         reload(mut s)
         refresh(mut s)

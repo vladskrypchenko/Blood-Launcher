@@ -94,6 +94,19 @@ In the settings file these are `[aliases]` and `[app_shortcuts]`:
 "/Applications/Ghostty.app" = "opt+g"
 ```
 
+## Quitting and removing apps
+
+Select an app and press <kbd>⌘</kbd> <kbd>K</kbd>. **Quit** and **Force quit** are there while it is open. The second doesn't let it save anything.
+
+**Remove…** lists the app together with its own files in `~/Library`: data, caches, settings, logs and what starts by itself. <kbd>Space</kbd> or a click takes a tick off what should stay, <kbd>⌘</kbd> <kbd>⌫</kbd> moves the rest to the Trash, <kbd>Esc</kbd> goes back. An open app is quit first. If it doesn't quit within ten seconds, because it asks whether to save something for example, nothing is moved.
+
+- Files are found by the identifier of the app, such as `com.example.notes`, so nothing of another app gets in by mistake. Folders that only have the same name are listed apart and without a tick, as they may belong to something else.
+- With another copy of the app on this Mac, both use the same files, so these have no tick either.
+- Everything goes through Finder, and can be put back from the Trash until you empty it. macOS asks once whether Blouncher may control Finder. For an app that belongs to the administrator Finder asks for a password.
+- A folder in `~/Library/Containers` stands without a size, as macOS would ask for permission just to measure it.
+- Not looked for: what an installer put into `/Library`, helpers that run as root, and `~/Library/Group Containers`, which several apps may share. An app with an uninstaller of its own is better removed with that, and one from Homebrew with `brew uninstall --cask --zap`.
+- Apps that are a part of macOS and Blouncher itself have no **Remove…**.
+
 ## macOS itself
 
 What macOS can be told to do is in the same list, in all three languages:
@@ -106,7 +119,7 @@ What macOS can be told to do is in the same list, in all three languages:
 
 Emptying the Trash and quitting all apps ask first. Before a restart, a shutdown and a logout macOS asks itself.
 
-Two of these need a permission. The music keys need the one for [pasting](#let-it-paste). For the Trash and for the end of a session macOS asks once whether Blouncher may control Finder or the login window. If you said no, the switch is in **System Settings → Privacy & Security → Automation**.
+Some of these need a permission. The music keys need the one for [pasting](#let-it-paste). For the Trash and for the end of a session macOS asks once whether Blouncher may control Finder or the login window. If you said no, the switch is in **System Settings → Privacy & Security → Automation**.
 
 The pages of System Settings are in the list too, 36 of them: type "bluetooth", "displays" or "login items". They also answer to what is on them, so "resolution" finds Displays.
 
@@ -171,7 +184,8 @@ Choose them in **Settings → Dictation** for translations and in **Settings →
 - Not recorded either: text with an API key, a token or a private key in it, such as those of OpenAI, Anthropic, GitHub, AWS, Google, Stripe, Slack or a Telegram bot. Pasting it works as ever. Passwords can't be told from other words, so they are kept unless the app marks them. **Settings → Clipboard → Skip secrets** turns this off. Entries from before stay until you delete them.
 - **Apps you choose** are left out altogether: **Settings → Clipboard → Never keep what is copied in**, or `skip_apps` in the settings file.
 - Entries stay for 90 days, or for as long as you choose. Pinned ones stay for good. Only the path of a file is kept.
-- <kbd>↵</kbd> pastes, <kbd>⌘</kbd> <kbd>↵</kbd> copies, <kbd>⌘</kbd> <kbd>K</kbd> shows all actions, <kbd>⌘</kbd> <kbd>P</kbd> picks a type, <kbd>⌘</kbd> <kbd>1</kbd> to <kbd>⌘</kbd> <kbd>0</kbd> paste the pinned ones.
+- <kbd>↵</kbd> pastes text as it was copied, with its fonts, colors and links, and the app you paste into takes what it can. <kbd>⌃</kbd> <kbd>⌘</kbd> <kbd>↵</kbd> pastes the words alone. **Settings → Clipboard → Paste without formatting**, or `plain_text` in the settings file, turns the two around. Formatting over 512 KB is not kept, and an edited entry has none.
+- <kbd>⌘</kbd> <kbd>↵</kbd> copies, <kbd>⌘</kbd> <kbd>K</kbd> shows all actions, <kbd>⌘</kbd> <kbd>P</kbd> picks a type, <kbd>⌘</kbd> <kbd>1</kbd> to <kbd>⌘</kbd> <kbd>0</kbd> paste the pinned ones.
 - <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>V</kbd> is **Paste as…**, a list of the other forms the text can take: UPPERCASE, lowercase, Like in a sentence, camelCase, snake_case, one line, sorted lines, no repeated lines, tidy JSON, a link without its tracking, Base64 and URL encoding both ways, a color as HEX, RGB or HSL. Only those that change something are shown. The entry itself stays as it is.
 - <kbd>Space</kbd> shows a picture or a file large, while the search field is empty. So does a click on its preview. <kbd>Space</kbd> or <kbd>Esc</kbd> closes it.
 - A shorter time to keep entries deletes the older ones when you close the settings, not before.

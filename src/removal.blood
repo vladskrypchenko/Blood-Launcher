@@ -1,0 +1,183 @@
+/// Removing an app: what it has left in the home folder, and what of that goes to the Trash along with it.
+namespace blouncher
+
+/// How sure it is that a file belongs to the app: it is the app, it has the app's identifier, or only its name.
+@derive(Copy, Eq)
+enum Trust { App, Id, Name }
+
+/// `size` is in bytes, or less than 0 while it isn't known or when macOS would ask the user before letting us look.
+struct Leftover { path: str, trust: Trust, on: bool, size: i64 = -1, told: str = "" }
+
+struct Removal {
+    ui: Lang = .En
+    name: str = ""
+    /// The app itself, with no links on the way.
+    path: str = ""
+    list: Vec<Leftover> = []
+    rows: Rows
+    selected: u64 = 0
+    /// Another copy of the app, which has the same files.
+    twin: str = ""
+    runs: bool = false
+    /// How much is ticked.
+    total: str = ""
+}
+
+enum RemoveMsg {
+    Move(i64)
+    Pick(u64)
+    /// Ticks the selected one, or lets it go.
+    Tick
+    Scroll(f32)
+    /// Moves what is ticked to the Trash.
+    Go
+    Back
+}
+
+/// Where in ~/Library an app has its files. @ stands for its identifier.
+const BY_ID: [str; 13] = ["Application Support/@", "Containers/@", "Caches/@", "Caches/@.ShipIt", "HTTPStorages/@", "HTTPStorages/@.binarycookies", "WebKit/@", "Cookies/@.binarycookies", "Logs/@", "Preferences/@.plist", "Saved Application State/@.savedState", "Application Scripts/@", "LaunchAgents/@.plist"]
+/// Here @ stands for its name, which something else may have too.
+const BY_NAME: [str; 3] = ["Application Support/@", "Caches/@", "Logs/@"]
+/// Folders of macOS, from which nothing is removed.
+const NOT_OURS: [str; 6] = ["/System/", "/Library/Apple/", "/usr/", "/bin/", "/sbin/", "/private/var/"]
+
+/// Whether `id` can stand in a path in place of @. An empty one would mean the whole folder.
+fn is_app_id(id: str) -> bool {
+    if id.len() < 3 || id.len() > 200 || !std.text.contains(id, ".") || std.text.contains(id, "..") || std.text.starts_with(id, ".") || std.text.ends_with(id, ".") { return false }
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '-' || b == '_') { return false }
+    }
+    true
+}
+
+/// The same for a name.
+fn is_app_name(name: str) -> bool { std.text.trim(name).len() > 1 && !std.text.starts_with(name, ".") && !std.text.contains(name, "/") && !std.text.contains(name, "\n") }
+
+/// Whether the app at `path` may be removed at all. `own` is where this one is.
+fn is_removable(path: str, own: str) -> bool {
+    if !std.text.starts_with(path, "/") || !std.text.ends_with(path, ".app") || std.text.contains(path, "\n") || std.text.contains(path, "/../") { return false }
+    // Part of another app.
+    if std.text.contains(path, ".app/") { return false }
+    for folder in NOT_OURS { if std.text.starts_with(path, folder) { return false } }
+    path != own && !std.text.starts_with(own, "$path/")
+}
+
+/// Whether `file` has settings of the app for this Mac alone: the identifier, the one of the Mac, and "plist".
+fn is_by_host(file: str, id: str) -> bool { std.text.starts_with(file, "$id.") && std.text.ends_with(file, ".plist") && file.len() == id.len() + 43 && !std.text.contains(file[(id.len() + 1)..(id.len() + 37)], ".") }
+
+/// Everywhere the app may have files. `hosts` is what the folder ByHost has.
+fn leftovers(home: str, id: str, names: Vec<str>, hosts: Vec<str>) -> Vec<Leftover> {
+    let out: Vec<Leftover> = []
+    let seen: Vec<str> = []
+    if !std.text.starts_with(home, "/") || home.len() < 2 { return out }
+    if is_app_id(id) {
+        for each in BY_ID { add_leftover(mut out, mut seen, "$home/Library/${std.text.replace(each, "@", id)}", .Id) }
+        for file in hosts { if is_by_host(file, id) { add_leftover(mut out, mut seen, "$home/Library/Preferences/ByHost/$file", .Id) } }
+    }
+    for name in names { if is_app_name(name) { for each in BY_NAME { add_leftover(mut out, mut seen, "$home/Library/${std.text.replace(each, "@", name)}", .Name) } } }
+    out
+}
+
+/// To the disk "Slack" and "slack" are the same.
+priv fn add_leftover(mut out: Vec<Leftover>, mut seen: Vec<str>, path: str, trust: Trust) {
+    let key = std.text.lower(path)
+    if seen.contains(key) { return }
+    seen.push(key)
+    out.push(Leftover { path: path.clone(), trust, on: trust == .Id })
+}
+
+fn no_removal() -> Removal { Removal { rows: no_rows() } }
+
+/// The path of the app under `key` with no links on the way, or nothing when it may not be removed.
+fn removable(key: str, own: str) -> Option<str> needs { std.sys.Fs } {
+    let path = std.sys.Fs.resolve(key) catch { _ => { return .None } }
+    if is_removable(path, std.sys.Fs.resolve(own) ?? own) { .Some(path) } else { .None }
+}
+
+/// Looks for all that belongs to the app at `path`. The sizes come later.
+fn Removal.of(path: str, name: str, home: str, l: Lang) -> Removal needs { std.sys.Fs, Plists, Board, Facts, Place, Clip, Sys } {
+    let id = ""
+    let names: Vec<str> = [name.clone()]
+    let pool = Place.pool()
+    if plist("$path/Contents/Info.plist") is .Some(info) {
+        id = text_at(info, ns("CFBundleIdentifier"))
+        for key in NAME_KEYS { let other = clean_name(text_at(info, ns(key))); if !names.contains(other) { names.push(other) } }
+    }
+    Place.drain(pool)
+    let hosts = [each.name.clone() for each in std.sys.Fs.list("$home/Library/Preferences/ByHost") ?? []]
+    let r = Removal { ui: l, name: name.clone(), path: path.clone(), rows: no_rows(), runs: Sys.runs(raw(path).view_of()) == 1 }
+    if is_app_id(id) { r.twin = reply(Sys.twin(raw(id).view_of(), raw(path).view_of())) }
+    r.list.push(Leftover { path: path.clone(), trust: .App, on: true })
+    for each in leftovers(home, id, names, hosts) {
+        let there = std.sys.Fs.exists(each.path) catch { _ => false }
+        if !there { continue }
+        r.list.push(Leftover { path: each.path.clone(), trust: each.trust, on: each.on && r.twin.len() == 0 })
+    }
+    r.rows = rows_of([r.section(each.trust) for each in r.list])
+    Sys.measure(raw(std.text.join([each.path.clone() for each in r.list], "\n")).view_of())
+    r
+}
+
+fn Removal.section(r: Removal, t: Trust) -> str {
+    match t {
+        .App => r.ui.say("App", "Програма", "Приложение")
+        .Id => if r.twin.len() == 0 { r.ui.say("Its files", "Її файли", "Его файлы") } else { r.ui.say("Its files, which another copy uses too: ${r.twin}", "Її файли, якими користується ще одна копія: ${r.twin}", "Его файлы, которыми пользуется ещё одна копия: ${r.twin}") }
+        .Name => r.ui.say("Folders with the same name, maybe not its own", "Теки з такою самою назвою, можливо, чужі", "Папки с тем же именем, возможно, чужие")
+    }
+}
+
+/// Takes the sizes: the path of the app, then a number for each file. They may be of an app looked at before.
+fn Removal.take_sizes(mut r: Removal, told: str) needs { Facts, Place } {
+    let lines = std.text.split(told, "\n")
+    if r.path.len() == 0 || lines.len() != r.list.len() + 1 || lines[0] != r.path { return }
+    for i in 0..r.list.len() {
+        r.list[i].size = std.num.parse_i64(lines[i + 1]) ?? -1
+        r.list[i].told = size_text(r.list[i].size)
+    }
+    r.sum()
+}
+
+priv fn size_text(bytes: i64) -> str needs { Facts, Place } {
+    if bytes < 0 { return "" }
+    let pool = Place.pool()
+    defer Place.drain(pool)
+    text_of(.Some(Facts.size(Facts.sizes(), bytes, 0)))
+}
+
+priv fn Removal.sum(mut r: Removal) needs { Facts, Place } {
+    let all: i64 = 0
+    let known = false
+    for each in r.list { if each.on && each.size >= 0 { all += each.size; known = true } }
+    r.total = if known { size_text(all) } else { "" }
+}
+
+fn Removal.tick(mut r: Removal, at: u64) needs { Facts, Place } {
+    if at >= r.list.len() { return }
+    r.selected = at
+    r.list[at].on = !r.list[at].on
+    r.sum()
+}
+
+fn Removal.step(mut r: Removal, delta: i64) {
+    if r.list.len() == 0 { return }
+    r.selected = std.num.clamp<i64>(r.selected.to_i64() + delta, 0, r.list.len().to_i64() - 1).to_u64()
+    r.rows.follow(r.selected, false)
+}
+
+/// What is ticked, a path to a line.
+fn Removal.chosen(r: Removal) -> str { std.text.join([each.path.clone() for each in r.list if each.on], "\n") }
+
+/// What was sent to the Trash last. `whole` is whether the app itself was to go.
+struct Removed { name: str = "", total: str = "", whole: bool = true }
+
+/// How it went, by the codes of system.m.
+fn Removed.note(r: Removed, went: u64, l: Lang) -> str {
+    let name = r.name.clone()
+    let size = if r.total.len() > 0 { ", ${r.total}" } else { "" }
+    if went == NO_WORD { deed_note(.Trash, went, l) }
+    else if went == STILL_OPEN { l.say("$name is still open. Quit it and try again", "$name ще працює. Заверши й спробуй знову", "$name ещё работает. Заверши и попробуй снова") }
+    else if went != WENT_WELL { l.say("Not everything could be moved to the Trash", "Не все вдалося перемістити до Смітника", "Не всё удалось переместить в Корзину") }
+    else if r.whole { l.say("In the Trash: $name$size", "У Смітнику: $name$size", "В Корзине: $name$size") }
+    else { l.say("In the Trash: files of $name$size", "У Смітнику: файли $name$size", "В Корзине: файлы $name$size") }
+}

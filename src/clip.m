@@ -12,7 +12,7 @@
 // Kinds, matched in kind.blood.
 enum { KIND_TEXT = 0, KIND_IMAGE = 1, KIND_FILE = 2 };
 
-static const NSUInteger MAX_HTML = 256 * 1024;
+static const NSUInteger MAX_HTML = 256 * 1024, MAX_LOOK = 512 * 1024;
 
 /// Marks what this app put on the clipboard, so it isn't recorded again.
 static NSPasteboardType const OWN = @"dev.blouncher.own";
@@ -62,6 +62,24 @@ static NSString *rich_text(NSPasteboard *board) {
 
 /// The text of a copy that has only a formatted one.
 uint64_t clip_rich(void) { @autoreleasepool { return reply(rich_text(g_board)); } }
+
+static NSPasteboardType look_type(uint64_t html) { return html ? NSPasteboardTypeHTML : NSPasteboardTypeRTF; }
+
+/// The formatting of a copy, for clip_reply. None when there is too much of it to be worth keeping.
+uint64_t clip_look(uint64_t html) {
+    @autoreleasepool {
+        g_reply = [g_board dataForType:look_type(html)];
+        if (g_reply.length > MAX_LOOK) g_reply = nil;
+        return g_reply.length;
+    }
+}
+
+uint64_t clip_pack(const uint8_t *bytes, size_t len) {
+    @autoreleasepool {
+        g_reply = [[NSData dataWithBytes:bytes length:len] compressedDataUsingAlgorithm:NSDataCompressionAlgorithmLZFSE error:nil];
+        return g_reply.length;
+    }
+}
 
 NSPasteboard *clip_board(void) { return g_board; }
 
@@ -178,6 +196,13 @@ void clip_start(const uint8_t *folder, size_t len) {
 
 // MARK: Putting an entry back
 
+/// The formatting of the next text that is written.
+static NSData *g_looks[2];
+
+void clip_dress(uint64_t html, const uint8_t *bytes, size_t len) {
+    @autoreleasepool { g_looks[html & 1] = [[NSData dataWithBytes:bytes length:len] decompressedDataUsingAlgorithm:NSDataCompressionAlgorithmLZFSE error:nil]; }
+}
+
 /// Puts an entry on the clipboard. `plain` leaves only text: for a file, its path. Returns 0 when the file is gone.
 uint64_t clip_write(uint64_t kind, uint64_t plain, const uint8_t *bytes, size_t len) {
     @autoreleasepool {
@@ -195,7 +220,9 @@ uint64_t clip_write(uint64_t kind, uint64_t plain, const uint8_t *bytes, size_t 
             if (kind == KIND_FILE) [item setString:content forType:NSPasteboardTypeString];
         } else {
             [item setString:content forType:NSPasteboardTypeString];
+            for (uint64_t html = 0; html < 2; html++) if (g_looks[html].length && !plain) [item setData:g_looks[html] forType:look_type(html)];
         }
+        g_looks[0] = g_looks[1] = nil;
         [item setData:NSData.data forType:OWN];
         [g_board clearContents];
         bool ok = [g_board writeObjects:@[item]];

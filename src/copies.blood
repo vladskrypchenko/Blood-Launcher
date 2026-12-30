@@ -7,6 +7,9 @@ extern service Board {
     fn is_marked() -> u64 = "clip_is_marked";
     fn own() -> Obj = "clip_board";
     fn rich() -> u64 = "clip_rich";
+    /// The RTF of the copy, or its HTML.
+    fn look(html: u64) -> u64 = "clip_look";
+    fn pack(bytes: [u8]) -> u64 = "clip_pack";
     fn save_picture(is_png: u64) -> u64 = "clip_save_picture";
     fn saved() -> u64 = "clip_saved";
     fn tell(code: u32) = "choose_code";
@@ -50,7 +53,7 @@ const PASSING: [str; 6] = ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp
 
 /// A copy on its way to the history. `waits` is for a picture that is still being saved.
 @derive(Eq)
-struct Copy { kind: Kind = .Text, text: str = "", note: str = "", app: str = "", waits: bool = false }
+struct Copy { kind: Kind = .Text, text: str = "", note: str = "", app: str = "", waits: bool = false, look: Look = Look {} }
 
 /// Copies in the order they were made. `last` is the text of the newest one, "" when it was something else.
 struct Copies { all: Vec<Copy> = [], last: str = "" }
@@ -80,6 +83,19 @@ fn is_blank(text: str) -> bool {
         if !blank { return false }
     }
     true
+}
+
+/// The formatting of the copy. A key may hide in it that the text doesn't show, and then a wary one leaves it.
+priv fn copied_look(wary: bool) -> Look needs { Board, Clip } {
+    let look = Look {}
+    for html in [false, true] {
+        let bytes = reply_bytes(Board.look(if html { 1 } else { 0 }))
+        if bytes.len() == 0 { continue }
+        if wary && has_secret(std.text.from_utf8_lossy(bytes.view_of())) { return Look {} }
+        let packed = reply_bytes(Board.pack(bytes.view_of()))
+        if html { look.html = packed } else { look.rtf = packed }
+    }
+    look
 }
 
 /// Whether `text` is short enough to keep. Characters are counted as a reader does.
@@ -142,11 +158,11 @@ fn Copies.notice(mut c: Copies, home: str, wary: bool, skipped: Vec<str>) -> boo
         // Not worth taking over just to count.
         if Board.units(plain) > MAX_TEXT * 16 { return true }
         let text = whole_text(plain)
-        if !is_blank(text) { if is_short(text) && !(wary && has_secret(text)) { c.last = text.clone(); c.all.push(Copy { kind: kind_of(text), text, app }) }; return true }
+        if !is_blank(text) { if is_short(text) && !(wary && has_secret(text)) { c.last = text.clone(); c.all.push(Copy { kind: kind_of(text), text, app, look: copied_look(wary) }) }; return true }
     }
     if picture is .Some(kind) { if Board.save_picture(if text_of(.Some(kind)) == TYPE_PNG { 1 } else { 0 }) == 1 { c.all.push(Copy { kind: .Image, app, waits: true }); return true } }
     let text = reply(Board.rich())
-    if !is_blank(text) && is_short(text) && !(wary && has_secret(text)) { c.last = text.clone(); c.all.push(Copy { kind: kind_of(text), text, app }) }
+    if !is_blank(text) && is_short(text) && !(wary && has_secret(text)) { c.last = text.clone(); c.all.push(Copy { kind: kind_of(text), text, app, look: copied_look(wary) }) }
     true
 }
 

@@ -6,6 +6,7 @@ const FOUND: i64 = 200
 
 /// `seq` orders the history, so moving an entry to the top never touches the search index.
 /// `pinned` is 0, or the order of pinning. `note` is an image's size, like `640 × 480`.
+/// `looks` has the formatting of a text, packed. It goes with the text and when that is edited.
 const SCHEMA: str = "
 CREATE TABLE IF NOT EXISTS items(id INTEGER PRIMARY KEY, seq INTEGER NOT NULL, kind INTEGER NOT NULL, text TEXT NOT NULL,
   note TEXT NOT NULL, app TEXT NOT NULL, at INTEGER NOT NULL, pinned INTEGER NOT NULL DEFAULT 0);
@@ -16,11 +17,20 @@ CREATE TRIGGER IF NOT EXISTS items_added AFTER INSERT ON items WHEN new.kind != 
 CREATE TRIGGER IF NOT EXISTS items_removed AFTER DELETE ON items WHEN old.kind != 1 BEGIN DELETE FROM words WHERE rowid = old.id; END;
 CREATE TRIGGER IF NOT EXISTS items_edited AFTER UPDATE OF text ON items BEGIN
   DELETE FROM words WHERE rowid = old.id; INSERT INTO words(rowid, text) VALUES (new.id, new.text); END;
+CREATE TABLE IF NOT EXISTS looks(id INTEGER PRIMARY KEY, rtf BLOB, html BLOB);
+CREATE TRIGGER IF NOT EXISTS looks_removed AFTER DELETE ON items BEGIN DELETE FROM looks WHERE id = old.id; END;
+CREATE TRIGGER IF NOT EXISTS looks_edited AFTER UPDATE OF text ON items BEGIN DELETE FROM looks WHERE id = old.id; END;
 "
 
-const COLUMNS: str = "SELECT id, kind, substr(ltrim(text, char(9, 10, 13, 32)), 1, 200), note, app, at, pinned FROM items WHERE "
+const COLUMNS: str = "SELECT id, kind, substr(ltrim(text, char(9, 10, 13, 32)), 1, 200), note, app, at, pinned, EXISTS(SELECT 1 FROM looks WHERE looks.id = items.id) FROM items WHERE "
 
-pub struct Entry { id: i64, kind: Kind, title: str, app: str, at: i64, pinned: bool }
+pub struct Entry { id: i64, kind: Kind, title: str, app: str, at: i64, pinned: bool, dressed: bool = false }
+
+/// The formatting of a text as RTF and as HTML, both packed. Either may be missing.
+@derive(Eq)
+pub struct Look { rtf: Vec<u8> = [], html: Vec<u8> = [] }
+
+pub fn Look.is_plain(l: Look) -> bool { l.rtf.len() == 0 && l.html.len() == 0 }
 
 pub struct History { priv db: Base }
 
@@ -54,6 +64,23 @@ pub fn History.add(h: History, kind: Kind, text: str, note: str, app: str, now: 
     true
 }
 
+/// Gives the newest entry the formatting it was last copied with, or takes it away.
+pub fn History.dress(h: History, look: Look) needs { Db } {
+    if look.is_plain() { let _ = h.db.run("DELETE FROM looks WHERE id = (SELECT id FROM items ORDER BY seq DESC LIMIT 1)"); return }
+    let q = h.db.query("INSERT OR REPLACE INTO looks(id, rtf, html) SELECT id, ?1, ?2 FROM items ORDER BY seq DESC LIMIT 1")
+    q.set_bytes(1, look.rtf)
+    q.set_bytes(2, look.html)
+    q.finish()
+}
+
+pub fn History.look(h: History, id: i64) -> Look needs { Db } {
+    let q = h.db.query("SELECT rtf, html FROM looks WHERE id = ?")
+    q.set_number(1, id)
+    let look = if q.next() { Look { rtf: q.bytes(0), html: q.bytes(1) } } else { Look {} }
+    q.end()
+    look
+}
+
 /// One line of text: runs of blanks become a space.
 fn one_line(s: str) -> str {
     let out = ""
@@ -77,7 +104,7 @@ priv fn entries(q: Query, mut out: Vec<Entry>) needs { Db } {
             .File => ""
             _ => one_line(q.text(2))
         }
-        out.push(Entry { id: q.number(0), kind, title, app: q.text(4), at: q.number(5), pinned: q.number(6) > 0 })
+        out.push(Entry { id: q.number(0), kind, title, app: q.text(4), at: q.number(5), pinned: q.number(6) > 0, dressed: q.number(7) == 1 })
     }
     q.end()
 }
