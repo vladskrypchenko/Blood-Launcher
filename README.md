@@ -25,9 +25,9 @@ Homebrew asks for the second line before it installs anything from outside its o
 
 Apple hasn't notarized the app, so macOS blocks the first launch. Allow it in **System Settings → Privacy & Security → Open Anyway**. The menu, the settings and every message are in 🇺🇸 English, 🇺🇦 Українська and ru.
 
-<img src="docs/assets/numbers.svg" alt="10.5 ms from the shortcut to the panel. 3.8 MB to download, and 35 MB more for speech. 52 MB of memory with the panel open. 0.1% of a CPU core while it waits." width="100%">
+<img src="docs/assets/numbers.svg" alt="10.5 ms from the shortcut to the panel. 3.9 MB to download, and 35 MB more for speech. 83 MB of memory with the panel open. 0.1% of a CPU core while it waits." width="100%">
 
-<sub>The size is that of version 0.6.0, the rest was measured on an M4 with 0.2.0. The first number is the median of 25 openings, from macOS reporting the shortcut to the panel on the screen. The last one is an average over five idle minutes.</sub>
+<sub>The size and the memory are those of version 0.7.0, the rest was measured on an M4 with 0.2.0. The first number is the median of 25 openings, from macOS reporting the shortcut to the panel on the screen. The last one is an average over five idle minutes.</sub>
 
 ## Launch
 
@@ -35,10 +35,12 @@ Apple hasn't notarized the app, so macOS blocks the first launch. Allow it in **
 
 - <kbd>⌥</kbd> <kbd>Space</kbd> opens it over any app, full screen ones included.
 - It remembers what you opened for each query and puts it first next time. Choose something else twice, and that comes first.
-- Typos are forgiven: "chorme" finds Chrome. So are other languages: "калькулятор" finds Calculator, whatever the language of macOS.
+- Typos are forgiven: "chorme" finds Chrome. So are the wrong keyboard layout, "ыфафкш" for Safari, and other languages: "калькулятор" finds Calculator, whatever the language of macOS.
+- First letters are enough: "vsc" finds Visual Studio Code.
 - Pin up to nine apps with <kbd>⌘</kbd> <kbd>.</kbd>. They stay on top, and <kbd>⌘</kbd> <kbd>1</kbd> to <kbd>⌘</kbd> <kbd>9</kbd> open them.
 - Give an app an alias, so that "terminal" finds Ghostty, or a shortcut that opens it from anywhere. The settings have [a table of all apps](docs/guide.md#aliases-and-shortcuts-of-apps) for both.
 - **Mini mode** leaves only a rounded search field, which unfolds as you type. <kbd>⌘</kbd> <kbd>M</kbd> switches between the two.
+- [macOS itself](docs/guide.md#macos-itself) is in the list: "volume 40", lock the screen, empty the Trash, switch dark and light, eject the disks, and 36 pages of System Settings.
 - Everything the app does is a command here too: dictation, translation, staying awake, each page of the settings.
 
 ## Calculate
@@ -50,9 +52,10 @@ Type a question into the same field. <kbd>↵</kbd> copies the answer, <kbd>⌘<
 | | |
 |---|---|
 | `(1200 + 350) * 20%`, `sqrt(2)^3`, `255 to hex` | Arithmetic, functions, percent, number systems |
+| `5 gb at 100 mbps`, `10 km in 50 min`, `$120 split 4 ways` | Downloads, pace, a bill for four |
 | `5 ft 3 in to cm`, `150 km/h to mph`, `72 f` | Units, from inches to gigabytes |
 | `100 usd to uah`, `$20 + €5` | Money, at the rates of the day |
-| `days until christmas`, `25 aug + 3 weeks`, `9:15 to 17:45` | Dates and time |
+| `days until christmas`, `born 14 may 1990`, `9:15 to 17:45` | Dates, ages and time |
 | `time in tokyo`, `5pm london in kyiv` | Clocks of other places |
 
 It understands Ukrainian and Russian too: `20% від 350`, `сколько дней до нового года`. [More in the guide](docs/guide.md#calculator).
@@ -64,7 +67,9 @@ It understands Ukrainian and Russian too: `20% від 350`, `сколько дн
 - <kbd>⌥</kbd> <kbd>V</kbd> shows what you copied, <kbd>↵</kbd> pastes it into the app you came from.
 - Search all of it as you type, or show only images, links, files, colors or emails.
 - Pin what you need often and paste it with <kbd>⌘</kbd> <kbd>1</kbd> to <kbd>⌘</kbd> <kbd>0</kbd>. Edit an entry, copy the text out of a picture, paste without formatting: <kbd>⌘</kbd> <kbd>K</kbd> has the rest.
-- What password managers mark as secret is never recorded. Neither are API keys, tokens and private keys of the usual kinds, wherever you copy them.
+- **Paste as…**, <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>V</kbd>, gives the text another form first: another case, tidy JSON, a link without its tracking, a color as RGB.
+- <kbd>Space</kbd> shows a picture or a file large.
+- What password managers mark as secret is never recorded. Neither are API keys, tokens and private keys of the usual kinds, wherever you copy them. Name the apps nothing should be kept from, and nothing is.
 
 ## Speak
 
@@ -109,7 +114,7 @@ With TinyASR and TinyTranslate together, nothing you say leaves the Mac. TinyTra
 
 [Blood](https://github.com/anomalyco/blood) is a new systems language: memory-safe, compiled to native code, without a garbage collector. Blouncher is a bet that it can already carry a real Mac app.
 
-**What is in Blood:** search and ranking, the calculator, the clipboard history and what gets into it, talking to Claude and Codex, the dictation state machine, settings, and every view, drawn by Blood's own [`ui`](https://github.com/anomalyco/blood/tree/HEAD/pkg/ui) package. **What is in C and Objective-C:** what macOS wants classes and callbacks for, such as the menu bar, the microphone, global shortcuts and the Keychain. It is about 9,500 lines of the first and 3,000 of the second. There is no Electron and no web view.
+**What is in Blood:** search and ranking, the calculator, the clipboard history and what gets into it, talking to Claude and Codex, the dictation state machine, settings, and every view, drawn by Blood's own [`ui`](https://github.com/anomalyco/blood/tree/HEAD/pkg/ui) package. **What is in C and Objective-C:** what macOS wants classes and callbacks for, such as the menu bar, the microphone, global shortcuts and the Keychain. It is about 11,400 lines of the first and 3,400 of the second. There is no Electron and no web view.
 
 Rules are plain functions, so they read like rules:
 
@@ -174,6 +179,7 @@ The script downloads the right Blood compiler, checks its SHA-256, runs the test
 - [Blood](https://github.com/anomalyco/blood) for the language, and [blood-lang.org](https://blood-lang.org) for the look of this page. Blouncher is not affiliated with it.
 - [Bloodlight](https://github.com/sutekimeppou/bloodlight) for how to show a panel without a flash.
 - [Switchblade](https://github.com/anomalyco/switchblade), another launcher in Blood, for what API keys look like, and for minding files that an app has only promised. Under the [MIT License](licenses/switchblade.txt).
+- [Bloodcast](https://github.com/ChloeVPin/Bloodcast), one more launcher in Blood, for ideas such as pasting text in another form.
 - [Console](https://github.com/traf/console) for the idea of staying awake with the lid closed.
 - [TinyASR](https://github.com/dkaraush/tinyasr) for speech that fits in 35 MB, and [TinyTranslate](https://github.com/dkaraush/tinytranslate) for translation that fits in 47.
 - The [Unicode CLDR](https://cldr.unicode.org) for the names of countries and cities, under the [Unicode License](https://www.unicode.org/license.txt).
